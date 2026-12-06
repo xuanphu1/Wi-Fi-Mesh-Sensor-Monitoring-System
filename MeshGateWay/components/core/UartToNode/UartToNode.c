@@ -7,6 +7,7 @@
  */
 
 #include "UartToNode.h"
+#include "stress_monitor.h"
 
 #include "app_state.h"
 #include "telemetry_types.h"
@@ -26,6 +27,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "esp_check.h"
@@ -42,6 +44,8 @@ static QueueHandle_t s_uart_queue;
 static QueueHandle_t s_uplink_queue = NULL;
 static dm_ws_t *s_ws_state = NULL;
 static dm_telemetry_t *s_telemetry = NULL;
+static SemaphoreHandle_t s_uart_init_done_sem = NULL;
+static esp_err_t s_uart_init_err = ESP_FAIL;
 
 static uart_port_t cfg_uart_num(void) {
 #if defined(CONFIG_UART_TO_NODE_UART_NUM)
@@ -360,6 +364,15 @@ esp_err_t uart_to_node_send_ota_start(const char *target, const char *target_det
   return ESP_OK;
 }
 
+esp_err_t uart_to_node_send_raw_json(const char *json_str) {
+  if (json_str == NULL || json_str[0] == '\0') {
+    return ESP_ERR_INVALID_ARG;
+  }
+  uart_to_node_send_line(json_str);
+  ESP_LOGI(TAG, "Sent raw JSON cmd to Root Node via UART: %s", json_str);
+  return ESP_OK;
+}
+
 static void uart_to_node_reset_handshake(uart_to_node_ctx_t *ctx) {
   ctx->state = UART_TO_NODE_STATE_START_ROOT;
   ctx->hs_fill = 0;
@@ -395,63 +408,86 @@ static void uart_to_node_hs_push_byte(uart_to_node_ctx_t *ctx, uint8_t b) {
   }
 }
 
-/** Log UART RX theo dòng (kết thúc '\n') để tránh bị cắt theo chunk UART. */
-static void uart_to_node_log_rx_chunk(const uint8_t *data, size_t len) {
-  if (len == 0 || !data) {
+static uint8_t s_rx_frame_buf[UART_NODE_RX_DATA_MAX];
+static size_t s_rx_frame_len = 0;
+static bool s_rx_frame_discarding = false;
+
+static void uart_to_node_reset_rx_line(bool discard_until_lf) {
+  s_rx_frame_len = 0;
+  s_rx_frame_discarding = discard_until_lf;
+}
+
+/** Xử lý trọn vẹn 1 dòng UART (đã tách theo '\n') trước khi đẩy vào queue WS. */
+static void uart_to_node_handle_complete_line(uint8_t *line_buf,
+                                              size_t line_len) {
+  if (line_buf == NULL || line_len == 0 ||
+      line_len >= UART_NODE_RX_DATA_MAX) {
     return;
   }
-  enum { RX_LINE_LOG_BUF_SZ = 512 };
-  static char s_rx_line[RX_LINE_LOG_BUF_SZ];
-  static size_t s_rx_line_len = 0;
 
-  for (size_t i = 0; i < len; i++) {
-    unsigned char c = data[i];
+  line_buf[line_len] = '\0';
+  ESP_LOGD(TAG, "RX line: %s", (const char *)line_buf);
 
-    if (c == '\r') {
-      continue;
+  bool is_highrate_burst =
+      strstr((const char *)line_buf, "\"type\":\"burst\"") != NULL;
+
+  /* Fast-path cho burst tốc độ cao: bỏ qua cJSON_Parse/malloc để giảm trễ CPU */
+  if (is_highrate_burst || !uart_rx_is_no_node_only_life(line_buf, line_len)) {
+    if (is_highrate_burst) {
+      stress_monitor_ingest_burst_line((const char *)line_buf, line_len);
     }
-
-    if (c == '\n') {
-      if (s_rx_line_len > 0) {
-        s_rx_line[s_rx_line_len] = '\0';
-        // Sử dụng LOGD thay vì LOGI để không in ra màn hình console ở chế độ
-        // mặc định Việc in ra console (ESP_LOGI) quá nhiều ở tốc độ baud cao sẽ
-        // làm nghẽn task và gây tràn FIFO
-        ESP_LOGD(TAG, "RX line: %s", s_rx_line);
-        s_rx_line_len = 0;
-      }
-      continue;
+    line_buf[line_len] = '\n';
+    size_t frame_with_lf = line_len + 1U;
+    if (!is_highrate_burst) {
+      link_list_data_ingest_uart_chunk(line_buf, frame_with_lf);
     }
-
-    if (!isprint(c) && c != '\t') {
-      c = '.';
+    if (s_telemetry) {
+      s_telemetry->rx_packet_count++;
+      s_telemetry->rx_byte_count += frame_with_lf;
     }
-
-    if (s_rx_line_len >= (RX_LINE_LOG_BUF_SZ - 1U)) {
-      s_rx_line[s_rx_line_len] = '\0';
-      ESP_LOGW(TAG, "RX line (truncated): %s", s_rx_line);
-      s_rx_line_len = 0;
-    }
-
-    s_rx_line[s_rx_line_len++] = (char)c;
+    uart_node_enqueue_rx(line_buf, frame_with_lf);
   }
 }
 
 static void uart_to_node_feed_rx(uart_to_node_ctx_t *ctx, const uint8_t *data,
                                  size_t len) {
-  uart_to_node_log_rx_chunk(data, len);
-
-  if (!uart_rx_is_no_node_only_life(data, len)) {
-    link_list_data_ingest_uart_chunk(data, len);
-    if (s_telemetry) {
-      s_telemetry->rx_packet_count++;
-      s_telemetry->rx_byte_count += len;
-    }
-    uart_node_enqueue_rx(data, len);
+  if (data == NULL || len == 0) {
+    return;
   }
 
   for (size_t i = 0; i < len; i++) {
-    uart_to_node_hs_push_byte(ctx, data[i]);
+    uint8_t b = data[i];
+    uart_to_node_hs_push_byte(ctx, b);
+
+    if (s_rx_frame_discarding) {
+      if (b == '\n') {
+        s_rx_frame_discarding = false;
+        s_rx_frame_len = 0;
+      }
+      continue;
+    }
+
+    if (b == '\r') {
+      continue;
+    }
+
+    if (b == '\n') {
+      if (s_rx_frame_len > 0) {
+        uart_to_node_handle_complete_line(s_rx_frame_buf, s_rx_frame_len);
+        s_rx_frame_len = 0;
+      }
+      continue;
+    }
+
+    if (s_rx_frame_len >= (UART_NODE_RX_DATA_MAX - 1U)) {
+      ESP_LOGW(TAG, "UART RX line > %u bytes, discarding until LF",
+               (unsigned)(UART_NODE_RX_DATA_MAX - 1U));
+      s_rx_frame_len = 0;
+      s_rx_frame_discarding = true;
+      continue;
+    }
+
+    s_rx_frame_buf[s_rx_frame_len++] = b;
   }
 }
 
@@ -485,26 +521,53 @@ static esp_err_t uart_to_node_uart_init(void) {
 
   uart_port_t u = cfg_uart_num();
 
-  /* RX lớn + queue sự kiện: driver tạo queue, ISR đẩy uart_event_t (UART_DATA,
-   * overflow, ...) */
-  ESP_RETURN_ON_ERROR(
-      uart_driver_install(u, 2048, 1024, 64, &s_uart_queue, ESP_INTR_FLAG_IRAM),
-      TAG, "uart_driver_install");
+  /*
+   * Cài đặt trên Core 1 (tách hẳn khỏi Wi-Fi/LwIP ISR trên Core 0),
+   * ưu tiên ngắt LEVEL2 + IRAM, RX ringbuffer 8192B và ngưỡng FIFO 32/128
+   * (dư 96 byte = ~2.08 ms ở 460800 bps) để chống tràn FIFO phần cứng khi
+   * không có RTS/CTS.
+   */
+  esp_err_t drv_err = uart_driver_install(
+      u, 8192, 1024, 64, &s_uart_queue,
+      ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL2);
+  if (drv_err != ESP_OK) {
+    ESP_LOGW(TAG, "UART LEVEL2 intr unavailable (%s), fallback to IRAM default",
+             esp_err_to_name(drv_err));
+    ESP_RETURN_ON_ERROR(
+        uart_driver_install(u, 8192, 1024, 64, &s_uart_queue,
+                            ESP_INTR_FLAG_IRAM),
+        TAG, "uart_driver_install");
+  }
   ESP_RETURN_ON_ERROR(uart_param_config(u, &uart_config), TAG,
                       "uart_param_config");
   ESP_RETURN_ON_ERROR(
       uart_set_pin(u, cfg_tx_pin(), cfg_rx_pin(), cfg_rts_pin(), cfg_cts_pin()),
       TAG, "uart_set_pin");
 
-  uart_set_rx_full_threshold(u, 50);
-  uart_set_rx_timeout(u, 10);
+  uart_set_rx_full_threshold(u, 32);
+  uart_set_rx_timeout(u, 4);
 
   uart_flush_input(u);
+  ESP_LOGI(TAG,
+           "UART%d initialized on core %d @ %d bps (rx_thr=32, rx_buf=8192)",
+           (int)u, (int)xPortGetCoreID(), cfg_baudrate());
   return ESP_OK;
 }
 
 static void uart_to_node_task(void *arg) {
   (void)arg;
+
+  /* Cài đặt UART driver ngay trong task Core 1 để ISR gắn vào Core 1 */
+  s_uart_init_err = uart_to_node_uart_init();
+  if (s_uart_init_done_sem != NULL) {
+    xSemaphoreGive(s_uart_init_done_sem);
+  }
+  if (s_uart_init_err != ESP_OK) {
+    ESP_LOGE(TAG, "UART init failed on core %d: %s", (int)xPortGetCoreID(),
+             esp_err_to_name(s_uart_init_err));
+    vTaskDelete(NULL);
+    return;
+  }
 
   uart_to_node_ctx_t ctx = {0};
   uart_to_node_reset_handshake(&ctx);
@@ -520,6 +583,13 @@ static void uart_to_node_task(void *arg) {
   while (1) {
     if (fota_is_running()) {
       uart_flush_input(u);
+      uart_to_node_reset_rx_line(false);
+      TickType_t fota_now = xTaskGetTickCount();
+      if (ctx.state == UART_TO_NODE_STATE_CONNECTED &&
+          (int32_t)(fota_now - ctx.next_tx_tick) >= 0) {
+        uart_to_node_send_line("Connected");
+        ctx.next_tx_tick = fota_now + pdMS_TO_TICKS(1500);
+      }
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }
@@ -548,12 +618,17 @@ static void uart_to_node_task(void *arg) {
         break;
       }
       case UART_FIFO_OVF:
-        ESP_LOGW(TAG, "UART RX FIFO overflow (mất dữ liệu) -> flush RX");
         uart_flush_input(u);
+        xQueueReset(s_uart_queue);
+        uart_to_node_reset_rx_line(true);
+        stress_monitor_record_uart_overflow();
+        ESP_LOGW(TAG, "UART RX FIFO overflow (mất dữ liệu) -> flush RX");
         break;
       case UART_BUFFER_FULL:
-        ESP_LOGW(TAG, "UART driver ringbuffer full -> flush RX");
         uart_flush_input(u);
+        xQueueReset(s_uart_queue);
+        uart_to_node_reset_rx_line(true);
+        ESP_LOGW(TAG, "UART driver ringbuffer full -> flush RX");
         break;
       case UART_BREAK:
       case UART_PARITY_ERR:
@@ -617,11 +692,17 @@ esp_err_t uart_to_node_start(void) {
     return ESP_OK;
   }
   started = true;
+  stress_monitor_init();
 
-  ESP_RETURN_ON_ERROR(uart_to_node_uart_init(), TAG, "uart init failed");
+  s_uart_init_done_sem = xSemaphoreCreateBinary();
+  if (s_uart_init_done_sem == NULL) {
+    started = false;
+    return ESP_ERR_NO_MEM;
+  }
+  s_uart_init_err = ESP_ERR_TIMEOUT;
 
   uint32_t stack_words = 4096;
-  UBaseType_t prio = 5;
+  UBaseType_t prio = 7;
 #if defined(CONFIG_UART_TO_NODE_TASK_STACK)
   stack_words = (uint32_t)CONFIG_UART_TO_NODE_TASK_STACK;
 #endif
@@ -629,8 +710,26 @@ esp_err_t uart_to_node_start(void) {
   prio = (UBaseType_t)CONFIG_UART_TO_NODE_TASK_PRIO;
 #endif
 
-  BaseType_t ok = xTaskCreate(uart_to_node_task, "uart_to_node",
-                              (uint32_t)stack_words, NULL, prio, NULL);
-  return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+  /* Pin sang Core 1 để tách UART2 RX ISR khỏi Wi-Fi/LwIP trên Core 0 */
+  BaseType_t ok = xTaskCreatePinnedToCore(
+      uart_to_node_task, "uart_to_node", (uint32_t)stack_words, NULL, prio,
+      NULL, 1);
+  if (ok != pdPASS) {
+    vSemaphoreDelete(s_uart_init_done_sem);
+    s_uart_init_done_sem = NULL;
+    started = false;
+    return ESP_ERR_NO_MEM;
+  }
+
+  if (xSemaphoreTake(s_uart_init_done_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
+    ESP_LOGE(TAG, "Timed out waiting for UART init on Core 1");
+    return ESP_ERR_TIMEOUT;
+  }
+  vSemaphoreDelete(s_uart_init_done_sem);
+  s_uart_init_done_sem = NULL;
+  if (s_uart_init_err != ESP_OK) {
+    started = false;
+  }
+  return s_uart_init_err;
 #endif
 }

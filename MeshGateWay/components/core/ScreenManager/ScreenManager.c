@@ -3,6 +3,8 @@
 #include "screen_driver.h"
 #include "screen_renderer.h"
 #include "screen_dashboard.h"
+#include "screen_stress.h"
+#include "stress_monitor.h"
 
 #include "FOTAManager.h"
 #include "LinkListData.h"
@@ -19,6 +21,7 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -135,6 +138,11 @@ static void tft_screen_task(void *arg) {
   uint8_t last_ota_percent = 255;
   char c_ota_status[64] = "";
 
+  bool stress_screen_active = false;
+  bool stress_user_forced_dash = false;
+  size_t stress_selected_idx = 0;
+  TickType_t last_wave_draw_tick = 0;
+
   TickType_t last_touch_check = 0;
 
   while (1) {
@@ -174,6 +182,7 @@ static void tft_screen_task(void *arg) {
     }
 
     if (show_ota) {
+      stress_screen_active = false;
       if (!ota_overlay_active) {
         ota_overlay_active = true;
         last_ota_percent = 255;
@@ -224,8 +233,72 @@ static void tft_screen_task(void *arg) {
 
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
-    } else if (ota_overlay_active) {
+    }
+
+    TickType_t now_tick = xTaskGetTickCount();
+    size_t stress_count = stress_monitor_get_active_count();
+    if (stress_count == 0) {
+      stress_user_forced_dash = false;
+      stress_selected_idx = 0;
+    } else if (stress_selected_idx >= stress_count) {
+      stress_selected_idx = 0;
+    }
+
+    bool show_stress = (stress_count > 0 && !stress_user_forced_dash);
+    if (show_stress) {
+      bool force_wave_draw = false;
+      if (!stress_screen_active) {
+        ota_overlay_active = false;
+        stress_screen_active = true;
+        screen_stress_render_static();
+        force_wave_draw = true;
+      }
+
+      if ((now_tick - last_touch_check) >= pdMS_TO_TICKS(180)) {
+        int16_t tx = 0, ty = 0;
+        if (xpt2046_soft_poll(&tx, &ty)) {
+          last_touch_check = now_tick;
+          stress_touch_action_t act = screen_stress_hit_test(tx, ty);
+          if (act == STRESS_TOUCH_PREV && stress_count > 0) {
+            screen_stress_flash_button(act);
+            stress_selected_idx =
+                (stress_selected_idx == 0) ? (stress_count - 1U)
+                                           : (stress_selected_idx - 1U);
+            screen_stress_reset_cache();
+            force_wave_draw = true;
+          } else if (act == STRESS_TOUCH_NEXT && stress_count > 0) {
+            screen_stress_flash_button(act);
+            stress_selected_idx = (stress_selected_idx + 1U) % stress_count;
+            screen_stress_reset_cache();
+            force_wave_draw = true;
+          } else if (act == STRESS_TOUCH_RESET) {
+            screen_stress_flash_button(act);
+            stress_monitor_reset_stats((int)stress_selected_idx);
+            screen_stress_reset_cache();
+            force_wave_draw = true;
+          } else if (act == STRESS_TOUCH_DASH) {
+            stress_user_forced_dash = true;
+          }
+        }
+      }
+
+      if (!stress_user_forced_dash) {
+        bool draw_wave = force_wave_draw ||
+                         ((now_tick - last_wave_draw_tick) >= pdMS_TO_TICKS(100));
+        if (draw_wave) {
+          last_wave_draw_tick = now_tick;
+        }
+        bool ws_ok = websocket_is_connected();
+        screen_stress_render_update(stress_selected_idx, stress_count, ws_ok,
+                                    draw_wave);
+        vTaskDelay(pdMS_TO_TICKS(40));
+        continue;
+      }
+    }
+
+    if (ota_overlay_active || stress_screen_active) {
       ota_overlay_active = false;
+      stress_screen_active = false;
       screen_dashboard_render_static();
       c_hdr_title[0] = '\0';
       c_wifi[0] = '\0';
@@ -270,12 +343,14 @@ static void tft_screen_task(void *arg) {
     }
 
     // Touch Polling cho Nút Target Server / Local (bx=148..232, by=43..85)
-    TickType_t now_tick = xTaskGetTickCount();
+    // và vùng đáy quay lại Stress Monitor khi đang có Node stress test
     if ((now_tick - last_touch_check) >= pdMS_TO_TICKS(150)) {
       last_touch_check = now_tick;
       int16_t tx = 0, ty = 0;
       if (xpt2046_soft_poll(&tx, &ty)) {
-        if (ty >= 40 && ty <= 88 && tx >= 144 && tx <= 236) {
+        if (stress_count > 0 && ty >= 285 && ty <= TFT_HEIGHT) {
+          stress_user_forced_dash = false;
+        } else if (ty >= 40 && ty <= 88 && tx >= 144 && tx <= 236) {
           websocket_target_t cur = websocket_get_selected_target();
           const char *cur_url = get_ws_url();
           bool is_server = (cur == WEBSOCKET_TARGET_SERVER) ||
@@ -592,7 +667,13 @@ static void tft_screen_task(void *arg) {
     draw_segmented_bar_cached(152, 245, 80, 8, &cached_tx_pulse, tx_pulse_pct,
                               TFT_GREEN, TFT_BAR_BG);
 
-    snprintf(buf, sizeof(buf), "Pipe: UART1 (115k) <-> WS");
+#if defined(CONFIG_UART_TO_NODE_UART_NUM) && defined(CONFIG_UART_TO_NODE_BAUDRATE)
+    snprintf(buf, sizeof(buf), "Pipe: UART%d (%dk) <-> WS",
+             CONFIG_UART_TO_NODE_UART_NUM,
+             CONFIG_UART_TO_NODE_BAUDRATE / 1000);
+#else
+    snprintf(buf, sizeof(buf), "Pipe: UART2 (460k) <-> WS");
+#endif
     draw_text_cached_box(8, 255, 224, 8, c_pipe, sizeof(c_pipe), buf,
                          TFT_TEXT_MUTED, TFT_BG_MAIN, 1);
 
@@ -611,9 +692,16 @@ static void tft_screen_task(void *arg) {
     draw_text_cached_box(8, 293, 224, 8, c_diag_rst_rtc, sizeof(c_diag_rst_rtc),
                          buf, TFT_WHITE, TFT_BG_MAIN, 1);
 
-    snprintf(buf, sizeof(buf), "STATUS: ALL SERVICES HEALTHY");
-    draw_text_cached_box(8, 304, 224, 8, c_diag_status, sizeof(c_diag_status),
-                         buf, TFT_GREEN, TFT_BG_MAIN, 1);
+    if (stress_count > 0) {
+      snprintf(buf, sizeof(buf), "STRESS (%u) - TAP TO VIEW",
+               (unsigned)stress_count);
+      draw_text_cached_box(8, 304, 224, 8, c_diag_status, sizeof(c_diag_status),
+                           buf, TFT_YELLOW, TFT_BG_MAIN, 1);
+    } else {
+      snprintf(buf, sizeof(buf), "STATUS: ALL SERVICES HEALTHY");
+      draw_text_cached_box(8, 304, 224, 8, c_diag_status, sizeof(c_diag_status),
+                           buf, TFT_GREEN, TFT_BG_MAIN, 1);
+    }
 
     vTaskDelay(pdMS_TO_TICKS(50));
   }

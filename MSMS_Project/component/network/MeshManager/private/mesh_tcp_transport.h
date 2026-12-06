@@ -2,6 +2,7 @@
 #define MESH_TCP_TRANSPORT_H
 
 #include "MeshManager.h"
+#include "esp_event.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
 #include "mesh_stream_parser.h"
@@ -16,20 +17,31 @@ typedef struct {
   uint32_t peer_ip;
   char mac[18];
   uint32_t last_sequence;
+  TickType_t last_rx_tick;
+  TickType_t last_ack_tick;
   mesh_stream_parser_t parser;
 } mesh_tcp_client_t;
 
 typedef struct {
   DataManager_t *data;
   QueueHandle_t gateway_queue;
+  QueueHandle_t broadcast_queue;
+  QueueHandle_t node_tx_queue;
   EventGroupHandle_t events;
   TaskHandle_t task;
+  esp_event_handler_instance_t sta_disc_handler;
+  esp_event_handler_instance_t sta_ip_handler;
 
   volatile mesh_role_t desired_role;
   mesh_role_t active_role;
   volatile bool running;
+  volatile bool network_changed;
 
   int node_socket;
+  uint32_t connected_sta_ip;
+  uint8_t connected_parent_bssid[6];
+  TickType_t last_root_rx_tick;
+  uint32_t tx_since_ack;
   mesh_stream_parser_t node_parser;
   int listen_socket;
   mesh_tcp_client_t clients[CONFIG_MESH_TCP_MAX_CLIENTS];
@@ -58,7 +70,13 @@ void mesh_tcp_transport_get_stats(const mesh_tcp_transport_t *transport,
 esp_err_t mesh_tcp_transport_broadcast(mesh_tcp_transport_t *transport,
                                        const uint8_t *data, size_t length);
 esp_err_t mesh_tcp_transport_send_node_frame(mesh_tcp_transport_t *transport,
-                                            const uint8_t *data, size_t length);
+                                             const uint8_t *data,
+                                             size_t length);
 void mesh_tcp_transport_register_downstream_cb(mesh_downstream_cb_t cb);
+
+size_t mesh_tcp_transport_get_root_stress_count(void);
+bool mesh_tcp_transport_get_root_stress_node(size_t active_index,
+                                             mesh_root_stress_node_t *out);
+void mesh_tcp_transport_reset_root_stress(void);
 
 #endif /* MESH_TCP_TRANSPORT_H */

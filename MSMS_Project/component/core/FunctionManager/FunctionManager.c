@@ -101,7 +101,23 @@ static system_err_t uart_role_request(mesh_role_t role, void *context) {
 }
 
 static bool scanner_permission_policy(void) {
-  return !MeshManager_IsRoot();
+  return !MeshManager_IsRoot() && !MeshManager_IsStressTestEnabled();
+}
+
+static void sensor_sample_to_mesh_cb(PortId_t port, SensorType_t type,
+                                     const SensorData_t *data, void *context) {
+  (void)type;
+  (void)context;
+  if (data != NULL) {
+    MeshManager_PushSensorSample((uint8_t)(port + 1), data->data_fl[0], true);
+  }
+}
+
+static void mesh_mode_changed_cb(uint16_t freq_hz, bool stress_test,
+                                 void *context) {
+  (void)context;
+  SensorManager_SetSampleFreqHz(freq_hz);
+  SensorManager_SetSamplingPaused(stress_test || freq_hz == 0);
 }
 
 static bool function_manager_telemetry_provider(mesh_telemetry_port_entry_t *out_entries,
@@ -447,6 +463,8 @@ system_err_t FunctionManager_Init(DataManager_t *data) {
   if (mesh_p_ret != ESP_OK) {
     return function_manager_handle_init_failure(STAGE_BATTERY_STARTED, (system_err_t)mesh_p_ret);
   }
+  SensorManager_SetSampleCallback(sensor_sample_to_mesh_cb, NULL);
+  MeshManager_RegisterModeChangeCallback(mesh_mode_changed_cb, NULL);
   s_init_stage = STAGE_TELEMETRY_PROVIDER_SET;
 
   // Stage 10: Internet Manager (Boot default: MESH mode)
@@ -460,6 +478,9 @@ system_err_t FunctionManager_Init(DataManager_t *data) {
   if (result != MRS_OK) {
     return function_manager_handle_init_failure(STAGE_TELEMETRY_PROVIDER_SET, result);
   }
+  SensorManager_SetSampleFreqHz(MeshManager_GetSendFreqHz());
+  SensorManager_SetSamplingPaused(MeshManager_IsStressTestEnabled() ||
+                                  MeshManager_GetSendFreqHz() == 0);
   s_init_stage = STAGE_ALL_DONE;
 
   taskENTER_CRITICAL(&s_fm_gate_lock);
@@ -770,4 +791,38 @@ system_err_t FunctionManager_RefreshBatteryInfo(void) {
   BatteryManager_UpdateInfo(&s_data->objectInfo.batteryInfo);
   fm_api_exit();
   return MRS_OK;
+}
+
+system_err_t FunctionManager_SetSendFreqHz(uint16_t freq_hz) {
+  system_err_t gate = fm_api_enter();
+  if (gate != MRS_OK) return gate;
+
+  esp_err_t err = MeshManager_SetSendFreqHz(freq_hz);
+  fm_api_exit();
+  return (err == ESP_OK) ? MRS_OK : (system_err_t)err;
+}
+
+uint16_t FunctionManager_GetSendFreqHz(void) {
+  return MeshManager_GetSendFreqHz();
+}
+
+system_err_t FunctionManager_SetStressTestEnabled(bool enabled) {
+  system_err_t gate = fm_api_enter();
+  if (gate != MRS_OK) return gate;
+
+  esp_err_t err = MeshManager_SetStressTestEnabled(enabled);
+  fm_api_exit();
+  return (err == ESP_OK) ? MRS_OK : (system_err_t)err;
+}
+
+bool FunctionManager_IsStressTestEnabled(void) {
+  return MeshManager_IsStressTestEnabled();
+}
+
+bool FunctionManager_IsBatchingActive(void) {
+  return MeshManager_IsBatchingActive();
+}
+
+uint8_t FunctionManager_GetBatchSize(void) {
+  return MeshManager_GetBatchSize();
 }

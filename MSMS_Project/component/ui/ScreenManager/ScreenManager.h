@@ -121,6 +121,12 @@ void ScreenSensorResetField(void);
 
 system_err_t ScreenMeshRoot(DataManager_t *data);
 
+/** Root OLED Stress Monitor navigation helpers (UP/DOWN node switch, SEL reset). */
+bool ScreenManager_IsRootStressActive(void);
+void ScreenManager_RootStressPrev(void);
+void ScreenManager_RootStressNext(void);
+void ScreenManager_RootStressReset(void);
+
 system_err_t ScreenShowMeshInformation(DataManager_t *data);
 
 /**
@@ -129,6 +135,12 @@ system_err_t ScreenShowMeshInformation(DataManager_t *data);
 system_err_t ScreenShowOtaProgress(const char *status, uint8_t percent,
                                    uint32_t bytes_read, uint32_t total_bytes,
                                    const char *version);
+
+/**
+ * @brief Render interactive Send Frequency (0..1000 Hz) editor screen on OLED.
+ */
+system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
+                                  bool stress_test);
 
 /**
  * @brief Suspend or resume background menu/dashboard rendering.

@@ -62,6 +62,20 @@ bool MeshManager_ReceiveGatewayFrame(mesh_gateway_frame_t *frame,
 /** Callback for downstream frames received on Node from Root */
 typedef void (*mesh_downstream_cb_t)(DataManager_t *data, const char *json_str, size_t len);
 
+/** Wire encoding for high-rate (e.g. 1000 Hz) batched telemetry frames. */
+typedef enum {
+  MESH_HIGHRATE_ENC_BASE64 = 0,
+  MESH_HIGHRATE_ENC_JSON = 1,
+} mesh_highrate_encoding_t;
+
+/** Optional custom lock-free sample source for 1000 Hz mode (no internal ADC required). */
+typedef bool (*mesh_highrate_sample_fn)(int16_t *out_sample, uint16_t *out_scale,
+                                        uint8_t *out_port, void *context);
+
+/** Callback invoked whenever Node send frequency or Stress Test mode changes. */
+typedef void (*mesh_mode_change_cb_t)(uint16_t freq_hz, bool stress_test,
+                                      void *context);
+
 void MeshManager_RegisterDownstreamCallback(mesh_downstream_cb_t cb);
 
 /**
@@ -96,6 +110,41 @@ bool MeshManager_IsTelemetryPaused(void);
  * @return ESP_OK on success.
  */
 esp_err_t MeshManager_SendFrameToRoot(const char *json_str, size_t len);
+
+/** Broadcast an arbitrary JSON control command from Root to all connected Nodes. */
+esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len);
+
+/** Unified Node send frequency control (0=stop, 1..10=direct, 11..1000=auto-batch). */
+esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz);
+uint16_t MeshManager_GetSendFreqHz(void);
+esp_err_t MeshManager_SetStressTestEnabled(bool enabled);
+bool MeshManager_IsStressTestEnabled(void);
+bool MeshManager_IsBatchingActive(void);
+uint8_t MeshManager_GetBatchSize(void);
+esp_err_t MeshManager_SetBatchEncoding(mesh_highrate_encoding_t encoding);
+mesh_highrate_encoding_t MeshManager_GetBatchEncoding(void);
+void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn, void *context);
+void MeshManager_PushSensorSample(uint8_t port, float value, bool valid);
+void MeshManager_RegisterModeChangeCallback(mesh_mode_change_cb_t cb, void *context);
+
+#define MESH_ROOT_STRESS_MAX_NODES 8
+
+typedef struct {
+  char mac[18];
+  uint8_t mesh_level;
+  uint16_t target_hz;
+  uint16_t actual_hz;
+  uint32_t rx_batches;
+  uint32_t lost_batches;
+  uint32_t last_seq;
+  uint16_t ok_pct_x10; /* 0..1000 => 0.0% .. 100.0% */
+} mesh_root_stress_node_t;
+
+/** Root-side Stress Test telemetry stats (Node -> Root Wi-Fi Mesh hop). */
+size_t MeshManager_GetRootStressCount(void);
+bool MeshManager_GetRootStressNode(size_t active_index,
+                                   mesh_root_stress_node_t *out);
+void MeshManager_ResetRootStressStats(void);
 
 #if CONFIG_MSMS_ENABLE_TESTS
 void MeshManager_TestInjectStartFault(int fault_type);

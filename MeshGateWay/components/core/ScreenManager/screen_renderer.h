@@ -19,4 +19,14 @@ void draw_segmented_bar_cached(int16_t x, int16_t y, int16_t w, int16_t h, uint8
 void draw_progress_bar_cached(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t *cached_pct, uint8_t new_pct, uint16_t fg_color, uint16_t bg_color, uint16_t border_color);
 void draw_battery_glyph(int16_t x, int16_t y, int bat_pct);
 
+/**
+ * Fast DMA strip oscilloscope renderer:
+ * draws background + dotted grid + connected polyline + red glitch markers.
+ * Each byte in wave[]: bits 0..6 = amplitude (0..127), bit 7 = glitch flag.
+ */
+void tft_draw_waveform_box(int16_t x, int16_t y, int16_t w, int16_t h,
+                           const uint8_t *wave, uint16_t count,
+                           uint16_t bg_color, uint16_t grid_color,
+                           uint16_t trace_color, uint16_t glitch_color);
+
 #endif // SCREEN_RENDERER_H

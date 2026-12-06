@@ -197,6 +197,82 @@ function looksLikeMeshUdpJson(o) {
 }
 
 const seqStats = new Map();
+const highRateStats = new Map();
+
+function decodeHighRateBurst(pkt) {
+  if (!pkt || typeof pkt !== "object" || pkt.type !== "burst") return null;
+  const mac = pkt.M || pkt.i;
+  if (typeof mac !== "string" || !mac) return null;
+
+  const scale = Number(pkt.s) > 0 ? Number(pkt.s) : 1;
+  const rateHz = Number(pkt.fs) > 0 ? Number(pkt.fs) : 1000;
+  let samples = [];
+
+  if (typeof pkt.b64 === "string" && pkt.b64.length > 0) {
+    try {
+      const buf = Buffer.from(pkt.b64, "base64");
+      const count = Math.floor(buf.length / 2);
+      samples = new Array(count);
+      for (let i = 0; i < count; i++) {
+        samples[i] = buf.readInt16LE(i * 2) / scale;
+      }
+    } catch {
+      return null;
+    }
+  } else if (Array.isArray(pkt.d)) {
+    samples = pkt.d.map((v) => Number(v) / scale).filter(Number.isFinite);
+  } else {
+    return null;
+  }
+
+  if (samples.length === 0) return null;
+
+  let min = samples[0];
+  let max = samples[0];
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i];
+    if (x < min) min = x;
+    if (x > max) max = x;
+    sum += x;
+  }
+
+  return {
+    type: "burst",
+    v: Number(pkt.v) || 1,
+    seq: Number(pkt.seq) || 0,
+    n: Number(pkt.n) || 2,
+    mac,
+    M: mac,
+    rateHz,
+    fs: rateHz,
+    t0Ms: Number(pkt.t0) || Date.now(),
+    port: Number(pkt.p) || 0,
+    scale,
+    peak: Number(pkt.pk) || Math.max(2, Math.floor(rateHz / 2)),
+    stressTest: Boolean(pkt.st),
+    encoding: pkt.enc || (typeof pkt.b64 === "string" ? "i16_b64" : "i16_json"),
+    sampleCount: samples.length,
+    min,
+    max,
+    avg: Number((sum / samples.length).toFixed(3)),
+    samples,
+  };
+}
+
+function trackHighRate(batch) {
+  if (!batch || !batch.mac) return;
+  let st = highRateStats.get(batch.mac);
+  if (!st) {
+    st = { batches: 0, samples: 0, minSeq: batch.seq, maxSeq: batch.seq, rateHz: batch.rateHz };
+    highRateStats.set(batch.mac, st);
+  }
+  st.batches++;
+  st.samples += batch.sampleCount;
+  st.rateHz = batch.rateHz;
+  if (batch.seq < st.minSeq) st.minSeq = batch.seq;
+  if (batch.seq > st.maxSeq) st.maxSeq = batch.seq;
+}
 
 function trackSeq(pkt) {
   if (!pkt || typeof pkt !== "object") return;
@@ -956,6 +1032,64 @@ app.get("/api/history/export", async (req, res) => {
   }
 });
 
+// --- Unified Frequency (0..1000 Hz) & Stress Test Mode Control Endpoints ---
+app.post("/api/mesh/mode", (req, res) => {
+  try {
+    const body = req.body || {};
+    const rawFreq = body.freq_hz !== undefined ? body.freq_hz : body.rate_hz;
+    let freq_hz = 1;
+    if (rawFreq !== undefined) {
+      const parsedFreq = Number(rawFreq);
+      if (!Number.isFinite(parsedFreq) || parsedFreq < 0 || parsedFreq > 1000) {
+        return res.status(400).json({
+          ok: false,
+          error: "freq_hz must be between 0 and 1000 Hz",
+        });
+      }
+      freq_hz = Math.round(parsedFreq);
+    } else if (body.enable === false || body.mode === "stop") {
+      freq_hz = 0;
+    } else if (body.mode === "1000hz") {
+      freq_hz = 1000;
+    }
+
+    const stress_test =
+      typeof body.stress_test === "boolean" ? body.stress_test : undefined;
+    const encoding =
+      typeof body.encoding === "string" && body.encoding.toLowerCase() === "json"
+        ? "json"
+        : "base64";
+    const target = typeof body.target === "string" && body.target.trim()
+      ? body.target.trim()
+      : "all";
+
+    const cmd = {
+      type: "set_mode",
+      freq_hz,
+      encoding,
+      target,
+    };
+    if (stress_test !== undefined) {
+      cmd.stress_test = stress_test;
+    }
+    broadcast(cmd, null);
+    console.log("[ws] Broadcasted set_mode command:", JSON.stringify(cmd));
+    res.json({ ok: true, command: cmd, clients: wss.clients.size });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/highrate/batches", async (req, res) => {
+  try {
+    const { mac, limit } = req.query;
+    const rows = await store.getHighRateBatches(mac || null, limit || 50);
+    res.json({ ok: true, count: rows.length, batches: rows });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
@@ -1000,7 +1134,10 @@ wss.on("connection", async (ws, req) => {
       return;
     }
     const text = raw.toString();
-    console.log(`[ws] RX text from ${ip}: ${text}`);
+    const isBurstRaw = text.includes('"type":"burst"');
+    if (!isBurstRaw) {
+      console.log(`[ws] RX text from ${ip}: ${text}`);
+    }
 
     let parsed;
     try {
@@ -1015,10 +1152,26 @@ wss.on("connection", async (ws, req) => {
       parsed && typeof parsed === "object"
         ? parsed.type || "unknown"
         : "non-object";
-    console.log(`[ws] Parsed JSON from ${ip}: type=${msgType}`);
+    if (msgType !== "burst") {
+      console.log(`[ws] Parsed JSON from ${ip}: type=${msgType}`);
+    }
 
     const receivedAt = new Date();
+    let outboundPayload = parsed;
     try {
+      const burstBatch = decodeHighRateBurst(parsed);
+      if (burstBatch) {
+        trackHighRate(burstBatch);
+        outboundPayload = burstBatch;
+        if (typeof store.persistHighRateBatch === "function") {
+          Promise.resolve(
+            store.persistHighRateBatch(burstBatch, ip, receivedAt)
+          ).catch((error) =>
+            console.error("[db] persistHighRateBatch failed:", error.message)
+          );
+        }
+      }
+
       const uartPackets = parseUartFrames(parsed, state);
       uartPackets.forEach(({ idx, obj }) => {
         trackSeq(obj);
@@ -1109,7 +1262,7 @@ wss.on("connection", async (ws, req) => {
 
     // Database or parser failures must never change a valid JSON message into
     // plain text. Dashboard clients always receive the original structure.
-    broadcast(parsed, ws);
+    broadcast(outboundPayload, ws);
   });
 
   ws.on("close", () => {
@@ -1179,6 +1332,19 @@ setInterval(() => {
   }
   seqStats.clear();
 }, 10000);
+
+setInterval(() => {
+  if (highRateStats.size === 0) return;
+  for (const [mac, st] of highRateStats.entries()) {
+    const expected = Math.max(st.batches, st.maxSeq - st.minSeq + 1);
+    const lost = Math.max(0, expected - st.batches);
+    const actualHz = (st.samples / 5).toFixed(1);
+    console.log(
+      `[highrate] MAC=${mac} target=${st.rateHz}Hz actual=${actualHz}Hz batches=${st.batches}/5s lostBatches=${lost}`
+    );
+  }
+  highRateStats.clear();
+}, 5000);
 
 let cachedHostInfo = null;
 async function getHostInfo() {

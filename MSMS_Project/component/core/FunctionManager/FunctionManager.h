@@ -83,6 +83,13 @@ system_err_t FunctionManager_GetNetworkStatus(InternetManagerStatus_t *out);
 system_err_t FunctionManager_SetActuator(int gpio_num, bool enabled);
 system_err_t FunctionManager_RefreshBatteryInfo(void);
 
+system_err_t FunctionManager_SetSendFreqHz(uint16_t freq_hz);
+uint16_t FunctionManager_GetSendFreqHz(void);
+system_err_t FunctionManager_SetStressTestEnabled(bool enabled);
+bool FunctionManager_IsStressTestEnabled(void);
+bool FunctionManager_IsBatchingActive(void);
+uint8_t FunctionManager_GetBatchSize(void);
+
 #ifdef __cplusplus
 }
 #endif

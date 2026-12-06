@@ -22,15 +22,39 @@ menu "WiFi Mesh TCP config"
             The root also consumes one listening socket. Increase
             CONFIG_LWIP_MAX_SOCKETS before raising this value.
 
-    config MESH_TCP_SEND_INTERVAL_MS
-        int "Telemetry interval (ms)"
-        range 100 600000
-        default 1000
-
     config MESH_TCP_CONNECT_TIMEOUT_MS
         int "TCP connect/send timeout (ms)"
         range 500 30000
         default 5000
 
+    config MESH_SEND_FREQ_HZ
+        int "Node send frequency (Hz, 0=stop, 1-10=direct, 11-1000=auto-batch)"
+        range 0 1000
+        default 1
+        help
+            Unified Node telemetry/sampling frequency in Hz (0..1000).
+            0 Hz      : Pause sending (keep TCP alive).
+            1..10 Hz  : Send directly 1 sample per packet.
+            11..1000Hz: Automatically batch samples to keep ~10 packets/sec.
+            Values > 1000 Hz are rejected at compile time with #error.
+
+    config MESH_STRESS_TEST_ENABLE
+        bool "Enable triangle-wave stress test mode on boot"
+        default n
+        help
+            When enabled, Nodes generate a deterministic triangle wave
+            (0..1000, step 20) at CONFIG_MESH_SEND_FREQ_HZ so the PC stress
+            test script can plot the waveform and detect packet/sample loss.
+
+    choice MESH_BATCH_DEFAULT_ENCODING
+        prompt "Auto-batch wire encoding (used when freq > 10 Hz)"
+        default MESH_BATCH_ENCODING_BASE64
+
+        config MESH_BATCH_ENCODING_BASE64
+            bool "Base64 int16 (compact, ~3.7 KB/s at 1000 Hz)"
+
+        config MESH_BATCH_ENCODING_JSON
+            bool "JSON integer array (auto-falls back to Base64 above 500 Hz)"
+    endchoice
 
 endmenu

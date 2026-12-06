@@ -205,7 +205,7 @@
             "managed_reqs": [],
             "managed_priv_reqs": [ "espressif__esp_lcd_ili9341" ],
             "file": "D:/Engineering Project/MeshGateWay/build/esp-idf/ScreenManager/libScreenManager.a",
-            "sources": [ "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/ScreenManager.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_driver.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_renderer.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_dashboard.c" ],
+            "sources": [ "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/ScreenManager.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_driver.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_renderer.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_dashboard.c", "D:/Engineering Project/MeshGateWay/components/core/ScreenManager/screen_stress.c" ],
             "include_dirs": [ "." ]
         },
         "SystemMonitor": {
@@ -235,7 +235,7 @@
             "managed_reqs": [],
             "managed_priv_reqs": [],
             "file": "D:/Engineering Project/MeshGateWay/build/esp-idf/UartToNode/libUartToNode.a",
-            "sources": [ "D:/Engineering Project/MeshGateWay/components/core/UartToNode/UartToNode.c" ],
+            "sources": [ "D:/Engineering Project/MeshGateWay/components/core/UartToNode/UartToNode.c", "D:/Engineering Project/MeshGateWay/components/core/UartToNode/stress_monitor.c" ],
             "include_dirs": [ "." ]
         },
         "WebSocKetHandle": {

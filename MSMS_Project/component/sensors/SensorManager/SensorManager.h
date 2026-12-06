@@ -20,6 +20,9 @@ typedef enum {
 
 typedef bool (*sensor_manager_bus_lock_fn)(uint32_t timeout_ms, void *context);
 typedef void (*sensor_manager_bus_unlock_fn)(void *context);
+typedef void (*sensor_manager_sample_cb_t)(PortId_t port, SensorType_t type,
+                                           const SensorData_t *data,
+                                           void *context);
 
 sensor_manager_state_t SensorManager_GetState(void);
 system_err_t SensorManager_Init(DataManager_t *data);
@@ -30,6 +33,12 @@ system_err_t SensorManager_Deinit(void);
 void SensorManager_SetBusGuard(sensor_manager_bus_lock_fn lock_fn,
                                sensor_manager_bus_unlock_fn unlock_fn,
                                void *context);
+void SensorManager_SetSampleCallback(sensor_manager_sample_cb_t cb,
+                                     void *context);
+void SensorManager_SetSampleFreqHz(uint16_t freq_hz);
+uint16_t SensorManager_GetSampleFreqHz(void);
+void SensorManager_SetSamplingPaused(bool paused);
+bool SensorManager_IsSamplingPaused(void);
 
 system_err_t SensorManager_AssignSensor(PortId_t port,
                                         SensorType_t sensor_type);

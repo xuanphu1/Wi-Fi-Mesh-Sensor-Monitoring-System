@@ -35,6 +35,9 @@ esp_err_t uart_to_node_send_ota_start(const char *target, const char *target_det
                                      const char *version, uint32_t size,
                                      const char *md5);
 
+/** Gửi trực tiếp một dòng lệnh JSON (ví dụ set_mode) từ Gateway xuống Root qua UART */
+esp_err_t uart_to_node_send_raw_json(const char *json_str);
+
 #ifdef __cplusplus
 }
 #endif

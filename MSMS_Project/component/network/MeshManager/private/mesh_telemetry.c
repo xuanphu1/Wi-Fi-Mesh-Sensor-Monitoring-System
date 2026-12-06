@@ -49,6 +49,7 @@
 #include "TimeManager.h"
 #include "esp_mac.h"
 #include "esp_mesh_lite.h"
+#include "mesh_highrate.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -144,10 +145,16 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
   mesh_telemetry_port_entry_t entries[NUM_PORTS];
   size_t entry_count = 0;
   bool first_port = true;
+  bool cached_updated = false;
   if (MeshManager_GetTelemetryEntries(entries, NUM_PORTS, &entry_count)) {
     for (size_t i = 0; i < entry_count; i++) {
       if (!entries[i].valid) {
         continue;
+      }
+      if (!cached_updated && entries[i].field_count > 0) {
+        mesh_highrate_update_cached_sensor((uint8_t)(entries[i].port + 1),
+                                           entries[i].values[0], true);
+        cached_updated = true;
       }
       if (!append_format(buffer, capacity, &offset, "%s[%d,%d",
                          first_port ? "" : ",", (int)entries[i].port + 1, (int)entries[i].type)) {
@@ -166,6 +173,9 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
         return -1;
       }
     }
+  }
+  if (!cached_updated) {
+    mesh_highrate_update_cached_sensor(0, 0.0f, false);
   }
 
   if (!append_format(buffer, capacity, &offset, "]}")) {

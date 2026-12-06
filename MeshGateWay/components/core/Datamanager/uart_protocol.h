@@ -16,8 +16,8 @@ typedef struct
     QueueHandle_t uplink_queue;
 } dm_uart_t;
 
-/** Payload một lần đọc UART (chia nhỏ nếu chunk > UART_NODE_RX_DATA_MAX). */
-#define UART_NODE_RX_DATA_MAX 512
+/** Payload một dòng UART hoàn chỉnh kèm '\n' (đủ chứa frame tối đa 512B + '\n'). */
+#define UART_NODE_RX_DATA_MAX 520
 #define UART_NODE_RX_QUEUE_DEPTH 32
 
 typedef struct {

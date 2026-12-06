@@ -8,6 +8,7 @@
 #include "ws_ota.h"
 #include "WifiManager.h"
 #include "FOTAManager.h"
+#include "UartToNode.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "mdns.h"
@@ -198,6 +199,8 @@ void ws_transport_event_handler(void *arg, esp_event_base_t base,
                 strcmp(t_str, "time_response") == 0 ||
                 strcmp(t_str, "request_time_sync") == 0) {
               ws_handle_sync_time(root);
+            } else if (strcmp(t_str, "set_mode") == 0) {
+              uart_to_node_send_raw_json(json_buf);
             }
           }
           if (cJSON_IsString(j_version)) {

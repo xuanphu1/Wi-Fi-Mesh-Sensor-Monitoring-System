@@ -138,17 +138,28 @@ static void handle_gateway_line(char *line) {
     if (root != NULL) {
       cJSON *type_item = cJSON_GetObjectItem(root, "type");
       if (type_item != NULL && cJSON_IsString(type_item) &&
-          strcmp(type_item->valuestring, "time_sync") == 0) {
+          (strcmp(type_item->valuestring, "sync_time") == 0 ||
+           strcmp(type_item->valuestring, "time_sync") == 0)) {
         s_last_connected_tick = xTaskGetTickCount();
+        cJSON *ts_item = cJSON_GetObjectItem(root, "timestamp");
         cJSON *time_item = cJSON_GetObjectItem(root, "time");
+        uint32_t timestamp = (ts_item != NULL && cJSON_IsNumber(ts_item))
+                                 ? (uint32_t)ts_item->valuedouble
+                                 : 0;
         if (time_item != NULL && cJSON_IsString(time_item)) {
           int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
           if (sscanf(time_item->valuestring, "%d-%d-%d %d:%d:%d", &year, &month,
                      &day, &hour, &minute, &second) == 6) {
-            TimeManager_SetDateTime(year, month, day, hour, minute, second, 0);
+            TimeManager_SetDateTime(year, month, day, hour, minute, second,
+                                    timestamp);
             ESP_LOGI(TAG_UART_GATEWAY, "System time synced from Gateway: %s",
                      time_item->valuestring);
           }
+          MeshManager_BroadcastSyncTime(line, len);
+        } else if (timestamp > 0) {
+          TimeManager_SetEpochTime(timestamp);
+          ESP_LOGI(TAG_UART_GATEWAY,
+                   "System timestamp synced from Gateway: %" PRIu32, timestamp);
           MeshManager_BroadcastSyncTime(line, len);
         }
         cJSON_Delete(root);
@@ -178,6 +189,14 @@ static void handle_gateway_line(char *line) {
             s_ota_handler(s_data, line, len, s_ota_context);
           }
         }
+        cJSON_Delete(root);
+        return;
+      } else if (type_item != NULL && cJSON_IsString(type_item) &&
+                 strcmp(type_item->valuestring, "set_mode") == 0) {
+        s_last_connected_tick = xTaskGetTickCount();
+        ESP_LOGI(TAG_UART_GATEWAY, "Forwarding set_mode to Mesh Nodes: %s",
+                 line);
+        (void)MeshManager_BroadcastCommand(line, len);
         cJSON_Delete(root);
         return;
       }
@@ -282,8 +301,10 @@ static void uart_gateway_rx_task(void *pvParameter) {
         xQueueReceive(queue, &event, pdMS_TO_TICKS(50)) != pdTRUE) {
       TickType_t now = xTaskGetTickCount();
       if (s_connected_watchdog_enabled) {
-        if ((now - s_last_connected_tick) > pdMS_TO_TICKS(1000)) {
-          ESP_LOGW(TAG_UART_GATEWAY, "No 'Connected' heartbeat from gateway for >1s -> switch to node");
+        if (MeshManager_IsTelemetryPaused()) {
+          s_last_connected_tick = now;
+        } else if ((now - s_last_connected_tick) > pdMS_TO_TICKS(3000)) {
+          ESP_LOGW(TAG_UART_GATEWAY, "No 'Connected' heartbeat from gateway for >3s -> switch to node");
           if (s_role_request_handler != NULL) {
             (void)s_role_request_handler(MESH_ROLE_NODE, s_role_request_context);
           }

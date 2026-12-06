@@ -274,3 +274,117 @@ void draw_battery_glyph(int16_t x, int16_t y, int bat_pct) {
     tft_fill_rect(x + 2 + i * 6, y + 2, 4, 4, c);
   }
 }
+
+void tft_draw_waveform_box(int16_t x, int16_t y, int16_t w, int16_t h,
+                           const uint8_t *wave, uint16_t count,
+                           uint16_t bg_color, uint16_t grid_color,
+                           uint16_t trace_color, uint16_t glitch_color) {
+  if (w <= 2 || h <= 4 || x < 0 || y < 0 || (x + w) > TFT_WIDTH ||
+      (y + h) > TFT_HEIGHT || screen_internal_panel_handle == NULL ||
+      screen_internal_dma_buf == NULL) {
+    return;
+  }
+
+  int16_t max_lines = (int16_t)(TFT_DMA_BUF_PIXELS / w);
+  if (max_lines < 1) {
+    return;
+  }
+  if (max_lines > h) {
+    max_lines = h;
+  }
+
+  uint16_t bg_sw = swap16(bg_color);
+  uint16_t grid_sw = swap16(grid_color);
+  uint16_t trace_sw = swap16(trace_color);
+  uint16_t glitch_sw = swap16(glitch_color);
+
+  /* Precompute pixel Y coordinates (stack: max 240 bytes) */
+  uint8_t py_buf[TFT_WIDTH];
+  uint8_t gl_buf[TFT_WIDTH];
+  uint16_t draw_n = (count > (uint16_t)w) ? (uint16_t)w : count;
+  uint16_t src_start = (count > (uint16_t)w) ? (count - (uint16_t)w) : 0U;
+  int16_t x_offset = w - (int16_t)draw_n;
+
+  for (uint16_t i = 0; i < draw_n; i++) {
+    uint8_t raw = wave ? wave[src_start + i] : 0U;
+    uint8_t amp = raw & 0x7FU;
+    int16_t py = (h - 2) - (int16_t)(((int32_t)amp * (h - 4)) / 127);
+    if (py < 1) py = 1;
+    if (py > h - 2) py = h - 2;
+    py_buf[i] = (uint8_t)py;
+    gl_buf[i] = (raw & 0x80U) ? 1U : 0U;
+  }
+
+  int16_t grid_y1 = h / 4;
+  int16_t grid_y2 = h / 2;
+  int16_t grid_y3 = (h * 3) / 4;
+
+  for (int16_t strip_y = 0; strip_y < h; strip_y += max_lines) {
+    int16_t strip_h = h - strip_y;
+    if (strip_h > max_lines) {
+      strip_h = max_lines;
+    }
+
+    int total_px = (int)w * (int)strip_h;
+    for (int i = 0; i < total_px; i++) {
+      screen_internal_dma_buf[i] = bg_sw;
+    }
+
+    /* Subtle dotted oscilloscope grid */
+    for (int16_t r = 0; r < strip_h; r++) {
+      int16_t gy = strip_y + r;
+      int row_off = (int)r * (int)w;
+      if (gy == grid_y1 || gy == grid_y2 || gy == grid_y3) {
+        for (int16_t gx = 2; gx < w - 1; gx += 4) {
+          screen_internal_dma_buf[row_off + gx] = grid_sw;
+        }
+      }
+      if ((gy & 3) == 0) {
+        for (int16_t gx = 44; gx < w - 4; gx += 44) {
+          screen_internal_dma_buf[row_off + gx] = grid_sw;
+        }
+      }
+    }
+
+    /* Connected triangle-wave polyline + red glitch markers */
+    for (uint16_t i = 0; i < draw_n; i++) {
+      int16_t col = x_offset + (int16_t)i;
+      int16_t cur_y = (int16_t)py_buf[i];
+      int16_t prev_y = (i > 0) ? (int16_t)py_buf[i - 1U] : cur_y;
+
+      int16_t y0 = (cur_y < prev_y) ? cur_y : prev_y;
+      int16_t y1 = (cur_y > prev_y) ? cur_y : prev_y;
+      if (y1 < h - 2) {
+        y1++; /* 2px trace thickness */
+      }
+
+      uint16_t px_col = gl_buf[i] ? glitch_sw : trace_sw;
+      if (gl_buf[i]) {
+        /* Highlight glitch column at top bar and around trace point */
+        if (strip_y <= 3) {
+          int16_t top_end = (strip_y + strip_h < 4) ? (strip_y + strip_h) : 4;
+          for (int16_t gy = strip_y; gy < top_end; gy++) {
+            screen_internal_dma_buf[(gy - strip_y) * w + col] = glitch_sw;
+          }
+        }
+        int16_t g0 = (cur_y > 4) ? (cur_y - 4) : 1;
+        int16_t g1 = (cur_y + 4 < h - 1) ? (cur_y + 4) : (h - 2);
+        if (g0 < y0) y0 = g0;
+        if (g1 > y1) y1 = g1;
+      }
+
+      if (y1 < strip_y || y0 >= (strip_y + strip_h)) {
+        continue;
+      }
+      if (y0 < strip_y) y0 = strip_y;
+      if (y1 >= strip_y + strip_h) y1 = strip_y + strip_h - 1;
+
+      for (int16_t gy = y0; gy <= y1; gy++) {
+        screen_internal_dma_buf[(gy - strip_y) * w + col] = px_col;
+      }
+    }
+
+    tft_draw_bitmap_wait(x, y + strip_y, x + w, y + strip_y + strip_h,
+                         screen_internal_dma_buf);
+  }
+}

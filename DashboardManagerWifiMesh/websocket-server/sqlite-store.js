@@ -121,6 +121,24 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           notes TEXT DEFAULT '',
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS HighRateBatches (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          mac TEXT NOT NULL,
+          seq INTEGER,
+          t0Ms INTEGER,
+          serverTime TEXT NOT NULL,
+          rateHz INTEGER,
+          port INTEGER,
+          scale INTEGER,
+          sampleCount INTEGER NOT NULL,
+          minVal REAL,
+          maxVal REAL,
+          avgVal REAL,
+          samplesJson TEXT NOT NULL,
+          sourceIp TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_hr_mac_time ON HighRateBatches(mac, serverTime DESC);
       `);
 
       // Auto-migrate tables if created with older schema versions
@@ -845,10 +863,54 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     return await activeDb.all("SELECT * FROM OtaJobs ORDER BY startedAt DESC LIMIT ?", [max]);
   }
 
+  async function persistHighRateBatch(batch, sourceIp, receivedAt = new Date()) {
+    if (!batch || !batch.mac || !Array.isArray(batch.samples) || batch.samples.length === 0) {
+      return;
+    }
+    const activeDb = await ensureConnected();
+    await activeDb.run(
+      `INSERT INTO HighRateBatches
+       (mac, seq, t0Ms, serverTime, rateHz, port, scale, sampleCount, minVal, maxVal, avgVal, samplesJson, sourceIp)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        batch.mac,
+        Number(batch.seq) || 0,
+        Number(batch.t0Ms) || 0,
+        receivedAt.toISOString(),
+        Number(batch.rateHz) || 1000,
+        Number(batch.port) || 0,
+        Number(batch.scale) || 1,
+        batch.samples.length,
+        Number.isFinite(batch.min) ? batch.min : null,
+        Number.isFinite(batch.max) ? batch.max : null,
+        Number.isFinite(batch.avg) ? batch.avg : null,
+        JSON.stringify(batch.samples),
+        sourceIp || "",
+      ]
+    );
+  }
+
+  async function getHighRateBatches(mac = null, limit = 50) {
+    const activeDb = await ensureConnected();
+    const max = Math.max(1, Math.min(Number(limit) || 50, 500));
+    if (mac) {
+      return await activeDb.all(
+        "SELECT * FROM HighRateBatches WHERE mac = ? ORDER BY id DESC LIMIT ?",
+        [mac, max]
+      );
+    }
+    return await activeDb.all(
+      "SELECT * FROM HighRateBatches ORDER BY id DESC LIMIT ?",
+      [max]
+    );
+  }
+
   return {
     connect,
     persistMeshPacket,
     persistGatewayStatus,
+    persistHighRateBatch,
+    getHighRateBatches,
     getNodeSnapshot,
     getHistoryMacs,
     getHistorySeries,

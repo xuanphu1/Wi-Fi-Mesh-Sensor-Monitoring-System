@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/semphr.h"
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -722,11 +723,12 @@ void ScreenMeshTopology(DataManager_t *data) {
       my_draw_small_string(oled, 0, 34, "RSSI: --     Ch: 11");
     }
 
-    // Root IP
+    // Root IP (libesp_mesh_lite returns host byte order for level >= 2)
     esp_ip_addr_t root_ip = {0};
     char root_ip_str[16] = "0.0.0.0";
     if (esp_mesh_lite_get_root_ip(IPADDR_TYPE_V4, &root_ip) == ESP_OK && root_ip.u_addr.ip4.addr != 0) {
-      esp_ip4addr_ntoa(&root_ip.u_addr.ip4, root_ip_str, sizeof(root_ip_str));
+      esp_ip4_addr_t root_ip_net = {.addr = htonl(root_ip.u_addr.ip4.addr)};
+      esp_ip4addr_ntoa(&root_ip_net, root_ip_str, sizeof(root_ip_str));
     }
     snprintf(buf, sizeof(buf), "Root IP: %s", root_ip_str);
     my_draw_small_string(oled, 0, 45, buf);
@@ -759,6 +761,8 @@ void MenuRender_Task(void *pvParameters) {
     if (data != NULL && MeshManager_IsStarted() &&
         MeshManager_GetRole() == MESH_ROLE_ROOT) {
       ScreenMeshRoot(data);
+      vTaskDelay(pdMS_TO_TICKS(250)); /* ~4 FPS on Root OLED to keep I2C overhead minimal */
+      continue;
     } else if (data != NULL && data->screen.is_dashboard_active) {
       if (data->screen.dashboard_page == 0) {
         ScreenDashboard(data);
@@ -1078,6 +1082,40 @@ system_err_t ScreenShowDataSensor(const char *const *field_names,
   return MRS_OK;
 }
 
+static volatile size_t s_root_stress_selected = 0;
+
+bool ScreenManager_IsRootStressActive(void) {
+  return MeshManager_IsStarted() &&
+         MeshManager_GetRole() == MESH_ROLE_ROOT &&
+         MeshManager_GetRootStressCount() > 0;
+}
+
+void ScreenManager_RootStressPrev(void) {
+  size_t count = MeshManager_GetRootStressCount();
+  if (count == 0) {
+    s_root_stress_selected = 0;
+    return;
+  }
+  if (s_root_stress_selected == 0 || s_root_stress_selected >= count) {
+    s_root_stress_selected = count - 1U;
+  } else {
+    s_root_stress_selected--;
+  }
+}
+
+void ScreenManager_RootStressNext(void) {
+  size_t count = MeshManager_GetRootStressCount();
+  if (count == 0) {
+    s_root_stress_selected = 0;
+    return;
+  }
+  s_root_stress_selected = (s_root_stress_selected + 1U) % count;
+}
+
+void ScreenManager_RootStressReset(void) {
+  MeshManager_ResetRootStressStats();
+}
+
 system_err_t ScreenMeshRoot(DataManager_t *data) {
   if (oled == NULL) {
     ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenMeshRoot: oled is not initialized");
@@ -1092,10 +1130,61 @@ system_err_t ScreenMeshRoot(DataManager_t *data) {
     return MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
   }
 
-  const uint8_t node_count = MeshManager_GetConnectedNodeCount();
   UBaseType_t queue_used = 0;
   UBaseType_t queue_total = 0;
   MeshManager_GetGatewayQueueUsage(&queue_used, &queue_total);
+
+  /* Auto-switch to Root Stress Monitor when any Child Node is stress testing */
+  size_t stress_count = MeshManager_GetRootStressCount();
+  if (stress_count > 0) {
+    if (s_root_stress_selected >= stress_count) {
+      s_root_stress_selected = 0;
+    }
+    mesh_root_stress_node_t st = {0};
+    if (MeshManager_GetRootStressNode(s_root_stress_selected, &st)) {
+      const char *mac_tail = st.mac;
+      size_t mlen = strlen(st.mac);
+      if (mlen >= 8U) {
+        mac_tail = st.mac + (mlen - 8U);
+      }
+
+      char line0[48];
+      char line1[48];
+      char line2[48];
+      char line3[48];
+      char line4[48];
+
+      snprintf(line0, sizeof(line0), "STRESS %u/%u %4uHz",
+               (unsigned)(s_root_stress_selected + 1U), (unsigned)stress_count,
+               (unsigned)st.target_hz);
+      snprintf(line1, sizeof(line1), "MAC:..%.8s L%u", mac_tail,
+               (unsigned)st.mesh_level);
+      snprintf(line2, sizeof(line2), "OK:%3u.%u%% L:%lu",
+               (unsigned)(st.ok_pct_x10 / 10U),
+               (unsigned)(st.ok_pct_x10 % 10U),
+               (unsigned long)st.lost_batches);
+      snprintf(line3, sizeof(line3), "RX:%-5lu Act:%uHz",
+               (unsigned long)st.rx_batches, (unsigned)st.actual_hz);
+      snprintf(line4, sizeof(line4), "Q:%u/%u UP/DN SEL:0",
+               (unsigned)queue_used, (unsigned)queue_total);
+
+      ssd1306_clear_screen(oled, 0);
+      my_draw_small_string(oled, 0, 1, line0);
+      ssd1306_draw_line(oled, 0, 10, 127, 10);
+      my_draw_small_string(oled, 0, 13, line1);
+      ssd1306_draw_string(oled, 0, 24, (uint8_t *)line2, 12, 1);
+      my_draw_small_string(oled, 0, 40, line3);
+      my_draw_small_string(oled, 0, 54, line4);
+
+      esp_err_t ret = ssd1306_refresh_gram(oled);
+      if (oled_mutex != NULL) {
+        xSemaphoreGive(oled_mutex);
+      }
+      return (ret == ESP_OK) ? MRS_OK : MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
+    }
+  }
+
+  const uint8_t node_count = MeshManager_GetConnectedNodeCount();
 
   char node_line[24];
   char queue_line[32];
@@ -1209,6 +1298,63 @@ system_err_t ScreenShowOtaProgress(const char *status, uint8_t percent,
 
   esp_err_t ret = ssd1306_refresh_gram(oled);
 
+  if (oled_mutex != NULL) {
+    xSemaphoreGive(oled_mutex);
+  }
+  return (ret == ESP_OK) ? MRS_OK : MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
+}
+
+system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
+                                  bool stress_test) {
+  if (oled == NULL) {
+    return MRS_ERR_SCREENMANAGER_NOT_INIT;
+  }
+  if (oled_mutex != NULL &&
+      xSemaphoreTake(oled_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    return MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
+  }
+
+  ssd1306_clear_screen(oled, 0);
+
+  my_draw_small_string(oled, 10, 1, "SEND FREQ (0-1000)");
+  ssd1306_draw_line(oled, 0, 10, 127, 10);
+
+  char num_buf[8];
+  snprintf(num_buf, sizeof(num_buf), "%u", (unsigned)freq_hz);
+  size_t digits = strlen(num_buf);
+  int num_px = (int)(digits * 16U);
+  int total_px = num_px + 4 + 12; /* digits + gap + "Hz" */
+  int base_x = (SSD1306_WIDTH - total_px) / 2;
+  if (base_x < 0) {
+    base_x = 0;
+  }
+  int cursor_x = base_x;
+  for (size_t i = 0; i < digits; i++) {
+    ssd1306_draw_3216char(oled, (uint8_t)cursor_x, 13, (uint8_t)num_buf[i]);
+    cursor_x += 16;
+  }
+  ssd1306_draw_string(oled, (uint8_t)(cursor_x + 4), 29, (const uint8_t *)"Hz",
+                      12, 1);
+
+  char mode_buf[24];
+  if (freq_hz == 0) {
+    snprintf(mode_buf, sizeof(mode_buf), "Mode: STOP");
+  } else if (freq_hz <= 10) {
+    snprintf(mode_buf, sizeof(mode_buf), "DIRECT 1/p %s",
+             stress_test ? "[TRI]" : "");
+  } else {
+    unsigned batch = (unsigned)((freq_hz + 9U) / 10U);
+    snprintf(mode_buf, sizeof(mode_buf), "BATCH x%u %s", batch,
+             stress_test ? "[TRI]" : "");
+  }
+  my_draw_small_string(oled, 0, 47, mode_buf);
+
+  char hint_buf[24];
+  snprintf(hint_buf, sizeof(hint_buf), "SEL:+-%.3u  BACK:OK",
+           (unsigned)step_hz);
+  my_draw_small_string(oled, 0, 56, hint_buf);
+
+  esp_err_t ret = ssd1306_refresh_gram(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }

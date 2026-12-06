@@ -83,7 +83,15 @@ static esp_err_t start_wifi(void) {
     }
   }
   result = esp_wifi_start();
-  return result == ESP_ERR_WIFI_STATE ? ESP_OK : result;
+  if (result == ESP_OK || result == ESP_ERR_WIFI_STATE) {
+    esp_err_t ps_err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (ps_err != ESP_OK) {
+      ESP_LOGW(TAG, "Disable Wi-Fi power save failed: %s",
+               esp_err_to_name(ps_err));
+    }
+    return ESP_OK;
+  }
+  return result;
 }
 
 static void disable_pmf(void) {
@@ -110,7 +118,9 @@ static void log_system_info(TimerHandle_t timer) {
 
   esp_wifi_get_channel(&channel, &secondary);
   esp_wifi_get_mac(WIFI_IF_STA, station_mac);
-  esp_wifi_sta_get_ap_info(&parent);
+  if (esp_mesh_lite_get_level() > 1) {
+    esp_wifi_sta_get_ap_info(&parent);
+  }
   esp_wifi_ap_get_sta_list(&children);
 
   ESP_LOGI(TAG,
@@ -181,6 +191,7 @@ esp_err_t mesh_network_start(mesh_role_t role) {
     s_started_once = true;
   }
   disable_pmf();
+  (void)esp_wifi_set_ps(WIFI_PS_NONE);
 
   if (s_info_timer == NULL) {
     s_info_timer = xTimerCreate("mesh_info", pdMS_TO_TICKS(10000), pdTRUE,

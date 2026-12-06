@@ -29,7 +29,7 @@ menu "PinManager — UART"
 
     config UART_GATEWAY_BAUD_RATE
         int "UART gateway baudrate"
-        default 2000000
+        default 460800
         help
             Baudrate for the UART link from mesh root to gateway.
 

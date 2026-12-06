@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_mesh_lite.h"
 #include "freertos/queue.h"
+#include "mesh_highrate.h"
 #include "mesh_network.h"
 #include "mesh_tcp_transport.h"
 #include "sdkconfig.h"
@@ -338,6 +339,94 @@ esp_err_t MeshManager_SendFrameToRoot(const char *json_str, size_t len) {
   }
   return mesh_tcp_transport_send_node_frame(&s_manager.transport,
                                             (const uint8_t *)json_str, len);
+}
+
+esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len) {
+  if (json_str == NULL || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (!s_manager.started || MeshManager_GetRole() != MESH_ROLE_ROOT) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  return mesh_tcp_transport_broadcast(&s_manager.transport,
+                                      (const uint8_t *)json_str, len);
+}
+
+esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz) {
+  if (!s_manager.started) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+  return mesh_highrate_configure(freq_hz, mesh_highrate_is_stress_test(),
+                                 mesh_highrate_get_encoding());
+}
+
+uint16_t MeshManager_GetSendFreqHz(void) {
+  return mesh_highrate_get_freq_hz();
+}
+
+esp_err_t MeshManager_SetStressTestEnabled(bool enabled) {
+  if (!s_manager.started) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (enabled && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+  return mesh_highrate_configure(mesh_highrate_get_freq_hz(), enabled,
+                                 mesh_highrate_get_encoding());
+}
+
+bool MeshManager_IsStressTestEnabled(void) {
+  return mesh_highrate_is_stress_test();
+}
+
+bool MeshManager_IsBatchingActive(void) {
+  return mesh_highrate_is_batching();
+}
+
+uint8_t MeshManager_GetBatchSize(void) {
+  return mesh_highrate_get_batch_size();
+}
+
+esp_err_t MeshManager_SetBatchEncoding(mesh_highrate_encoding_t encoding) {
+  if (!s_manager.started) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  return mesh_highrate_configure(mesh_highrate_get_freq_hz(),
+                                 mesh_highrate_is_stress_test(), encoding);
+}
+
+mesh_highrate_encoding_t MeshManager_GetBatchEncoding(void) {
+  return mesh_highrate_get_encoding();
+}
+
+void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn,
+                                         void *context) {
+  mesh_highrate_set_sample_source(fn, context);
+}
+
+void MeshManager_PushSensorSample(uint8_t port, float value, bool valid) {
+  mesh_highrate_update_cached_sensor(port, value, valid);
+}
+
+void MeshManager_RegisterModeChangeCallback(mesh_mode_change_cb_t cb,
+                                            void *context) {
+  mesh_highrate_set_mode_change_cb(cb, context);
+}
+
+size_t MeshManager_GetRootStressCount(void) {
+  return mesh_tcp_transport_get_root_stress_count();
+}
+
+bool MeshManager_GetRootStressNode(size_t active_index,
+                                   mesh_root_stress_node_t *out) {
+  return mesh_tcp_transport_get_root_stress_node(active_index, out);
+}
+
+void MeshManager_ResetRootStressStats(void) {
+  mesh_tcp_transport_reset_root_stress();
 }
 
 int mesh_manager_get_throughput(void) { return 167; }

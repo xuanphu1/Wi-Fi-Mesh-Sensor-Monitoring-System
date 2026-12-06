@@ -5,6 +5,7 @@
 #include "SensorRegistry.h"
 #include "SensorRegistry_internal.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -75,6 +76,31 @@ static bool s_snapshot_valid[NUM_PORTS];
 static sensor_manager_bus_lock_fn s_bus_lock;
 static sensor_manager_bus_unlock_fn s_bus_unlock;
 static void *s_bus_context;
+static sensor_manager_sample_cb_t s_sample_cb;
+static void *s_sample_cb_context;
+static volatile uint16_t s_sample_freq_hz = 1;
+static volatile bool s_sampling_paused = false;
+
+void SensorManager_SetSampleCallback(sensor_manager_sample_cb_t cb,
+                                     void *context) {
+  s_sample_cb = cb;
+  s_sample_cb_context = context;
+}
+
+void SensorManager_SetSampleFreqHz(uint16_t freq_hz) {
+  if (freq_hz > 1000U) {
+    freq_hz = 1000U;
+  }
+  s_sample_freq_hz = freq_hz;
+}
+
+uint16_t SensorManager_GetSampleFreqHz(void) { return s_sample_freq_hz; }
+
+void SensorManager_SetSamplingPaused(bool paused) {
+  s_sampling_paused = paused;
+}
+
+bool SensorManager_IsSamplingPaused(void) { return s_sampling_paused; }
 
 static bool valid_port(PortId_t port) {
   return port >= PORT_1 && port < NUM_PORTS;
@@ -209,10 +235,18 @@ static system_err_t deinitialize_driver_locked(sensor_driver_t *driver) {
 
 static void sensor_sample_task(void *parameter) {
   (void)parameter;
+  TickType_t last_yield_tick = xTaskGetTickCount();
 
   while (!s_stop_requested) {
+    uint16_t freq_hz = s_sample_freq_hz;
+    if (s_sampling_paused || freq_hz == 0) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    bool any_assigned = false;
     for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
-      if (s_stop_requested) {
+      if (s_stop_requested || s_sampling_paused || s_sample_freq_hz == 0) {
         break;
       }
       if (!take_manager_lock(pdMS_TO_TICKS(1000))) {
@@ -224,6 +258,7 @@ static void sensor_sample_task(void *parameter) {
         xSemaphoreGive(s_mutex);
         continue;
       }
+      any_assigned = true;
 
       sensor_driver_t *driver =
           sensor_registry_get_driver_mutable(type);
@@ -239,11 +274,46 @@ static void sensor_sample_task(void *parameter) {
                  sensor_type_to_name(type), system_err_to_name(result));
       }
       xSemaphoreGive(s_mutex);
-      vTaskDelay(pdMS_TO_TICKS(10));
+
+      if (result == MRS_OK && s_sample_cb != NULL) {
+        s_sample_cb(port, type, &sample, s_sample_cb_context);
+      }
+      if (freq_hz <= 10U) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
     }
 
-    for (int ms = 0; ms < SENSOR_SAMPLE_INTERVAL_MS && !s_stop_requested; ms += 50) {
+    if (!any_assigned) {
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+
+    uint16_t cur_freq = s_sample_freq_hz;
+    if (s_sampling_paused || cur_freq == 0) {
       vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    uint32_t interval_ms = 1000U / (uint32_t)cur_freq;
+    if (interval_ms >= 50U) {
+      for (uint32_t ms = 0; ms < interval_ms && !s_stop_requested &&
+                            !s_sampling_paused && s_sample_freq_hz == cur_freq;
+           ms += 50U) {
+        uint32_t step = (interval_ms - ms < 50U) ? (interval_ms - ms) : 50U;
+        vTaskDelay(pdMS_TO_TICKS(step));
+      }
+    } else if (interval_ms >= 10U) {
+      vTaskDelay(pdMS_TO_TICKS(interval_ms));
+    } else {
+      uint32_t period_us = 1000000U / (uint32_t)cur_freq;
+      if (period_us > 200U) {
+        esp_rom_delay_us(period_us);
+      }
+      TickType_t now = xTaskGetTickCount();
+      if ((now - last_yield_tick) >= 1) {
+        vTaskDelay(1);
+        last_yield_tick = xTaskGetTickCount();
+      }
     }
   }
 
