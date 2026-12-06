@@ -1,165 +1,49 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-
-// @mui material components
-import Card from "@mui/material/Card";
 import Grid from "@mui/material/Grid";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 import MenuItem from "@mui/material/MenuItem";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import Select from "@mui/material/Select";
 import TextField from "@mui/material/TextField";
-import InputAdornment from "@mui/material/InputAdornment";
-
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
 import Button from "@mui/material/Button";
+import { IoDownloadOutline, IoRefreshOutline, IoRadioOutline, IoTimeOutline } from "react-icons/io5";
 
-// Vision UI Dashboard React example components
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Footer from "examples/Footer";
-
-// Charts (re-use existing examples)
 import LineChart from "examples/Charts/LineCharts/LineChart";
-
+import { useMeshRealtime } from "context/meshRealtime";
+import { useLanguage } from "context/language";
 import { getWebSocketUrl, getHttpUrl } from "utils/wsConfig";
-import { SENSOR_REGISTRY_FIELDS, sensorTypeToName, SensorType } from "utils/meshUdpJsonSchema";
-import { lineChartOptionsDashboard } from "layouts/dashboard/data/lineChartOptions";
-
 import {
-  IoDesktopOutline,
-  IoAnalyticsOutline,
-  IoCalendarOutline,
-  IoClose,
-  IoReload,
-  IoDownloadOutline,
-  IoExpand,
-  IoBarChart,
-  IoTrendingDown,
-  IoTrendingUp,
-  IoCube,
-  IoTimerOutline,
-  IoChevronDown,
-} from "react-icons/io5";
+  getAllSensorSchemas,
+  isMeshUdpSensorPayload,
+  parseMeshUdpSensorPayload,
+} from "utils/meshUdpJsonSchema";
+import {
+  TOKENS,
+  panelSx,
+  wellSx,
+  monoSx,
+  tabularSx,
+  statusBadgeSx,
+  sectionTitleSx,
+  labelCapsSx,
+  filterInputSx,
+  selectMenuProps,
+  secondaryBtnSx,
+} from "assets/theme/surfaceStyles";
 
-const historyFilterSx = {
-  "& .MuiOutlinedInput-root": {
-    borderRadius: "16px !important",
-    background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%) !important",
-    backdropFilter: "blur(18px)",
-    color: "#ffffff !important",
-    height: "56px",
-    border: "1px solid rgba(255, 255, 255, 0.10) !important",
-    boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-    "& fieldset": { borderColor: "transparent !important" },
-    "&:hover fieldset": { borderColor: "transparent !important" },
-    "&.Mui-focused": { borderColor: "#4318ff !important", border: "1px solid #4318ff !important" },
-  },
-  "& .MuiInputLabel-root": {
-    color: "rgba(255, 255, 255, 0.55) !important",
-    "&.Mui-focused, &.MuiInputLabel-shrink": {
-      color: "#ffffff !important",
-    },
-  },
-  "& .MuiSelect-select": {
-    color: "#ffffff !important",
-    display: "flex !important",
-    alignItems: "center !important",
-    padding: "14px 40px 14px 18px !important",
-    minHeight: "24px !important",
-    lineHeight: "1.5 !important",
-    boxSizing: "border-box",
-  },
-  "& .MuiInputBase-input": {
-    color: "#ffffff !important",
-    padding: "14px 18px !important",
-  },
-  "& input[type='datetime-local']::-webkit-calendar-picker-indicator": {
-    opacity: 0,
-    width: "100%",
-    height: "100%",
-    position: "absolute",
-    top: 0,
-    left: 0,
-    cursor: "pointer",
-  },
-};
+const LIVE_WINDOWS = [
+  { key: 60, label: "1m" },
+  { key: 300, label: "5m" },
+  { key: 900, label: "15m" },
+  { key: 3600, label: "1h" },
+  { key: 0, label: "All" },
+];
 
-const historySelectMenuProps = {
-  PaperProps: {
-    sx: {
-      mt: 1,
-      borderRadius: "12px",
-      background: "linear-gradient(127deg, rgba(15, 21, 55, 0.88) 0%, rgba(20, 26, 65, 0.88) 100%)",
-      backdropFilter: "blur(20px)",
-      border: "1px solid rgba(255, 255, 255, 0.12)",
-      boxShadow: "0 8px 32px rgba(0, 0, 0, 0.45)",
-      "& .MuiMenuItem-root": { color: "#fff", fontSize: "0.875rem" },
-      "& .MuiMenuItem-root:hover": { backgroundColor: "rgba(67, 24, 255, 0.22)" },
-      "& .MuiMenuItem-root.Mui-selected": { backgroundColor: "rgba(255, 255, 255, 0.20)" },
-    },
-  },
-};
-
-function SummaryCard({ title, value, sub, icon, iconBg, iconColor }) {
-  return (
-    <VuiBox
-      flex={1}
-      minWidth="180px"
-      p={2}
-      sx={{
-        background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-        borderRadius: "16px",
-        border: "1px solid rgba(255,255,255,0.10)",
-        backdropFilter: "blur(18px)",
-      }}
-    >
-      <VuiBox display="flex" alignItems="center" gap={2}>
-        <VuiBox
-          sx={{
-            minWidth: 40,
-            width: 40,
-            height: 40,
-            borderRadius: "10px",
-            background: iconBg,
-            color: iconColor,
-            display: "grid",
-            placeItems: "center",
-          }}
-        >
-          {icon}
-        </VuiBox>
-        <VuiBox overflow="hidden">
-          <VuiTypography variant="caption" color="text" display="block" noWrap>
-            {title}
-          </VuiTypography>
-          <VuiTypography variant="button" color="white" fontWeight="bold" display="block" noWrap>
-            {value}
-          </VuiTypography>
-          <VuiTypography variant="caption" color="text" display="block" sx={{ opacity: 0.5 }}>
-            {sub}
-          </VuiTypography>
-        </VuiBox>
-      </VuiBox>
-    </VuiBox>
-  );
-}
-
-function buildRangeStartIso(range) {
-  const now = Date.now();
-  const deltaMs =
-    range === "15m"
-      ? 15 * 60_000
-      : range === "1h"
-      ? 60 * 60_000
-      : range === "6h"
-      ? 6 * 60 * 60_000
-      : range === "24h"
-      ? 24 * 60 * 60_000
-      : 7 * 24 * 60 * 60_000;
-  return new Date(now - deltaMs).toISOString();
-}
+const MAX_LIVE_SAMPLES = 2500;
 
 function toDateTimeLocalValue(ms) {
   const d = new Date(ms);
@@ -167,73 +51,37 @@ function toDateTimeLocalValue(ms) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function openNativeDateTimePicker(inputEl) {
-  if (!inputEl) return;
-  if (typeof inputEl.showPicker === "function") {
-    try {
-      inputEl.showPicker();
-      return;
-    } catch {
-      // Some browsers throw when picker can't be programmatically opened.
-    }
-  }
-  inputEl.focus();
-}
-
 function normalizeMacRows(rows) {
   const map = new Map();
   (Array.isArray(rows) ? rows : []).forEach((r) => {
-    const mac = String(r?.mac || r?.ip || "").trim(); // fallback to ip if needed
+    const mac = String(r?.mac || r?.ip || "").trim();
     if (!mac) return;
-    const lastSeen = r?.lastSeen || null;
-    const sensors = r?.sensors || [];
-    if (!map.has(mac)) map.set(mac, { mac, lastSeen, sensors });
+    if (!map.has(mac)) map.set(mac, { mac, lastSeen: r?.lastSeen || null, sensors: r?.sensors || [] });
   });
   return Array.from(map.values());
 }
 
-const dbSensorNames = Object.fromEntries(
-  Object.entries(SensorType).map(([k, v]) => [v, k])
-);
-
 function buildSensorOptions(availableSensors = null) {
   const sensors = new Map();
-  Object.entries(SENSOR_REGISTRY_FIELDS).forEach(([typeStr, defs]) => {
-    const type = Number(typeStr);
-    if (!Number.isFinite(type) || type < 0) return;
-    const dbName = dbSensorNames[type] || `UNKNOWN_${type}`;
-    
-    // If availableSensors is provided, only include sensors in that list
+  getAllSensorSchemas().forEach((schema) => {
+    const dbName = schema.dbName;
     if (availableSensors && !availableSensors.includes(dbName)) return;
-
-    const sensorLabel = sensorTypeToName(type);
-    if (!sensors.has(dbName)) {
-      sensors.set(dbName, { label: sensorLabel, fields: [] });
-    }
-    (defs || []).forEach((d) => {
-      sensors.get(dbName).fields.push({
-        key: d.key,
-        label: d.description || d.key,
-        unit: d.unit || "",
-      });
+    if (!sensors.has(dbName)) sensors.set(dbName, { label: schema.displayName, fields: [] });
+    (schema.fields || []).forEach((d) => {
+      sensors.get(dbName).fields.push({ key: d.key, label: d.description || d.key, unit: d.unit || "" });
     });
   });
-  
+
   if (!availableSensors || availableSensors.includes("System")) {
-    if (!sensors.has("System")) {
-      sensors.set("System", { label: "System", fields: [] });
-    }
-    sensors.get("System").fields.push({
-      key: "packetloss",
-      label: "Packet Loss",
-      unit: "%"
-    });
+    if (!sensors.has("System")) sensors.set("System", { label: "System", fields: [] });
+    sensors.get("System").fields.push(
+      { key: "packetloss", label: "Packet Loss", unit: "%" },
+      { key: "battery_pct", label: "Battery Level", unit: "%" }
+    );
   }
 
   if (!availableSensors || availableSensors.includes("Gateway")) {
-    if (!sensors.has("Gateway")) {
-      sensors.set("Gateway", { label: "Gateway", fields: [] });
-    }
+    if (!sensors.has("Gateway")) sensors.set("Gateway", { label: "Gateway", fields: [] });
     sensors.get("Gateway").fields.push(
       { key: "cpu_load", label: "CPU Load", unit: "%" },
       { key: "ram_used", label: "RAM Used", unit: "%" },
@@ -243,48 +91,59 @@ function buildSensorOptions(availableSensors = null) {
     );
   }
 
-  return Array.from(sensors.entries()).map(([name, data]) => ({
-    name,
-    label: data.label,
-    fields: data.fields
-  })).sort((a, b) => a.label.localeCompare(b.label));
+  return Array.from(sensors.entries())
+    .map(([name, data]) => ({ name, label: data.label, fields: data.fields }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 function History() {
+  const { tr } = useLanguage();
+  const { selectedGatewayId = "all", sensorCatalogVersion = 0 } = useMeshRealtime() || {};
   const wsUrl = getWebSocketUrl();
   const httpUrl = getHttpUrl();
   const [nodeMac, setNodeMac] = useState("");
   const [sensor, setSensor] = useState("");
   const [field, setField] = useState("");
+  const [liveMode, setLiveMode] = useState(true);
+  const [liveWindowSec, setLiveWindowSec] = useState(300); // default 5m rolling live window
   const [fromLocal, setFromLocal] = useState(() => toDateTimeLocalValue(Date.now() - 60 * 60_000));
   const [macs, setMacs] = useState([]);
   const [samples, setSamples] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retryCnt, setRetryCnt] = useState(0);
-  const [exportProgress, setExportProgress] = useState(null);
+  const [wsConnected, setWsConnected] = useState(false);
 
   const wsRef = useRef(null);
-  const fromInputRef = useRef(null);
-  const requestSeqRef = useRef(1);
-  const metaReqIdRef = useRef(null);
-  const seriesReqIdRef = useRef(null);
+  const selectionRef = useRef({
+    nodeMac: "",
+    sensor: "",
+    field: "",
+    liveMode: true,
+    liveWindowSec: 300,
+  });
+
+  useEffect(() => {
+    selectionRef.current = { nodeMac, sensor, field, liveMode, liveWindowSec };
+  }, [nodeMac, sensor, field, liveMode, liveWindowSec]);
 
   const handleDownloadCsv = () => {
     if (!samples || samples.length === 0) return;
-    const header = `Time,Value\n`;
-    const rows = samples.map(s => {
-      // s.time might be a valid date string
-      let timeStr = s.time;
-      try { timeStr = new Date(s.time).toISOString(); } catch(e){}
-      return `${timeStr},${s.value}`;
-    }).join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+    const header = "Time,Value\n";
+    const rows = samples
+      .map((s) => {
+        let timeStr = s.time;
+        try {
+          timeStr = new Date(s.time).toISOString();
+        } catch {}
+        return `${timeStr},${s.value}`;
+      })
+      .join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    const safeMac = (nodeMac || "unknown").replace(/:/g, "-");
-    a.download = `history_${safeMac}_${sensor}_${field}.csv`;
+    a.download = `history_${(nodeMac || "unknown").replace(/:/g, "-")}_${sensor}_${field}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -298,39 +157,39 @@ function History() {
 
   const availableSensorsForMac = useMemo(() => {
     if (!nodeMac) return null;
-    const macData = macs.find(m => m.mac === nodeMac);
+    const macData = macs.find((m) => m.mac === nodeMac);
     return macData && Array.isArray(macData.sensors) && macData.sensors.length > 0 ? macData.sensors : null;
   }, [macs, nodeMac]);
 
-  const sensorConfig = useMemo(() => buildSensorOptions(availableSensorsForMac), [availableSensorsForMac]);
-  
+  const sensorConfig = useMemo(
+    () => buildSensorOptions(availableSensorsForMac),
+    [availableSensorsForMac, sensorCatalogVersion]
+  );
+
   const currentSensorFields = useMemo(() => {
-    const match = sensorConfig.find(s => s.name === sensor);
+    const match = sensorConfig.find((s) => s.name === sensor);
     return match ? match.fields : [];
   }, [sensorConfig, sensor]);
 
-  // If the currently selected sensor is no longer in the list of available sensors, select the first available one
   useEffect(() => {
-    if (sensorConfig.length > 0 && (!sensor || !sensorConfig.find(s => s.name === sensor))) {
+    if (sensorConfig.length > 0 && (!sensor || !sensorConfig.find((s) => s.name === sensor))) {
       setSensor(sensorConfig[0].name);
     }
   }, [sensorConfig, sensor]);
 
   useEffect(() => {
-    if (currentSensorFields.length > 0 && (!field || !currentSensorFields.find(f => f.key === field))) {
+    if (currentSensorFields.length > 0 && (!field || !currentSensorFields.find((f) => f.key === field))) {
       setField(currentSensorFields[0].key);
     }
   }, [currentSensorFields, field]);
 
   useEffect(() => {
-    if (!nodeMac && macs.length > 0) {
-      setNodeMac(macs[0].mac);
-    }
+    if (!nodeMac && macs.length > 0) setNodeMac(macs[0].mac);
   }, [macs, nodeMac]);
 
   useEffect(() => {
     if (!wsUrl) {
-      setError("WebSocket URL is empty");
+      setError("WebSocket URL is not configured.");
       return undefined;
     }
     let disposed = false;
@@ -339,17 +198,28 @@ function History() {
 
     const requestMeta = async () => {
       try {
-        const res = await fetch(`${httpUrl}/api/history/meta?limit=300`);
+        const metaUrl = new URL("/api/history/meta", httpUrl);
+        metaUrl.searchParams.set("limit", "300");
+        if (selectedGatewayId && selectedGatewayId !== "all") {
+          metaUrl.searchParams.set("gw_id", selectedGatewayId);
+        }
+        const res = await fetch(metaUrl.toString());
         const data = await res.json();
         if (data.macs) {
           const list = normalizeMacRows(data.macs);
           setMacs(list);
-          setNodeMac((prev) => (prev ? String(prev).trim() : "") || list[0]?.mac || "");
+          setNodeMac((prev) => {
+            const trimmed = prev ? String(prev).trim() : "";
+            if (trimmed && list.some((m) => m.mac === trimmed)) return trimmed;
+            return list[0]?.mac || "";
+          });
         }
       } catch (err) {
         setError(String(err.message));
       }
     };
+
+    requestMeta();
 
     const open = () => {
       if (disposed) return;
@@ -361,45 +231,129 @@ function History() {
       }
 
       wsRef.current.onopen = () => {
+        setWsConnected(true);
         requestMeta();
         metaTimer = setInterval(requestMeta, 5000);
       };
 
       wsRef.current.onmessage = (ev) => {
         if (typeof ev.data !== "string") return;
-        let msg;
         try {
-          msg = JSON.parse(ev.data);
-        } catch {
-          return;
-        }
+          const msg = JSON.parse(ev.data);
+          if (!msg || typeof msg !== "object") return;
 
-        if (msg && msg.type === "welcome" && Array.isArray(msg.nodeSnapshot)) {
-          const fallbackMacs = normalizeMacRows(
-            msg.nodeSnapshot.map((n) => ({ mac: n?.mac || n?.ip, lastSeen: n?.lastSeen || null }))
-          );
-          if (fallbackMacs.length > 0) {
-            setMacs((prev) => (prev.length > 0 ? prev : fallbackMacs));
-            setNodeMac((prev) => (prev ? String(prev).trim() : "") || fallbackMacs[0]?.mac || "");
+          if (msg.type === "welcome" && Array.isArray(msg.nodeSnapshot)) {
+            const fallbackMacs = normalizeMacRows(
+              msg.nodeSnapshot.map((n) => ({ mac: n?.mac || n?.ip, lastSeen: n?.lastSeen || null }))
+            );
+            if (fallbackMacs.length > 0) {
+              setMacs((prev) => (prev.length > 0 ? prev : fallbackMacs));
+              setNodeMac((prev) => (prev ? String(prev).trim() : "") || fallbackMacs[0]?.mac || "");
+            }
+            return;
           }
-          return;
-        }
+
+          const sel = selectionRef.current;
+          if (!sel.liveMode || !sel.nodeMac || !sel.sensor || !sel.field) return;
+
+          const targetMacUpper = sel.nodeMac.trim().toUpperCase();
+          let matchedValue = null;
+
+          // 1. Live Mesh Node sensor telemetry (MSBIN v2 or JSON)
+          if (isMeshUdpSensorPayload(msg)) {
+            const parsedRes = parseMeshUdpSensorPayload(msg);
+            if (parsedRes.ok && parsedRes.data) {
+              const p = parsedRes.data;
+              const msgMacUpper = String(p.staIpv4 || "").trim().toUpperCase();
+              if (msgMacUpper === targetMacUpper) {
+                if (sel.sensor === "System") {
+                  if (sel.field === "battery_pct" && Number.isFinite(p.batteryPercent)) {
+                    matchedValue = p.batteryPercent;
+                  } else if (sel.field === "packetloss" && Number.isFinite(p.packetLoss)) {
+                    matchedValue = p.packetLoss;
+                  }
+                } else {
+                  const schemas = getAllSensorSchemas();
+                  const targetSchema = schemas.find((s) => s.dbName === sel.sensor);
+                  for (const portRow of p.ports || []) {
+                    const typeMatches =
+                      (targetSchema && Number(portRow.sensorType) === Number(targetSchema.sensorType)) ||
+                      `SENSOR_${String(portRow.sensorName || "").toUpperCase().replace(/[^A-Z0-9]/g, "")}` ===
+                        String(sel.sensor).toUpperCase().replace(/[^A-Z0-9_]/g, "");
+                    if (!typeMatches) continue;
+                    const reading = (portRow.readings || []).find((r) => r.key === sel.field);
+                    if (reading && Number.isFinite(Number(reading.value))) {
+                      matchedValue = Number(reading.value);
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          } else if (msg.type === "gateway_status" && sel.sensor === "Gateway") {
+            // 2. Live Gateway metrics
+            const gwMacUpper = String(msg.mac || msg.sta_mac || "").trim().toUpperCase();
+            if (gwMacUpper && gwMacUpper === targetMacUpper) {
+              const gwFieldMap = {
+                cpu_load: msg.cpu_load_percent,
+                ram_used: msg.ram_used_percent,
+                wifi_rssi: msg.wifi_rssi,
+                battery_v: msg.battery_voltage_v,
+                uptime_s: msg.uptime_s,
+              };
+              const val = Number(gwFieldMap[sel.field]);
+              if (Number.isFinite(val)) matchedValue = val;
+            }
+          } else if (
+            msg.type === "packetloss_update" &&
+            sel.sensor === "System" &&
+            sel.field === "packetloss" &&
+            msg.data &&
+            typeof msg.data === "object"
+          ) {
+            const entry = Object.entries(msg.data).find(
+              ([k]) => String(k).trim().toUpperCase() === targetMacUpper
+            );
+            if (entry && Number.isFinite(Number(entry[1]))) {
+              matchedValue = Number(entry[1]);
+            }
+          }
+
+          if (matchedValue !== null && Number.isFinite(matchedValue)) {
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
+            const cutoffMs = sel.liveWindowSec > 0 ? nowMs - sel.liveWindowSec * 1000 : 0;
+            setSamples((prev) => {
+              const next = [...prev, { time: nowIso, value: matchedValue }];
+              const trimmed =
+                cutoffMs > 0
+                  ? next.filter((item) => {
+                      const t = new Date(item.time).getTime();
+                      return Number.isFinite(t) && t >= cutoffMs;
+                    })
+                  : next;
+              return trimmed.length > MAX_LIVE_SAMPLES
+                ? trimmed.slice(trimmed.length - MAX_LIVE_SAMPLES)
+                : trimmed;
+            });
+          }
+        } catch {}
       };
 
       wsRef.current.onclose = () => {
+        setWsConnected(false);
         if (disposed) return;
         if (metaTimer) clearInterval(metaTimer);
         reconnectTimer = setTimeout(open, 3000);
       };
 
       wsRef.current.onerror = () => {
-        setError("Failed to fetch");
+        setError("Unable to reach telemetry server.");
         setLoading(false);
       };
     };
 
     open();
-
     return () => {
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -412,7 +366,7 @@ function History() {
         wsRef.current.close();
       }
     };
-  }, [wsUrl]);
+  }, [wsUrl, httpUrl, selectedGatewayId]);
 
   useEffect(() => {
     if (!nodeMac || !sensor || !field) {
@@ -421,9 +375,14 @@ function History() {
     }
 
     setLoading(true);
-    setError(""); // Clear error before fetching
-    const from = fromLocal ? new Date(fromLocal).toISOString() : null;
-    
+    setError("");
+    const from = liveMode
+      ? liveWindowSec > 0
+        ? new Date(Date.now() - liveWindowSec * 1000).toISOString()
+        : null
+      : fromLocal
+        ? new Date(fromLocal).toISOString()
+        : null;
     const url = new URL("/api/history/series", httpUrl);
     url.searchParams.append("mac", nodeMac);
     url.searchParams.append("sensorName", sensor);
@@ -444,10 +403,10 @@ function History() {
         setError("");
       })
       .catch((err) => {
-        setError("Failed to fetch series: " + err.message);
+        setError("Failed to load history series: " + err.message);
         setLoading(false);
       });
-  }, [nodeMac, sensor, field, fromLocal, retryCnt, httpUrl]);
+  }, [nodeMac, sensor, field, fromLocal, liveMode, liveWindowSec, retryCnt, httpUrl]);
 
   const chartPoints = useMemo(
     () =>
@@ -456,43 +415,63 @@ function History() {
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)),
     [samples]
   );
+
   const selectedFieldMeta = useMemo(() => currentSensorFields.find((f) => f.key === field) || null, [currentSensorFields, field]);
   const unit = selectedFieldMeta?.unit || "";
-
-  const selectedFieldLabel = selectedFieldMeta?.label;
 
   const chartData = useMemo(
     () => [
       {
-        name: sensor ? `${sensor} · ${selectedFieldLabel || field}` : field || "value",
+        name: sensor ? `${sensor} · ${selectedFieldMeta?.label || field}` : field || "value",
         data: chartPoints,
       },
     ],
-    [sensor, selectedFieldLabel, field, chartPoints]
+    [sensor, selectedFieldMeta, field, chartPoints]
   );
 
   const chartOptions = useMemo(
     () => ({
-      ...lineChartOptionsDashboard,
+      chart: {
+        background: "transparent",
+        foreColor: TOKENS.textSecondary,
+        fontFamily: TOKENS.fontSans,
+        toolbar: { show: false },
+        animations: { enabled: false },
+        dropShadow: { enabled: false },
+      },
+      theme: { mode: "dark" },
+      colors: [TOKENS.accent],
+      stroke: { curve: "straight", width: 2 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: {
+          shadeIntensity: 1,
+          opacityFrom: 0.22,
+          opacityTo: 0.0,
+          stops: [0, 100],
+        },
+      },
+      grid: { borderColor: TOKENS.borderSubtle, strokeDashArray: 3 },
+      tooltip: { theme: "dark" },
       xaxis: {
-        ...lineChartOptionsDashboard.xaxis,
         type: "datetime",
-        categories: undefined,
+        axisBorder: { color: TOKENS.borderDefault },
+        axisTicks: { color: TOKENS.borderDefault },
         labels: {
-          ...lineChartOptionsDashboard.xaxis?.labels,
           datetimeUTC: false,
-          formatter: function(val) {
-            if (!val) return "";
-            const d = new Date(val);
-            return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          }
+          style: { colors: TOKENS.textMuted, fontSize: "11px", fontFamily: TOKENS.fontMono },
+          formatter: (val) =>
+            val ? new Date(val).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "",
         },
       },
       yaxis: {
-        ...lineChartOptionsDashboard.yaxis,
         title: {
           text: unit ? `Value (${unit})` : "Value",
-          style: { color: "#c8cfca", fontSize: "11px" },
+          style: { color: TOKENS.textSecondary, fontSize: "11px" },
+        },
+        labels: {
+          style: { colors: TOKENS.textMuted, fontSize: "11px", fontFamily: TOKENS.fontMono },
         },
       },
     }),
@@ -502,56 +481,64 @@ function History() {
   const summary = useMemo(() => {
     const avg = chartPoints.length
       ? (chartPoints.reduce((a, b) => a + b.y, 0) / chartPoints.length).toFixed(2)
-      : "0.00";
-    const minVal = chartPoints.length ? Math.min(...chartPoints.map((s) => s.y)).toFixed(2) : "0.00";
-    const maxVal = chartPoints.length ? Math.max(...chartPoints.map((s) => s.y)).toFixed(2) : "0.00";
-    const durationMs =
-      chartPoints.length >= 2 ? chartPoints[chartPoints.length - 1].x - chartPoints[0].x : 0;
-    const hrs = Math.floor(durationMs / 3600000);
-    const mins = Math.floor((durationMs % 3600000) / 60000);
-    const durationStr = durationMs ? `${hrs}h ${mins}m` : "0h 0m";
-
-    return { avg, min: minVal, max: maxVal, pts: chartPoints.length, dur: durationStr };
+      : "—";
+    const minVal = chartPoints.length ? Math.min(...chartPoints.map((s) => s.y)).toFixed(2) : "—";
+    const maxVal = chartPoints.length ? Math.max(...chartPoints.map((s) => s.y)).toFixed(2) : "—";
+    const durationMs = chartPoints.length >= 2 ? chartPoints[chartPoints.length - 1].x - chartPoints[0].x : 0;
+    const totalSec = Math.floor(durationMs / 1000);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const dur =
+      hrs > 0
+        ? `${hrs}h ${mins}m`
+        : mins > 0
+          ? `${mins}m ${secs}s`
+          : `${secs}s`;
+    const latestVal = chartPoints.length > 0 ? chartPoints[chartPoints.length - 1].y : null;
+    return { avg, min: minVal, max: maxVal, pts: chartPoints.length, dur, latestVal };
   }, [chartPoints]);
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <VuiBox py={3}>
-        <Grid container spacing={2} mb={3} alignItems="center">
-          <Grid item xs={12} md={4}>
-            <FormControl fullWidth variant="outlined" sx={historyFilterSx}>
+
+      {/* Filter Controls */}
+      <Box sx={{ ...panelSx, mb: 2.5 }}>
+        <Grid container spacing={2} alignItems="center">
+          <Grid item xs={12} sm={6} lg={3}>
+            <FormControl fullWidth size="small" sx={filterInputSx}>
+              <InputLabel id="history-mac-label">{tr("Device MAC / IP", "Địa chỉ MAC / IP thiết bị")}</InputLabel>
               <Select
-                id="history-ip"
+                labelId="history-mac-label"
+                label={tr("Device MAC / IP", "Địa chỉ MAC / IP thiết bị")}
                 value={nodeMac}
                 onChange={(e) => setNodeMac(String(e.target.value || "").trim())}
-                MenuProps={historySelectMenuProps}
-                IconComponent={(props) => <IoChevronDown {...props} color="rgba(255,255,255,0.6)" size="16px" style={{ marginRight: "12px", cursor: "pointer", position: "absolute", right: 0 }} />}
+                MenuProps={selectMenuProps}
               >
-                {macs.length === 0 ? (
+                {macs.length === 0 && (
                   <MenuItem value="" disabled>
-                    No MAC found in database
+                    {tr("No devices in database", "Chưa có thiết bị trong cơ sở dữ liệu")}
                   </MenuItem>
-                ) : null}
-                {macs.map((n) => {
-                  const isGateway = n.sensors?.includes("Gateway");
-                  return (
-                    <MenuItem key={n.mac} value={n.mac}>
-                      {isGateway ? `🌟 ${n.mac} (Gateway)` : n.mac}
-                    </MenuItem>
-                  );
-                })}
+                )}
+                {macs.map((n) => (
+                  <MenuItem key={n.mac} value={n.mac}>
+                    {n.sensors?.includes("Gateway") ? `${n.mac} (Gateway)` : n.mac}
+                  </MenuItem>
+                ))}
               </Select>
             </FormControl>
           </Grid>
-          <Grid item xs={12} md={4}>
-            <FormControl fullWidth variant="outlined" sx={historyFilterSx}>
+
+          <Grid item xs={12} sm={6} lg={3}>
+            <FormControl fullWidth size="small" sx={filterInputSx}>
+              <InputLabel id="history-sensor-label">{tr("Sensor Source", "Nguồn cảm biến")}</InputLabel>
               <Select
-                id="history-sensor"
+                labelId="history-sensor-label"
+                label={tr("Sensor Source", "Nguồn cảm biến")}
                 value={sensor}
                 onChange={(e) => setSensor(e.target.value)}
-                MenuProps={historySelectMenuProps}
-                IconComponent={(props) => <IoChevronDown {...props} color="rgba(255,255,255,0.6)" size="16px" style={{ marginRight: "12px", cursor: "pointer", position: "absolute", right: 0 }} />}
+                MenuProps={selectMenuProps}
               >
                 {sensorConfig.map((s) => (
                   <MenuItem key={s.name} value={s.name}>
@@ -561,223 +548,280 @@ function History() {
               </Select>
             </FormControl>
           </Grid>
-          <Grid item xs={12} md={4}>
-            <FormControl fullWidth variant="outlined" sx={historyFilterSx}>
+
+          <Grid item xs={12} sm={6} lg={3}>
+            <FormControl fullWidth size="small" sx={filterInputSx}>
+              <InputLabel id="history-field-label">{tr("Metric Field", "Trường dữ liệu")}</InputLabel>
               <Select
-                id="history-field"
+                labelId="history-field-label"
+                label={tr("Metric Field", "Trường dữ liệu")}
                 value={field}
                 onChange={(e) => setField(e.target.value)}
-                MenuProps={historySelectMenuProps}
-                IconComponent={(props) => <IoChevronDown {...props} color="rgba(255,255,255,0.6)" size="16px" style={{ marginRight: "12px", cursor: "pointer", position: "absolute", right: 0 }} />}
+                MenuProps={selectMenuProps}
               >
                 {currentSensorFields.map((s) => (
                   <MenuItem key={s.key} value={s.key}>
-                    {`${s.label} (${s.key}${s.unit ? `, ${s.unit}` : ""})`}
+                    {s.label} {s.unit ? `(${s.unit})` : ""}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
           </Grid>
-          <Grid item xs={12} md={12}>
-            <TextField
-              fullWidth
-              type="datetime-local"
-              value={fromLocal}
-              onChange={(e) => setFromLocal(e.target.value)}
-              inputRef={fromInputRef}
-              onClick={() => openNativeDateTimePicker(fromInputRef.current)}
-              onFocus={() => openNativeDateTimePicker(fromInputRef.current)}
-              inputProps={{ step: 60 }}
-              sx={historyFilterSx}
-              InputProps={{
-                endAdornment: (
-                  <InputAdornment position="end" sx={{ pointerEvents: "none" }}>
-                    <IoCalendarOutline color="rgba(255,255,255,0.4)" size="16px" />
-                  </InputAdornment>
-                ),
-              }}
-            />
-          </Grid>
-        </Grid>
 
-        <Card
-          sx={{
-            padding: "24px 20px",
-            background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-            border: "1px solid rgba(255, 255, 255, 0.10)",
-            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-            borderRadius: "16px",
-            backdropFilter: "blur(18px)",
-          }}
-        >
-          <VuiBox display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
-            <VuiBox>
-              <VuiTypography variant="h5" color="white" fontWeight="bold" mb={1}>
-                History / Charts
-              </VuiTypography>
-              <VuiTypography variant="caption" color="text">
-                MAC: {nodeMac || "-"} • Sensor: {sensor || "-"} • Field: {selectedFieldMeta?.label || field || "-"} • Start:{" "}
-                {fromLocal ? fromLocal.replace("T", " ") : "Latest"} •
-                Points: {samples.length}
-              </VuiTypography>
-            </VuiBox>
-            <VuiBox display="flex" gap={1}>
-              <Button
-                variant="outlined"
-                color="white"
-                size="small"
-                onClick={handleDownloadCsv}
-                sx={{ borderRadius: "8px", borderColor: "rgba(255,255,255,0.1)" }}
-              >
-                <IoDownloadOutline style={{ marginRight: 6 }} size="14px" /> Download Chart CSV
-              </Button>
-              <Button
-                variant="outlined"
-                color="white"
-                size="small"
-                onClick={handleDownloadAllMacCsv}
-                disabled={exportProgress !== null}
-                sx={{ borderRadius: "8px", borderColor: "rgba(255,255,255,0.1)", position: "relative", overflow: "hidden" }}
-              >
-                {exportProgress !== null && (
-                  <div style={{
-                    position: "absolute", left: 0, top: 0, bottom: 0, 
-                    width: `${Math.max(5, Math.round((exportProgress.current / exportProgress.total) * 100))}%`, 
-                    background: "rgba(56, 189, 248, 0.2)", zIndex: 0,
-                    transition: "width 0.2s"
-                  }} />
-                )}
-                <span style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center" }}>
-                  <IoDownloadOutline style={{ marginRight: 6 }} size="14px" /> 
-                  {exportProgress !== null 
-                    ? `Exporting... ${Math.round((exportProgress.current / exportProgress.total) * 100)}%`
-                    : "Export ALL for MAC"}
-                </span>
-              </Button>
-              <Button
-                variant="outlined"
-                color="white"
-                size="small"
-                sx={{ borderRadius: "8px", minWidth: "32px", p: 1, borderColor: "rgba(255,255,255,0.1)" }}
-              >
-                <IoExpand size="14px" />
-              </Button>
-            </VuiBox>
-          </VuiBox>
-
-          {error && !loading ? (
-            <VuiBox
-              sx={{
-                background: "rgba(255,40,92,0.05)",
-                border: "1px solid rgba(255,40,92,0.15)",
-                borderRadius: "12px",
-                p: 2.5,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                mb: 3,
-              }}
-            >
-              <VuiBox display="flex" alignItems="center" gap={2.5}>
-                <VuiBox
+          <Grid item xs={12} sm={6} lg={3}>
+            {liveMode ? (
+              <Box>
+                <Typography sx={{ fontSize: "0.7rem", color: TOKENS.textMuted, mb: 0.45 }}>
+                  {tr("Live Rolling Window", "Khung thời gian Live")}
+                </Typography>
+                <Box
+                  role="group"
+                  aria-label={tr("Live Rolling Window", "Khung thời gian Live")}
                   sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: "50%",
-                    background: "#ff285c",
-                    color: "#fff",
-                    display: "grid",
-                    placeItems: "center",
-                    boxShadow: "0 0 12px rgba(255,40,92,0.6)",
+                    display: "inline-flex",
+                    width: "100%",
+                    p: "2px",
+                    borderRadius: "8px",
+                    backgroundColor: TOKENS.bgWell,
+                    border: `1px solid ${TOKENS.borderInput}`,
                   }}
                 >
-                  <IoClose size="18px" />
-                </VuiBox>
-                <VuiBox>
-                  <VuiTypography variant="button" color="error" fontWeight="bold" display="block" mb={0.5}>
-                    Failed to fetch data
-                  </VuiTypography>
-                  <VuiTypography variant="caption" color="text">
-                    {error.includes("Waiting")
-                      ? "Waiting for connection to the backend server..."
-                      : "Unable to load chart data. Please check the connection or try again."}
-                  </VuiTypography>
-                </VuiBox>
-              </VuiBox>
-              <Button
-                variant="outlined"
-                color="info"
+                  {LIVE_WINDOWS.map((w) => {
+                    const active = liveWindowSec === w.key;
+                    return (
+                      <Button
+                        key={w.key}
+                        size="small"
+                        onClick={() => setLiveWindowSec(w.key)}
+                        sx={{
+                          flex: 1,
+                          minWidth: 0,
+                          px: 0.75,
+                          py: 0.35,
+                          minHeight: "32px",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          textTransform: "none",
+                          borderRadius: "6px",
+                          ...monoSx,
+                          backgroundColor: active ? TOKENS.accentTint : "transparent",
+                          color: active ? TOKENS.accent : TOKENS.textSecondary,
+                          border: `1px solid ${active ? TOKENS.accentBorder : "transparent"}`,
+                          "&:hover": {
+                            color: TOKENS.textPrimary,
+                            backgroundColor: active ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
+                          },
+                        }}
+                      >
+                        {w.label}
+                      </Button>
+                    );
+                  })}
+                </Box>
+              </Box>
+            ) : (
+              <TextField
+                fullWidth
                 size="small"
-                sx={{ borderRadius: "8px", borderColor: "rgba(0,117,255,0.3)" }}
-                onClick={() => setRetryCnt((c) => c + 1)}
+                type="datetime-local"
+                label={tr("Start Time", "Thời gian bắt đầu")}
+                value={fromLocal}
+                onChange={(e) => setFromLocal(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+                inputProps={{ step: 60 }}
+                sx={filterInputSx}
+              />
+            )}
+          </Grid>
+        </Grid>
+      </Box>
+
+      {/* Main Chart Panel */}
+      <Box sx={panelSx}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
+          <Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
+              <Typography component="h2" sx={sectionTitleSx}>
+                {tr("Telemetry Time Series", "Biểu đồ dữ liệu theo thời gian")}
+              </Typography>
+              {liveMode && (
+                <Box
+                  component="span"
+                  sx={{
+                    ...statusBadgeSx(wsConnected ? "success" : "warning"),
+                    ...monoSx,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      backgroundColor: wsConnected ? TOKENS.success : TOKENS.warning,
+                    }}
+                  />
+                  {wsConnected ? "LIVE" : tr("RECONNECTING", "ĐANG KẾT NỐI")}
+                </Box>
+              )}
+              {liveMode && summary.latestVal != null && (
+                <Typography
+                  component="span"
+                  sx={{
+                    fontSize: "0.9375rem",
+                    fontWeight: 700,
+                    color: TOKENS.accent,
+                    ...monoSx,
+                  }}
+                >
+                  {summary.latestVal.toFixed(2)}
+                  {unit ? ` ${unit}` : ""}
+                </Typography>
+              )}
+            </Box>
+            <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25, ...monoSx }}>
+              {nodeMac || "—"} · {sensor || "—"} · {selectedFieldMeta?.label || field || "—"} · {samples.length}{" "}
+              {tr("sample(s)", "mẫu")}
+            </Typography>
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+            {/* Live / History Mode Toggle */}
+            <Box
+              role="group"
+              aria-label={tr("Chart Mode", "Chế độ biểu đồ")}
+              sx={{
+                display: "inline-flex",
+                p: "2px",
+                borderRadius: "8px",
+                backgroundColor: TOKENS.bgWell,
+                border: `1px solid ${TOKENS.borderDefault}`,
+              }}
+            >
+              <Button
+                size="small"
+                onClick={() => setLiveMode(true)}
+                startIcon={<IoRadioOutline size={14} />}
+                sx={{
+                  minWidth: 0,
+                  px: 1.4,
+                  py: 0.4,
+                  minHeight: "30px",
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  textTransform: "none",
+                  borderRadius: "6px",
+                  backgroundColor: liveMode ? TOKENS.successTint : "transparent",
+                  color: liveMode ? TOKENS.success : TOKENS.textSecondary,
+                  border: `1px solid ${liveMode ? TOKENS.successBorder : "transparent"}`,
+                  "&:hover": {
+                    color: TOKENS.textPrimary,
+                    backgroundColor: liveMode ? TOKENS.successTint : "rgba(255,255,255,0.04)",
+                  },
+                }}
               >
-                <IoReload style={{ marginRight: 6 }} /> Retry
+                Live
               </Button>
-            </VuiBox>
-          ) : null}
+              <Button
+                size="small"
+                onClick={() => setLiveMode(false)}
+                startIcon={<IoTimeOutline size={14} />}
+                sx={{
+                  minWidth: 0,
+                  px: 1.4,
+                  py: 0.4,
+                  minHeight: "30px",
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  textTransform: "none",
+                  borderRadius: "6px",
+                  backgroundColor: !liveMode ? TOKENS.accentTint : "transparent",
+                  color: !liveMode ? TOKENS.accent : TOKENS.textSecondary,
+                  border: `1px solid ${!liveMode ? TOKENS.accentBorder : "transparent"}`,
+                  "&:hover": {
+                    color: TOKENS.textPrimary,
+                    backgroundColor: !liveMode ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
+                  },
+                }}
+              >
+                {tr("History", "Lịch sử")}
+              </Button>
+            </Box>
 
-          {loading ? (
-            <VuiTypography variant="button" color="text" mb="10px" display="block">
-              Loading chart data...
-            </VuiTypography>
-          ) : null}
+            <Button
+              size="small"
+              disabled={samples.length === 0}
+              onClick={handleDownloadCsv}
+              startIcon={<IoDownloadOutline size={14} />}
+              sx={secondaryBtnSx}
+            >
+              {tr("Export Chart CSV", "Xuất CSV biểu đồ")}
+            </Button>
+            <Button
+              size="small"
+              disabled={!nodeMac}
+              onClick={handleDownloadAllMacCsv}
+              startIcon={<IoDownloadOutline size={14} />}
+              sx={secondaryBtnSx}
+            >
+              {tr("Export All Device CSV", "Xuất toàn bộ CSV thiết bị")}
+            </Button>
+          </Box>
+        </Box>
 
-          <VuiBox sx={{ height: "320px", mt: 2 }}>
-            <LineChart lineChartData={chartData} lineChartOptions={chartOptions} />
-          </VuiBox>
+        {error && !loading && (
+          <Box
+            sx={{
+              p: 1.5,
+              mb: 2,
+              borderRadius: "8px",
+              backgroundColor: TOKENS.errorTint,
+              border: `1px solid ${TOKENS.errorBorder}`,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 1.5,
+            }}
+          >
+            <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.error }}>
+              {error}
+            </Typography>
+            <Button size="small" onClick={() => setRetryCnt((c) => c + 1)} startIcon={<IoRefreshOutline size={14} />} sx={secondaryBtnSx}>
+              Retry
+            </Button>
+          </Box>
+        )}
 
-          <VuiBox display="flex" flexWrap="wrap" gap={2} mt={3}>
-            <SummaryCard
-              title="Average"
-              value={`${summary.avg} ${unit}`}
-              sub="-"
-              icon={<IoBarChart size="18px" />}
-              iconBg="rgba(138,44,255,0.2)"
-              iconColor="#8a2cff"
-            />
-            <SummaryCard
-              title="Min"
-              value={`${summary.min} ${unit}`}
-              sub="-"
-              icon={<IoTrendingDown size="18px" />}
-              iconBg="rgba(0,117,255,0.2)"
-              iconColor="#0075ff"
-            />
-            <SummaryCard
-              title="Max"
-              value={`${summary.max} ${unit}`}
-              sub="-"
-              icon={<IoTrendingUp size="18px" />}
-              iconBg="rgba(1,247,167,0.2)"
-              iconColor="#01f7a7"
-            />
-            <SummaryCard
-              title="Total Points"
-              value={summary.pts}
-              sub="-"
-              icon={<IoCube size="18px" />}
-              iconBg="rgba(255,181,71,0.2)"
-              iconColor="#ffb547"
-            />
-            <SummaryCard
-              title="Displayed Timespan"
-              value={summary.dur}
-              sub="-"
-              icon={<IoTimerOutline size="18px" />}
-              iconBg="rgba(255,40,92,0.2)"
-              iconColor="#ff285c"
-            />
-          </VuiBox>
-        </Card>
+        {loading && (
+          <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mb: 1.5 }}>
+            Loading historical samples...
+          </Typography>
+        )}
 
-        <VuiTypography variant="caption" color="text" display="block" mt={3} mb={1}>
-          Showing data from {fromLocal ? new Date(fromLocal).toLocaleString() : "Latest"}
-        </VuiTypography>
-      </VuiBox>
-      <Footer />
+        <Box sx={{ height: 340, width: "100%" }}>
+          <LineChart lineChartData={chartData} lineChartOptions={chartOptions} />
+        </Box>
+
+        {/* Summary Metrics Strip */}
+        <Grid container spacing={1.5} mt={2}>
+          {[
+            { label: tr("Average", "Trung bình"), value: summary.avg !== "—" ? `${summary.avg}${unit ? ` ${unit}` : ""}` : "—" },
+            { label: tr("Minimum", "Nhỏ nhất"), value: summary.min !== "—" ? `${summary.min}${unit ? ` ${unit}` : ""}` : "—" },
+            { label: tr("Maximum", "Lớn nhất"), value: summary.max !== "—" ? `${summary.max}${unit ? ` ${unit}` : ""}` : "—" },
+            { label: tr("Samples", "Số mẫu"), value: String(summary.pts) },
+            { label: tr("Timespan", "Khoảng thời gian"), value: summary.dur },
+          ].map((stat) => (
+            <Grid item xs={6} sm={4} md key={stat.label}>
+              <Box sx={wellSx}>
+                <Typography sx={labelCapsSx}>{stat.label}</Typography>
+                <Typography sx={{ fontSize: "1.0625rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.5, ...monoSx, ...tabularSx }}>
+                  {stat.value}
+                </Typography>
+              </Box>
+            </Grid>
+          ))}
+        </Grid>
+      </Box>
     </DashboardLayout>
   );
 }
 
 export default History;
-

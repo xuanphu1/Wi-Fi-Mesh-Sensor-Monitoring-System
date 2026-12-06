@@ -7,6 +7,7 @@
 #include "ws_time_sync.h"
 #include "ws_ota.h"
 #include "WifiManager.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
@@ -14,6 +15,27 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+static void ws_derive_gw_id_from_mac(const char *mac_str, char *out,
+                                     size_t out_len) {
+  if (out == NULL || out_len == 0) {
+    return;
+  }
+  char hex[13] = {0};
+  size_t hex_len = 0;
+  if (mac_str != NULL) {
+    for (size_t i = 0; mac_str[i] != '\0' && hex_len < 12; i++) {
+      if (isxdigit((unsigned char)mac_str[i])) {
+        hex[hex_len++] = (char)toupper((unsigned char)mac_str[i]);
+      }
+    }
+  }
+  if (hex_len >= 6) {
+    snprintf(out, out_len, "GW-%s", hex + (hex_len - 6));
+  } else {
+    snprintf(out, out_len, "gw-default");
+  }
+}
 
 const char *gateway_power_source_str(uint32_t pack_mv,
                                      bool have_voltage) {
@@ -138,13 +160,21 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
 
   char mac_buf[20] = "";
   wifi_manager_get_mac_info(mac_buf, sizeof(mac_buf));
+  char gw_id_buf[20] = "";
+  ws_derive_gw_id_from_mac(mac_buf, gw_id_buf, sizeof(gw_id_buf));
+  const esp_app_desc_t *app_desc = esp_app_get_description();
+  cJSON_AddStringToObject(root, "gw_id", gw_id_buf);
+  cJSON_AddStringToObject(root, "mesh_id", "mesh-default");
   cJSON_AddStringToObject(root, "mac", mac_buf);
   cJSON_AddStringToObject(root, "sta_mac", mac_buf);
+  if (app_desc != NULL) {
+    cJSON_AddStringToObject(root, "firmware_ver", app_desc->version);
+  }
 
   char *json_str = cJSON_PrintUnformatted(root);
   cJSON_Delete(root);
   if (json_str != NULL) {
-    ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(2000));
+    ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(5000));
     free(json_str);
   }
 }
@@ -153,9 +183,22 @@ void SendSignalRegister(void) {
   if (ws_internal_client == NULL) {
     return;
   }
+  char mac_buf[20] = "";
+  wifi_manager_get_mac_info(mac_buf, sizeof(mac_buf));
+  char gw_id_buf[20] = "";
+  ws_derive_gw_id_from_mac(mac_buf, gw_id_buf, sizeof(gw_id_buf));
+  const esp_app_desc_t *app_desc = esp_app_get_description();
+
   cJSON *data = cJSON_CreateObject();
   cJSON_AddStringToObject(data, "type", "register");
   cJSON_AddStringToObject(data, "clientType", "esp32");
+  cJSON_AddStringToObject(data, "gw_id", gw_id_buf);
+  cJSON_AddStringToObject(data, "mesh_id", "mesh-default");
+  cJSON_AddStringToObject(data, "mac", mac_buf);
+  cJSON_AddStringToObject(data, "sta_mac", mac_buf);
+  if (app_desc != NULL) {
+    cJSON_AddStringToObject(data, "firmware_ver", app_desc->version);
+  }
 
   char *json_str = cJSON_PrintUnformatted(data);
   if (json_str) {
@@ -196,7 +239,7 @@ void ws_send_uart_rx_payload(const char *payload, size_t payload_len) {
       ws_ota_handle_node_progress_from_uart(payload);
     }
 
-    ws_send_text_locked(payload, payload_len, pdMS_TO_TICKS(2000));
+    ws_send_text_locked(payload, payload_len, pdMS_TO_TICKS(5000));
     return;
   }
 
@@ -208,18 +251,24 @@ void ws_send_uart_rx_payload(const char *payload, size_t payload_len) {
   char *json_str = cJSON_PrintUnformatted(root);
   cJSON_Delete(root);
   if (json_str) {
-    ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(2000));
+    ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(5000));
     free(json_str);
   }
 }
 
-/** Nhận chunk UART từ queue, ghép theo '\n' rồi mới gửi WS để tránh cắt bản tin. */
+/** Nhận chunk UART từ queue: gửi trực tiếp WS Binary cho MSBIN v1, hoặc ghép '\n' cho JSON text. */
 void ws_send_uart_rx_item(const uart_node_rx_item_t *item) {
   enum { WS_UART_LINE_BUF_SZ = 2048 };
   static char s_ws_uart_line[WS_UART_LINE_BUF_SZ];
   static size_t s_ws_uart_line_len = 0;
 
   if (!item || item->len == 0) {
+    return;
+  }
+
+  /* Fast-path Tier 2: MSBIN binary frame -> WebSocket Binary frame trực tiếp */
+  if (item->is_binary) {
+    (void)ws_send_bin_locked(item->data, item->len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
     return;
   }
 

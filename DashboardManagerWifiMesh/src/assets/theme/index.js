@@ -1,25 +1,5 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-// @mui material components
 import { createTheme } from "@mui/material/styles";
 
-// Vision UI Dashboard React base styles
 import colors from "assets/theme/base/colors";
 import breakpoints from "assets/theme/base/breakpoints";
 import typography from "assets/theme/base/typography";
@@ -27,7 +7,6 @@ import boxShadows from "assets/theme/base/boxShadows";
 import borders from "assets/theme/base/borders";
 import globals from "assets/theme/base/globals";
 
-// Vision UI Dashboard React helper functions
 import boxShadow from "assets/theme/functions/boxShadow";
 import hexToRgb from "assets/theme/functions/hexToRgb";
 import linearGradient from "assets/theme/functions/linearGradient";
@@ -35,7 +14,6 @@ import tripleLinearGradient from "assets/theme/functions/tripleLinearGradient";
 import pxToRem from "assets/theme/functions/pxToRem";
 import rgba from "assets/theme/functions/rgba";
 
-// Vision UI Dashboard React components base styles for @mui material components
 import sidenav from "assets/theme/components/sidenav";
 import list from "assets/theme/components/list";
 import listItem from "assets/theme/components/list/listItem";
@@ -82,7 +60,10 @@ import link from "assets/theme/components/link";
 
 export default createTheme({
   breakpoints: { ...breakpoints },
-  palette: { ...colors },
+  palette: {
+    mode: "dark",
+    ...colors,
+  },
   typography: { ...typography },
   boxShadows: { ...boxShadows },
   borders: { ...borders },
@@ -142,6 +123,18 @@ export default createTheme({
     MuiOutlinedInput: { ...input },
     MuiFilledInput: { ...input },
     MuiPopover: { ...popover },
+    MuiDialog: {
+      styleOverrides: {
+        paper: {
+          backgroundColor: "#131A27",
+          backgroundImage: "none",
+          border: "1px solid #2D3B54",
+          borderRadius: "10px",
+          color: "#F1F5F9",
+          boxShadow: "0 16px 40px rgba(0, 0, 0, 0.55)",
+        },
+      },
+    },
     MuiButtonBase: { ...buttonBase },
     MuiIcon: { ...icon },
     MuiSvgIcon: { ...svgIcon },

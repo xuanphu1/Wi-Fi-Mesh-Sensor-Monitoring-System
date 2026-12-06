@@ -1,238 +1,207 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
 import { useEffect } from "react";
-
-// react-router-dom components
 import { useLocation, NavLink } from "react-router-dom";
-
-// prop-types is a library for typechecking of props.
 import PropTypes from "prop-types";
-
-// @mui material components
 import List from "@mui/material/List";
 import Divider from "@mui/material/Divider";
 import Link from "@mui/material/Link";
-import Icon from "@mui/material/Icon";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
+import IconButton from "@mui/material/IconButton";
+import useMediaQuery from "@mui/material/useMediaQuery";
+import { useTheme } from "@mui/material/styles";
+import { IoCloseOutline } from "react-icons/io5";
 
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
-// Vision UI Dashboard React example components
 import SidenavCollapse from "examples/Sidenav/SidenavCollapse";
-
-// Custom styles for the Sidenav
 import SidenavRoot from "examples/Sidenav/SidenavRoot";
-import sidenavLogoLabel from "examples/Sidenav/styles/sidenav";
+import { useVisionUIController, setMiniSidenav } from "context";
+import { useLanguage } from "context/language";
 
-// Vision UI Dashboard React context
-import { useVisionUIController, setMiniSidenav, setTransparentSidenav } from "context";
-
-// Vision UI Dashboard React icons
-import SimmmpleLogo from "examples/Icons/SimmmpleLogo";
-
-// function Sidenav({ color, brand, brandName, routes, ...rest }) {
-function Sidenav({ color, brandName, routes, ...rest }) {
+function Sidenav({ brandName, routes, ...rest }) {
   const [controller, dispatch] = useVisionUIController();
-  const { miniSidenav, transparentSidenav } = controller;
+  const { miniSidenav } = controller;
+  const { t } = useLanguage();
   const location = useLocation();
   const { pathname } = location;
-  const collapseName = pathname.split("/").slice(1)[0];
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up("xl"));
 
-  const closeSidenav = () => setMiniSidenav(dispatch, true);
+  const closeMobileSidenav = () => setMiniSidenav(dispatch, true);
 
+  // Close mobile drawer automatically on navigation or breakpoint change
   useEffect(() => {
-    // A function that sets the mini state of the sidenav.
-    function handleMiniSidenav() {
-      setMiniSidenav(dispatch, window.innerWidth < 1200);
+    if (!isDesktop) {
+      setMiniSidenav(dispatch, true);
+    } else {
+      setMiniSidenav(dispatch, false);
     }
+  }, [isDesktop, pathname, dispatch]);
 
-    /** 
-     The event listener that's calling the handleMiniSidenav function when resizing the window.
-    */
-    window.addEventListener("resize", handleMiniSidenav);
-
-    // Call the handleMiniSidenav function to set the state with the initial value.
-    handleMiniSidenav();
-
-    // Remove event listener on cleanup
-    return () => window.removeEventListener("resize", handleMiniSidenav);
-  }, [dispatch, location]);
-
-  useEffect(() => {
-    if (window.innerWidth < 1440) {
-      setTransparentSidenav(dispatch, false);
+  const isRouteActive = (itemRoute) => {
+    if (!itemRoute) return false;
+    if (pathname === itemRoute) return true;
+    if (itemRoute !== "/" && itemRoute !== "/dashboard" && pathname.startsWith(itemRoute)) {
+      return true;
     }
-  }, []);
-
-  // Helper function to check if a route is active
-  const isRouteActive = (itemRoute, itemKey) => {
-    if (itemRoute) {
-      if (pathname === itemRoute) return true;
-      if (itemRoute !== "/" && itemRoute !== "/dashboard" && pathname.startsWith(itemRoute)) return true;
-    }
-    return itemKey === collapseName;
+    return false;
   };
 
-  // Render all the routes from the routes.js (All the visible items on the Sidenav)
-  const renderRoutes = routes.map(({ type, name, icon, title, noCollapse, key, route, href }) => {
-    let returnValue;
-
+  const renderRoutes = routes.map(({ type, name, icon, title, key, route, href }) => {
     if (type === "collapse") {
-      const active = isRouteActive(route, key);
-
-      returnValue = href ? (
-        <Link
-          href={href}
-          key={key}
-          target="_blank"
-          rel="noreferrer"
-          sx={{ textDecoration: "none" }}
-        >
-          <SidenavCollapse
-            color={color}
-            name={name}
-            icon={icon}
-            active={active}
-            noCollapse={noCollapse}
-          />
-        </Link>
-      ) : (
-        <NavLink to={route} key={key}>
-          <SidenavCollapse
-            color={color}
+      const active = isRouteActive(route);
+      const translatedName = t(`route.${key}`) !== `route.${key}` ? t(`route.${key}`) : name;
+      if (href) {
+        return (
+          <Link
+            href={href}
             key={key}
-            name={name}
-            icon={icon}
-            active={active}
-            noCollapse={noCollapse}
-          />
+            target="_blank"
+            rel="noreferrer"
+            sx={{ textDecoration: "none", display: "block" }}
+          >
+            <SidenavCollapse name={translatedName} icon={icon} active={active} />
+          </Link>
+        );
+      }
+      return (
+        <NavLink
+          to={route}
+          key={key}
+          onClick={!isDesktop ? closeMobileSidenav : undefined}
+          style={{ textDecoration: "none", display: "block" }}
+        >
+          <SidenavCollapse name={translatedName} icon={icon} active={active} />
         </NavLink>
       );
-    } else if (type === "title") {
-      returnValue = (
-        <VuiTypography
-          key={key}
-          color="white"
-          display="block"
-          variant="caption"
-          fontWeight="bold"
-          textTransform="uppercase"
-          pl={3}
-          mt={2.5}
-          mb={1.25}
-          ml={1}
-          sx={{ fontSize: "13.5px", letterSpacing: "1.2px", opacity: 0.85 }}
-        >
-          {title}
-        </VuiTypography>
-      );
-    } else if (type === "divider") {
-      returnValue = <Divider light key={key} />;
     }
 
-    return returnValue;
+    if (type === "title") {
+      const sectionKey = `nav.section.${key}`;
+      const translatedTitle = t(sectionKey) !== sectionKey ? t(sectionKey) : title;
+      return (
+        <Typography
+          key={key}
+          component="div"
+          sx={{
+            fontSize: "0.6875rem",
+            fontWeight: 600,
+            color: "#64748B",
+            textTransform: "uppercase",
+            letterSpacing: "0.07em",
+            px: 2.5,
+            pt: 2,
+            pb: 0.75,
+          }}
+        >
+          {translatedTitle}
+        </Typography>
+      );
+    }
+
+    if (type === "divider") {
+      return <Divider key={key} sx={{ my: 1, borderColor: "#1E293B" }} />;
+    }
+
+    return null;
   });
 
-  return (
-    <SidenavRoot {...rest} variant="permanent" ownerState={{ transparentSidenav, miniSidenav }}>
-      <VuiBox
-        pt={3.5}
-        pb={0.5}
-        px={4}
-        textAlign="center"
+  const drawerContent = (
+    <Box
+      component="nav"
+      aria-label="Primary navigation"
+      sx={{ display: "flex", flexDirection: "column", height: "100%" }}
+    >
+      {/* Brand Header */}
+      <Box
         sx={{
-          overflow: "unset !important",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          px: 2.25,
+          height: "60px",
+          borderBottom: "1px solid #1E293B",
+          flexShrink: 0,
         }}
       >
-        <VuiBox
-          display={{ xs: "block", xl: "none" }}
-          position="absolute"
-          top={0}
-          right={0}
-          p={1.625}
-          onClick={closeSidenav}
-          sx={{ cursor: "pointer" }}
+        <Box
+          component={NavLink}
+          to="/dashboard"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            textDecoration: "none",
+          }}
         >
-          <VuiTypography variant="h6" color="text">
-            <Icon sx={{ fontWeight: "bold" }}>close</Icon>
-          </VuiTypography>
-        </VuiBox>
-        <VuiBox component={NavLink} to="/" display="flex" alignItems="center">
-          <VuiBox
-            sx={
-              ((theme) => sidenavLogoLabel(theme, { miniSidenav }),
-              {
-                display: "flex",
-                alignItems: "center",
-                margin: "0 auto",
-              })
-            }
+          <Typography
+            component="span"
+            sx={{
+              display: "block",
+              fontSize: "1.0625rem",
+              fontWeight: 700,
+              color: "#F1F5F9",
+              letterSpacing: "0.08em",
+              lineHeight: 1.15,
+            }}
           >
-            <VuiBox
-              display="flex"
-              sx={
-                ((theme) => sidenavLogoLabel(theme, { miniSidenav, transparentSidenav }),
-                {
-                  mr: miniSidenav || (miniSidenav && transparentSidenav) ? 0 : 1,
-                })
-              }
-            >
-              <SimmmpleLogo size="26px" />
-            </VuiBox>
-            <VuiTypography
-              variant="button"
-              textGradient={true}
-              color="logo"
-              fontSize={16}
-              letterSpacing={2}
-              fontWeight="bold"
-              sx={
-                ((theme) => sidenavLogoLabel(theme, { miniSidenav, transparentSidenav }),
-                {
-                  opacity: miniSidenav || (miniSidenav && transparentSidenav) ? 0 : 1,
-                  maxWidth: miniSidenav || (miniSidenav && transparentSidenav) ? 0 : "100%",
-                  margin: "0 auto",
-                })
-              }
-            >
-              {brandName}
-            </VuiTypography>
-          </VuiBox>
-        </VuiBox>
-      </VuiBox>
-      <Divider light />
-      <List>{renderRoutes}</List>
+            {brandName}
+          </Typography>
+        </Box>
+
+        {!isDesktop && (
+          <IconButton
+            onClick={closeMobileSidenav}
+            aria-label="Close navigation menu"
+            size="small"
+            sx={{ color: "#94A3B8", "&:hover": { color: "#F1F5F9" } }}
+          >
+            <IoCloseOutline size={20} />
+          </IconButton>
+        )}
+      </Box>
+
+      {/* Navigation Links */}
+      <List sx={{ flex: 1, overflowY: "auto", py: 1 }}>{renderRoutes}</List>
+
+      {/* Minimal Version Footer */}
+      <Box
+        sx={{
+          px: 2.25,
+          py: 1.5,
+          borderTop: "1px solid #1E293B",
+          flexShrink: 0,
+        }}
+      >
+        <Typography
+          sx={{
+            fontSize: "0.75rem",
+            color: "#64748B",
+            fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          }}
+        >
+          ESP32 Mesh-Lite · v2.1
+        </Typography>
+      </Box>
+    </Box>
+  );
+
+  return (
+    <SidenavRoot
+      {...rest}
+      variant={isDesktop ? "permanent" : "temporary"}
+      open={isDesktop ? true : !miniSidenav}
+      onClose={closeMobileSidenav}
+      ModalProps={{ keepMounted: true }}
+    >
+      {drawerContent}
     </SidenavRoot>
   );
 }
 
-// Setting default values for the props of Sidenav
 Sidenav.defaultProps = {
-  color: "info",
-  // brand: "",
+  brandName: "MSEMS",
 };
 
-// Typechecking props for the Sidenav
 Sidenav.propTypes = {
-  color: PropTypes.oneOf(["primary", "secondary", "info", "success", "warning", "error", "dark"]),
-  // brand: PropTypes.string,
-  brandName: PropTypes.string.isRequired,
+  brandName: PropTypes.string,
   routes: PropTypes.arrayOf(PropTypes.object).isRequired,
 };
 

@@ -1,33 +1,3 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-// Vision UI Dashboard React base styles
-import typography from "assets/theme/base/typography";
-import borders from "assets/theme/base/borders";
-import colors from "assets/theme/base/colors";
-
-// Vision UI Dashboard React helper functions
-import pxToRem from "assets/theme/functions/pxToRem";
-
-const { size, fontWeightRegular } = typography;
-const { borderRadius } = borders;
-const { white } = colors;
-
 export default {
   styleOverrides: {
     root: {
@@ -35,32 +5,36 @@ export default {
       alignItems: "center",
       flexDirection: "row",
       textAlign: "center",
-      maxWidth: "unset !important",
-      minWidth: "150px",
-      minHeight: "35px",
-      fontSize: size.xs,
-      fontWeight: fontWeightRegular,
+      maxWidth: "unset",
+      minWidth: "auto",
+      minHeight: "40px",
+      fontSize: "0.875rem",
+      fontWeight: 500,
       textTransform: "none",
-      lineHeight: "inherit",
-      padding: `${pxToRem(10)} !important`,
-      borderRadius: borderRadius.md,
-      color: `${white.main} !important`,
-      opacity: "1 !important",
-
-      "& .material-icons, .material-icons-round": {
-        marginBottom: "0 !important",
-        marginRight: pxToRem(4),
+      lineHeight: 1.4,
+      padding: "8px 16px",
+      borderRadius: 0,
+      color: "#94A3B8",
+      opacity: 1,
+      "&.Mui-selected": {
+        color: "#F1F5F9",
+        fontWeight: 600,
       },
-
+      "&:hover": {
+        color: "#E2E8F0",
+      },
+      "& .material-icons, .material-icons-round": {
+        marginBottom: 0,
+        marginRight: "6px",
+      },
       "& svg": {
-        marginBottom: "0 !important",
-        color: `#fff !important`,
-        marginRight: pxToRem(6),
+        marginBottom: 0,
+        marginRight: "6px",
       },
     },
 
     labelIcon: {
-      paddingTop: pxToRem(4),
+      paddingTop: "4px",
     },
   },
 };

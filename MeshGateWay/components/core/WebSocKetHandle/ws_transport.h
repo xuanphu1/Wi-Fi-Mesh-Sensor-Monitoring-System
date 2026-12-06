@@ -8,6 +8,7 @@
 #include "ws_internal.h"
 
 int ws_send_text_locked(const char *text, size_t len, TickType_t timeout);
+int ws_send_bin_locked(const uint8_t *data, size_t len, TickType_t timeout);
 bool ws_client_can_send(void);
 const char *ws_transport_resolve_local_url(const char *url);
 const char *ws_transport_get_url_path(const char *url);

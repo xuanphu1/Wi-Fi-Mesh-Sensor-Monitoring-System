@@ -68,6 +68,7 @@ typedef struct {
   const char *const *unit;
   uint8_t unit_count;
   TypeCommunication_t interface;
+  float read_freq_hz; ///< Default polling frequency in Hz (e.g. 1.0f = 1s, 0.5f = 2s)
 } sensor_descriptor_t;
 
 /* -------------------- Sensor Port Snapshot Structure -------------------- */

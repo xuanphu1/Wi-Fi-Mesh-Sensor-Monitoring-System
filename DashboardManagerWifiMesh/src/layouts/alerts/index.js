@@ -1,258 +1,95 @@
-import { useMemo, useState } from "react";
-
-// @mui material components
-import Card from "@mui/material/Card";
+import { useEffect, useMemo, useState } from "react";
+import { NavLink } from "react-router-dom";
+import Box from "@mui/material/Box";
 import Grid from "@mui/material/Grid";
+import Typography from "@mui/material/Typography";
 import MenuItem from "@mui/material/MenuItem";
 import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
 import Select from "@mui/material/Select";
+import IconButton from "@mui/material/IconButton";
+import { IoChevronBackOutline, IoChevronForwardOutline } from "react-icons/io5";
 
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
-
-// Vision UI Dashboard React example components
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Footer from "examples/Footer";
-
 import { useMeshNodesFromWebSocket } from "hooks/useMeshNodesFromWebSocket";
+import { useMeshRealtime } from "context/meshRealtime";
+import { useLanguage } from "context/language";
+import { resolveMrrErrorCode } from "utils/mrsErrorCodes";
 import {
-  IoList,
-  IoShieldCheckmark,
-  IoNotifications,
-  IoTime,
-  IoServer,
-  IoChevronForward,
-  IoChevronBack,
-} from "react-icons/io5";
-
-const alertsFilterWrapSx = {
-  borderRadius: "16px",
-  background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-  border: "1px solid rgba(255, 255, 255, 0.10)",
-  boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-  backdropFilter: "blur(18px)",
-};
-
-const alertsFilterSelectSx = {
-  "& .MuiOutlinedInput-root": {
-    borderRadius: "16px !important",
-    background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%) !important",
-    backdropFilter: "blur(18px)",
-    color: "#ffffff !important",
-    minHeight: "56px",
-    padding: "0 !important",
-    border: "1px solid rgba(255, 255, 255, 0.10) !important",
-    boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-    "& fieldset": { borderColor: "transparent !important" },
-    "&:hover fieldset": { borderColor: "transparent !important" },
-    "&.Mui-focused": { borderColor: "#4318ff !important", border: "1px solid #4318ff !important" },
-  },
-  "& .MuiSelect-select": {
-    color: "#ffffff !important",
-    display: "flex !important",
-    alignItems: "center !important",
-    padding: "14px 40px 14px 18px !important",
-    minHeight: "24px !important",
-    lineHeight: "1.5 !important",
-    boxSizing: "border-box",
-  },
-  "& .MuiSelect-icon": {
-    display: "block !important",
-    color: "rgba(255, 255, 255, 0.75) !important",
-    right: 8,
-  },
-};
-
-const alertsSelectMenuProps = {
-  PaperProps: {
-    sx: {
-      mt: 1,
-      borderRadius: "12px",
-      background: "linear-gradient(127deg, rgba(15, 21, 55, 0.88) 0%, rgba(20, 26, 65, 0.88) 100%)",
-      backdropFilter: "blur(20px)",
-      border: "1px solid rgba(255, 255, 255, 0.12)",
-      boxShadow: "0 8px 32px rgba(0, 0, 0, 0.45)",
-      "& .MuiMenuItem-root": { color: "#fff", fontSize: "0.875rem" },
-      "& .MuiMenuItem-root:hover": { backgroundColor: "rgba(67, 24, 255, 0.22)" },
-      "& .MuiMenuItem-root.Mui-selected": { backgroundColor: "rgba(255, 255, 255, 0.20)" },
-    },
-  },
-};
-
-function AlertRow({ item }) {
-  const isError = item.level === "error";
-  const levelBg = isError ? "rgba(255, 40, 92, 0.15)" : "rgba(255, 181, 71, 0.15)";
-  const levelColor = isError ? "#ff285c" : "#ffb547";
-
-  const statusBg = item.active ? "rgba(255, 181, 71, 0.15)" : "rgba(1, 247, 167, 0.15)";
-  const statusColor = item.active ? "#ffb547" : "#01f7a7";
-
-  return (
-    <VuiBox
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        mb: 1.5,
-        p: 2,
-        px: 3,
-        borderRadius: "12px",
-        background: "rgba(255, 255, 255, 0.025)",
-        border: "1px solid rgba(255, 255, 255, 0.05)",
-        transition: "all 0.2s ease",
-        "&:hover": {
-          background: "rgba(255, 255, 255, 0.045)",
-          transform: "translateY(-1px)",
-        },
-      }}
-    >
-      <Grid container spacing={2} alignItems="center">
-        {/* TIME */}
-        <Grid item xs={2.5}>
-          <VuiBox display="flex" alignItems="center" gap={1.5}>
-            <VuiBox
-              sx={{
-                width: 28,
-                height: 28,
-                borderRadius: "8px",
-                background: "rgba(67, 24, 255, 0.2)",
-                color: "#8a2cff",
-                display: "grid",
-                placeItems: "center",
-              }}
-            >
-              <IoTime size="16px" />
-            </VuiBox>
-            <VuiTypography variant="caption" color="white" fontWeight="medium">
-              {new Date(item.tsIso).toLocaleString()}
-            </VuiTypography>
-          </VuiBox>
-        </Grid>
-
-        {/* LEVEL */}
-        <Grid item xs={1}>
-          <VuiBox
-            px={1.25}
-            py={0.25}
-            sx={{
-              display: "inline-block",
-              background: levelBg,
-              borderRadius: "4px",
-              border: `1px solid ${levelColor}40`,
-            }}
-          >
-            <VuiTypography variant="caption" style={{ color: levelColor }} fontWeight="bold">
-              {item.level.toUpperCase()}
-            </VuiTypography>
-          </VuiBox>
-        </Grid>
-
-        {/* TYPE */}
-        <Grid item xs={2}>
-          <VuiTypography variant="caption" color="text">
-            {item.type}
-          </VuiTypography>
-        </Grid>
-
-        {/* NODE */}
-        <Grid item xs={2}>
-          <VuiBox display="flex" alignItems="center" gap={1}>
-            <IoServer color="#a0aec0" size="14px" />
-            <VuiTypography variant="caption" color="white" fontWeight="medium">
-              {item.nodeId || "-"}
-            </VuiTypography>
-          </VuiBox>
-        </Grid>
-
-        {/* SENSOR */}
-        <Grid item xs={1}>
-          <VuiTypography variant="caption" color="text">
-            {item.sensorId || "-"}
-          </VuiTypography>
-        </Grid>
-
-        {/* VALUE */}
-        <Grid item xs={1}>
-          <VuiTypography variant="caption" color="white" fontWeight="medium">
-            {item.value ?? "-"}
-          </VuiTypography>
-        </Grid>
-
-        {/* THRESHOLD */}
-        <Grid item xs={1}>
-          <VuiTypography variant="caption" color="text">
-            {item.threshold ?? "-"}
-          </VuiTypography>
-        </Grid>
-
-        {/* STATUS */}
-        <Grid item xs={1}>
-          <VuiBox
-            px={1.25}
-            py={0.25}
-            sx={{
-              display: "inline-block",
-              background: statusBg,
-              borderRadius: "4px",
-              border: `1px solid ${statusColor}40`,
-            }}
-          >
-            <VuiTypography variant="caption" style={{ color: statusColor }} fontWeight="bold">
-              {item.active ? "ACTIVE" : "RESOLVED"}
-            </VuiTypography>
-          </VuiBox>
-        </Grid>
-
-        {/* CHEVRON */}
-        <Grid item xs={0.5} textAlign="right">
-          <IoChevronForward color="#8fa7d6" />
-        </Grid>
-      </Grid>
-    </VuiBox>
-  );
-}
+  TOKENS,
+  panelSx,
+  monoSx,
+  tabularSx,
+  statusBadgeSx,
+  sectionTitleSx,
+  filterInputSx,
+  selectMenuProps,
+} from "assets/theme/surfaceStyles";
 
 function Alerts() {
+  const { tr } = useLanguage();
   const [active, setActive] = useState("all");
   const [level, setLevel] = useState("all");
   const [page, setPage] = useState(1);
-  const rowsPerPage = 9;
+  const rowsPerPage = 12;
 
   const { nodes } = useMeshNodesFromWebSocket();
+  const { markAllAlertsRead, alerts: realtimeSummaryAlerts = [] } = useMeshRealtime() || {};
+
+  useEffect(() => {
+    if (typeof markAllAlertsRead === "function" && realtimeSummaryAlerts.length > 0) {
+      markAllAlertsRead();
+    }
+  }, [realtimeSummaryAlerts.length]);
 
   const filtered = useMemo(() => {
     const realtimeAlerts = [];
     nodes.forEach((node) => {
-      const nodeId = node.ip || node.id || "-";
+      const nodeId = node.ip || node.id || "—";
       const tsIso = node.lastSeenIso || new Date().toISOString();
+
       if (!node.online) {
         realtimeAlerts.push({
           id: `offline:${nodeId}`,
           tsIso,
           level: "error",
-          type: "node_offline",
+          type: "Node Offline",
           nodeId,
-          sensorId: null,
-          value: null,
-          threshold: null,
+          code: "TIMEOUT",
+          detail: "No telemetry received within threshold",
           active: true,
         });
       }
+
       const runtimeErrors = Array.isArray(node.runtimeErrors) ? node.runtimeErrors : [];
       runtimeErrors.forEach((code) => {
+        const resolved = resolveMrrErrorCode(String(code));
+        const match = resolved.matches?.[0];
         realtimeAlerts.push({
           id: `runtime_error:${nodeId}:${code}`,
           tsIso,
           level: "error",
-          type: "runtime_error",
+          type: "Runtime Error",
           nodeId,
-          sensorId: "err",
-          value: code,
-          threshold: null,
+          code: resolved.normalized || String(code),
+          detail: match ? `${match.symbol} — ${match.description}` : resolved.summary || "Unmapped firmware error code",
           active: true,
         });
       });
+
+      if (typeof node.packetLoss === "number" && node.packetLoss > 5) {
+        realtimeAlerts.push({
+          id: `packet_loss:${nodeId}`,
+          tsIso,
+          level: node.packetLoss > 20 ? "error" : "warning",
+          type: "Packet Loss",
+          nodeId,
+          code: `${node.packetLoss.toFixed(1)}%`,
+          detail: "Elevated mesh frame drop rate",
+          active: true,
+        });
+      }
     });
 
     let list = realtimeAlerts;
@@ -261,255 +98,209 @@ function Alerts() {
     return list.slice().sort((a, b) => new Date(b.tsIso).getTime() - new Date(a.tsIso).getTime());
   }, [active, level, nodes]);
 
-  const totalPages = Math.ceil(filtered.length / rowsPerPage) || 1;
-  const paginated = filtered.slice((page - 1) * rowsPerPage, page * rowsPerPage);
-
-  const handleNextPage = () => {
-    if (page < totalPages) setPage(page + 1);
-  };
-  const handlePrevPage = () => {
-    if (page > 1) setPage(page - 1);
-  };
+  const totalPages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
+  const safePage = Math.min(page, totalPages);
+  const paginated = filtered.slice((safePage - 1) * rowsPerPage, safePage * rowsPerPage);
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <VuiBox py={3}>
-        <VuiBox mb={3} p={3} sx={alertsFilterWrapSx}>
-          <Grid container spacing={3}>
-            <Grid item xs={12} md={4} xl={3}>
-              <VuiBox display="flex" alignItems="center" gap={1.5} mb={1.5}>
-                <VuiBox
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: "8px",
-                    background: "rgba(0,117,255,0.2)",
-                    color: "#0075ff",
-                    display: "grid",
-                    placeItems: "center",
-                  }}
-                >
-                  <IoList size="16px" />
-                </VuiBox>
-                <VuiTypography variant="button" color="white" fontWeight="bold">
-                  Status
-                </VuiTypography>
-              </VuiBox>
-              <FormControl fullWidth variant="outlined" sx={alertsFilterSelectSx}>
-                <Select
-                  value={active}
-                  onChange={(e) => {
-                    setActive(e.target.value);
-                    setPage(1);
-                  }}
-                  MenuProps={alertsSelectMenuProps}
-                >
-                  <MenuItem value="all">All</MenuItem>
-                  <MenuItem value="active">Active</MenuItem>
-                  <MenuItem value="resolved">Resolved</MenuItem>
-                </Select>
-              </FormControl>
-            </Grid>
-            <Grid item xs={12} md={4} xl={3}>
-              <VuiBox display="flex" alignItems="center" gap={1.5} mb={1.5}>
-                <VuiBox
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: "8px",
-                    background: "rgba(138, 44, 255, 0.2)",
-                    color: "#8a2cff",
-                    display: "grid",
-                    placeItems: "center",
-                  }}
-                >
-                  <IoShieldCheckmark size="16px" />
-                </VuiBox>
-                <VuiTypography variant="button" color="white" fontWeight="bold">
-                  Severity
-                </VuiTypography>
-              </VuiBox>
-              <FormControl fullWidth variant="outlined" sx={alertsFilterSelectSx}>
-                <Select
-                  value={level}
-                  onChange={(e) => {
-                    setLevel(e.target.value);
-                    setPage(1);
-                  }}
-                  MenuProps={alertsSelectMenuProps}
-                >
-                  <MenuItem value="all">All</MenuItem>
-                  <MenuItem value="error">Error</MenuItem>
-                  <MenuItem value="warning">Warning</MenuItem>
-                  <MenuItem value="info">Info</MenuItem>
-                </Select>
-              </FormControl>
-            </Grid>
-          </Grid>
-        </VuiBox>
 
-        <Card
-          sx={{
-            padding: "24px 20px",
-            background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-            border: "1px solid rgba(255, 255, 255, 0.10)",
-            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-            borderRadius: "16px",
-            backdropFilter: "blur(18px)",
-          }}
-        >
-          <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb="24px">
-            <VuiBox display="flex" alignItems="center" gap={1.5}>
-              <VuiBox
-                sx={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: "50%",
-                  background: "#0075ff",
-                  color: "#fff",
-                  display: "grid",
-                  placeItems: "center",
-                  boxShadow: "0 0 10px rgba(0,117,255,0.5)",
+      {/* Filters */}
+      <Box sx={{ ...panelSx, mb: 2.5 }}>
+        <Grid container spacing={2} alignItems="center">
+          <Grid item xs={12} sm={6} md={4} xl={3}>
+            <FormControl fullWidth size="small" sx={filterInputSx}>
+              <InputLabel id="alerts-status-label">{tr("Alert Status", "Trạng thái cảnh báo")}</InputLabel>
+              <Select
+                labelId="alerts-status-label"
+                label={tr("Alert Status", "Trạng thái cảnh báo")}
+                value={active}
+                onChange={(e) => {
+                  setActive(e.target.value);
+                  setPage(1);
                 }}
+                MenuProps={selectMenuProps}
               >
-                <IoNotifications size="18px" />
-              </VuiBox>
-              <VuiTypography variant="h5" color="white" fontWeight="bold">
-                Alerts / Errors
-              </VuiTypography>
-            </VuiBox>
-            <VuiBox
-              px={2}
-              py={0.5}
+                <MenuItem value="all">{tr("All Statuses", "Tất cả trạng thái")}</MenuItem>
+                <MenuItem value="active">{tr("Active", "Đang kích hoạt")}</MenuItem>
+                <MenuItem value="resolved">{tr("Resolved", "Đã xử lý")}</MenuItem>
+              </Select>
+            </FormControl>
+          </Grid>
+          <Grid item xs={12} sm={6} md={4} xl={3}>
+            <FormControl fullWidth size="small" sx={filterInputSx}>
+              <InputLabel id="alerts-severity-label">{tr("Severity", "Mức độ")}</InputLabel>
+              <Select
+                labelId="alerts-severity-label"
+                label={tr("Severity", "Mức độ")}
+                value={level}
+                onChange={(e) => {
+                  setLevel(e.target.value);
+                  setPage(1);
+                }}
+                MenuProps={selectMenuProps}
+              >
+                <MenuItem value="all">{tr("All Severities", "Tất cả mức độ")}</MenuItem>
+                <MenuItem value="error">{tr("Error", "Lỗi (Error)")}</MenuItem>
+                <MenuItem value="warning">{tr("Warning", "Cảnh báo (Warning)")}</MenuItem>
+                <MenuItem value="info">{tr("Info", "Thông tin (Info)")}</MenuItem>
+              </Select>
+            </FormControl>
+          </Grid>
+        </Grid>
+      </Box>
+
+      {/* Alerts Table */}
+      <Box sx={panelSx}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
+          <Typography component="h2" sx={sectionTitleSx}>
+            {tr("System Alerts & Faults", "Cảnh báo & Sự cố hệ thống")}
+          </Typography>
+          <Box component="span" sx={statusBadgeSx(filtered.length > 0 ? "error" : "success")}>
+            {filtered.length} {tr("alert(s)", "cảnh báo")}
+          </Box>
+        </Box>
+
+        {paginated.length === 0 ? (
+          <Box sx={{ py: 5, textAlign: "center", border: `1px dashed ${TOKENS.borderDefault}`, borderRadius: "8px" }}>
+            <Typography sx={{ fontSize: "0.875rem", color: TOKENS.textSecondary }}>
+              {tr("No active alerts matching the selected filters.", "Không có cảnh báo nào khớp bộ lọc đã chọn.")}
+            </Typography>
+          </Box>
+        ) : (
+          <Box sx={{ overflowX: "auto", border: `1px solid ${TOKENS.borderSubtle}`, borderRadius: "8px" }}>
+            <Box
+              component="table"
               sx={{
-                background: "rgba(67, 24, 255, 0.15)",
-                borderRadius: "16px",
+                width: "100%",
+                borderCollapse: "collapse",
+                "& th": {
+                  textAlign: "left",
+                  py: 1.25,
+                  px: 2,
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: TOKENS.textMuted,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  backgroundColor: TOKENS.bgShell,
+                  borderBottom: `1px solid ${TOKENS.borderDefault}`,
+                  whiteSpace: "nowrap",
+                },
+                "& td": {
+                  py: 1.25,
+                  px: 2,
+                  fontSize: "0.8125rem",
+                  color: TOKENS.textPrimary,
+                  borderBottom: `1px solid ${TOKENS.borderSubtle}`,
+                  verticalAlign: "middle",
+                },
+                "& tbody tr:last-of-type td": { borderBottom: "none" },
+                "& tbody tr:hover": { backgroundColor: TOKENS.bgHover },
               }}
             >
-              <VuiTypography variant="caption" color="white" fontWeight="bold">
-                Total: {filtered.length}
-              </VuiTypography>
-            </VuiBox>
-          </VuiBox>
+              <thead>
+                <tr>
+                  <th>{tr("Time", "Thời gian")}</th>
+                  <th>{tr("Severity", "Mức độ")}</th>
+                  <th>{tr("Type", "Loại")}</th>
+                  <th>Node</th>
+                  <th>{tr("Code / Diagnostic", "Mã lỗi / Chẩn đoán")}</th>
+                  <th>{tr("Status", "Trạng thái")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginated.map((item) => (
+                  <tr key={item.id}>
+                    <td style={{ whiteSpace: "nowrap", fontFamily: TOKENS.fontMono, color: TOKENS.textSecondary }}>
+                      {new Date(item.tsIso).toLocaleString()}
+                    </td>
+                    <td>
+                      <Box component="span" sx={statusBadgeSx(item.level === "error" ? "error" : item.level === "warning" ? "warning" : "info")}>
+                        {item.level.toUpperCase()}
+                      </Box>
+                    </td>
+                    <td style={{ whiteSpace: "nowrap", fontWeight: 500 }}>{item.type}</td>
+                    <td style={{ whiteSpace: "nowrap", fontFamily: TOKENS.fontMono }}>
+                      <NavLink
+                        to={`/nodes/${encodeURIComponent(item.nodeId)}`}
+                        style={{ color: TOKENS.accent, textDecoration: "none" }}
+                      >
+                        {item.nodeId}
+                      </NavLink>
+                    </td>
+                    <td>
+                      <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textPrimary, ...monoSx }}>
+                        {item.code}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
+                        {item.detail}
+                      </Typography>
+                    </td>
+                    <td>
+                      <Box component="span" sx={statusBadgeSx(item.active ? "warning" : "success")}>
+                        {item.active ? tr("Active", "Đang xảy ra") : tr("Resolved", "Đã xử lý")}
+                      </Box>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Box>
+          </Box>
+        )}
 
-          <Grid container spacing={2} px={3} mb={1}>
-            <Grid item xs={2.5}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                TIME <span style={{ opacity: 0.5, marginLeft: 4 }}>&#8693;</span>
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={1}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                LEVEL
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={2}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                TYPE
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={2}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                NODE
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={1}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                SENSOR
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={1}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                VALUE
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={1}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                THRESHOLD
-              </VuiTypography>
-            </Grid>
-            <Grid item xs={1}>
-              <VuiTypography variant="caption" color="text" fontWeight="bold" sx={{ textTransform: "uppercase" }}>
-                STATUS
-              </VuiTypography>
-            </Grid>
-          </Grid>
-
-          <VuiBox display="flex" flexDirection="column" sx={{ minHeight: "300px" }}>
-            {paginated.map((s, idx) => (
-              <AlertRow key={s.id + idx} item={s} />
-            ))}
-            {paginated.length === 0 && (
-              <VuiBox textAlign="center" py={4}>
-                <VuiTypography color="text">No alerts right now.</VuiTypography>
-              </VuiBox>
-            )}
-          </VuiBox>
-
-          {filtered.length > 0 && (
-            <VuiBox display="flex" justifyContent="space-between" alignItems="center" mt={3} px={1}>
-              <VuiTypography variant="caption" color="text">
-                Showing {(page - 1) * rowsPerPage + 1} to {Math.min(page * rowsPerPage, filtered.length)} of{" "}
-                {filtered.length} alerts
-              </VuiTypography>
-              <VuiBox display="flex" gap={1}>
-                <VuiBox
-                  onClick={handlePrevPage}
-                  sx={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: "8px",
-                    background: page > 1 ? "rgba(255,255,255,0.05)" : "transparent",
-                    color: page > 1 ? "#fff" : "rgba(255,255,255,0.2)",
-                    display: "grid",
-                    placeItems: "center",
-                    cursor: page > 1 ? "pointer" : "default",
-                    "&:hover": { background: page > 1 ? "rgba(255,255,255,0.1)" : "transparent" },
-                  }}
-                >
-                  <IoChevronBack />
-                </VuiBox>
-                <VuiBox
-                  sx={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: "8px",
-                    background: "#0075ff",
-                    color: "#fff",
-                    display: "grid",
-                    placeItems: "center",
-                  }}
-                >
-                  <VuiTypography variant="caption" color="white" fontWeight="bold">
-                    {page}
-                  </VuiTypography>
-                </VuiBox>
-                <VuiBox
-                  onClick={handleNextPage}
-                  sx={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: "8px",
-                    background: page < totalPages ? "rgba(255,255,255,0.05)" : "transparent",
-                    color: page < totalPages ? "#fff" : "rgba(255,255,255,0.2)",
-                    display: "grid",
-                    placeItems: "center",
-                    cursor: page < totalPages ? "pointer" : "default",
-                    "&:hover": { background: page < totalPages ? "rgba(255,255,255,0.1)" : "transparent" },
-                  }}
-                >
-                  <IoChevronForward />
-                </VuiBox>
-              </VuiBox>
-            </VuiBox>
-          )}
-        </Card>
-      </VuiBox>
-      <Footer />
+        {/* Pagination */}
+        {filtered.length > 0 && (
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 2, flexWrap: "wrap", gap: 1 }}>
+            <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, ...tabularSx }}>
+              {tr(
+                `Showing ${(safePage - 1) * rowsPerPage + 1}–${Math.min(safePage * rowsPerPage, filtered.length)} of ${filtered.length} alerts`,
+                `Hiển thị ${(safePage - 1) * rowsPerPage + 1}–${Math.min(safePage * rowsPerPage, filtered.length)} / ${filtered.length} cảnh báo`
+              )}
+            </Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <IconButton
+                size="small"
+                aria-label="Previous page"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                sx={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: "8px",
+                  border: `1px solid ${TOKENS.borderDefault}`,
+                  color: TOKENS.textPrimary,
+                  "&:disabled": { opacity: 0.35 },
+                }}
+              >
+                <IoChevronBackOutline size={16} />
+              </IconButton>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary, px: 1, ...monoSx }}>
+                {safePage} / {totalPages}
+              </Typography>
+              <IconButton
+                size="small"
+                aria-label="Next page"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                sx={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: "8px",
+                  border: `1px solid ${TOKENS.borderDefault}`,
+                  color: TOKENS.textPrimary,
+                  "&:disabled": { opacity: 0.35 },
+                }}
+              >
+                <IoChevronForwardOutline size={16} />
+              </IconButton>
+            </Box>
+          </Box>
+        )}
+      </Box>
     </DashboardLayout>
   );
 }
 
 export default Alerts;
-

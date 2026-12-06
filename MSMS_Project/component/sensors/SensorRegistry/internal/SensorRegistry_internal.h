@@ -23,6 +23,7 @@ typedef struct {
   bool is_init;                        // Init completed
   uint8_t unit_count;                  // Number of fields
   TypeCommunication_t interface;       // UART, I2C, SPI, PULSE
+  float read_freq_hz;                  // Default polling frequency in Hz (0 = global rate)
   system_err_t (*init)(void);          // init()
   system_err_t (*read)(SensorData_t *); // read into SensorData_t
   system_err_t (*deinit)(void);        // optional deinit

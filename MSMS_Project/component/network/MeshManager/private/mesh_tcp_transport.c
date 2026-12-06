@@ -1,7 +1,10 @@
 #include "mesh_tcp_transport.h"
 
+#include "ActuatorManager.h"
 #include "ErrorCodes.h"
 #include "MeshManager.h"
+#include "PowerManager.h"
+#include "SensorRegistry.h"
 #include "TimeManager.h"
 #include "cJSON.h"
 #include "esp_event.h"
@@ -10,6 +13,7 @@
 #include "esp_mesh_lite.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "mesh_highrate.h"
@@ -43,6 +47,7 @@
 #endif
 
 #define BASE_TELEMETRY_STATUS_INTERVAL_MS 1000
+#define ROOT_STATUS_INTERVAL_MS 3000
 #define ROOT_STRESS_NODE_TIMEOUT_US (3000LL * 1000LL)
 
 typedef struct {
@@ -88,31 +93,17 @@ static void root_stress_prune_locked(int64_t now_us) {
   }
 }
 
-static void root_stress_ingest_frame(const uint8_t *frame, size_t length,
-                                     const char *mac, uint32_t sequence,
-                                     int level) {
-  if (frame == NULL || length < 24 || mac == NULL || mac[0] == '\0') {
+static void root_stress_record(const char *mac, uint32_t sequence, int level,
+                               uint16_t freq_hz, uint32_t cnt_u32) {
+  if (mac == NULL || mac[0] == '\0') {
     return;
   }
-  /* Only copy JSON header prefix (all metadata keys precede "b64"/"d") */
-  char hdr[201];
-  size_t copy_len = (length < sizeof(hdr) - 1U) ? length : (sizeof(hdr) - 1U);
-  memcpy(hdr, frame, copy_len);
-  hdr[copy_len] = '\0';
-
-  if (strstr(hdr, "\"type\":\"burst\"") == NULL ||
-      strstr(hdr, "\"st\":1") == NULL) {
-    return;
-  }
-
-  uint32_t fs_u32 = 0;
-  uint32_t cnt_u32 = 1;
-  (void)root_extract_u32(hdr, "\"fs\":", &fs_u32);
-  (void)root_extract_u32(hdr, "\"cnt\":", &cnt_u32);
   if (cnt_u32 == 0) {
     cnt_u32 = 1;
   }
-  uint16_t freq_hz = (fs_u32 > 1000U) ? 1000U : (uint16_t)fs_u32;
+  if (freq_hz > MESH_SEND_FREQ_MAX_HZ) {
+    freq_hz = MESH_SEND_FREQ_MAX_HZ;
+  }
   int64_t now_us = esp_timer_get_time();
 
   taskENTER_CRITICAL(&s_root_stress_mux);
@@ -180,12 +171,38 @@ static void root_stress_ingest_frame(const uint8_t *frame, size_t length,
       uint32_t hz = (uint32_t)(((uint64_t)s->rate_win_samples * 1000000ULL +
                                 (uint64_t)(dt_us / 2LL)) /
                                (uint64_t)dt_us);
-      s->actual_hz = (hz > 9999U) ? 9999U : (uint16_t)hz;
+      s->actual_hz = (hz > 65000U) ? 65000U : (uint16_t)hz;
       s->rate_win_start_us = now_us;
       s->rate_win_samples = 0;
     }
   }
   taskEXIT_CRITICAL(&s_root_stress_mux);
+}
+
+static void root_stress_ingest_frame(const uint8_t *frame, size_t length,
+                                     const char *mac, uint32_t sequence,
+                                     int level) {
+  if (frame == NULL || length < 24 || mac == NULL || mac[0] == '\0') {
+    return;
+  }
+  char hdr[201];
+  size_t copy_len = (length < sizeof(hdr) - 1U) ? length : (sizeof(hdr) - 1U);
+  memcpy(hdr, frame, copy_len);
+  hdr[copy_len] = '\0';
+
+  if (strstr(hdr, "\"type\":\"burst\"") == NULL ||
+      strstr(hdr, "\"st\":1") == NULL) {
+    return;
+  }
+
+  uint32_t fs_u32 = 0;
+  uint32_t cnt_u32 = 1;
+  (void)root_extract_u32(hdr, "\"fs\":", &fs_u32);
+  (void)root_extract_u32(hdr, "\"cnt\":", &cnt_u32);
+  root_stress_record(mac, sequence, level,
+                     (fs_u32 > MESH_SEND_FREQ_MAX_HZ) ? MESH_SEND_FREQ_MAX_HZ
+                                                      : (uint16_t)fs_u32,
+                     cnt_u32);
 }
 
 size_t mesh_tcp_transport_get_root_stress_count(void) {
@@ -345,19 +362,222 @@ static void highrate_wake_transport_cb(void *context) {
   }
 }
 
+static void IRAM_ATTR highrate_wake_transport_isr_cb(
+    void *context, BaseType_t *high_task_awoken) {
+  mesh_tcp_transport_t *transport = (mesh_tcp_transport_t *)context;
+  if (transport != NULL && transport->running && transport->events != NULL) {
+    xEventGroupSetBitsFromISR(transport->events, TRANSPORT_EVENT_WAKE,
+                              high_task_awoken);
+  }
+}
+
+static void get_self_sta_mac_str(char out[18]) {
+  uint8_t mac[6] = {0};
+  if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
+    snprintf(out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  } else {
+    snprintf(out, 18, "00:00:00:00:00:00");
+  }
+}
+
 static bool node_target_matches_self(const char *target) {
   if (target == NULL || target[0] == '\0' || strcmp(target, "all") == 0 ||
       strcmp(target, "ALL") == 0) {
     return true;
   }
-  uint8_t mac[6] = {0};
-  if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
-    return false;
+  char self_mac[18];
+  get_self_sta_mac_str(self_mac);
+  return strcasecmp(target, self_mac) == 0;
+}
+
+static int actuator_channel_to_gpio(int channel) {
+  switch (channel) {
+    case 1:
+      return PIN_ACTUATOR_IO1_P1;
+    case 2:
+      return PIN_ACTUATOR_IO3_P2;
+    case 3:
+      return PIN_ACTUATOR_IO1_P3;
+    default:
+      return -1;
+  }
+}
+
+static void emit_upstream_control_frame(mesh_tcp_transport_t *transport,
+                                        const char *json, size_t len) {
+  if (transport == NULL || json == NULL || len == 0 ||
+      len > MESH_TELEMETRY_FRAME_SIZE) {
+    return;
+  }
+  if (transport->active_role == MESH_ROLE_ROOT) {
+    if (transport->gateway_queue != NULL) {
+      mesh_gateway_frame_t msg = {
+          .src_ip = 0,
+          .len = (uint16_t)len,
+      };
+      memcpy(msg.data, json, len);
+      (void)xQueueSend(transport->gateway_queue, &msg, 0);
+    }
+  } else {
+    (void)mesh_tcp_transport_send_node_frame(transport, (const uint8_t *)json,
+                                             len);
+  }
+}
+
+void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport) {
+  if (transport == NULL || !transport->running) {
+    return;
   }
   char self_mac[18];
-  snprintf(self_mac, sizeof(self_mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  return strcasecmp(target, self_mac) == 0;
+  get_self_sta_mac_str(self_mac);
+  mesh_stress_wave_t w = mesh_highrate_get_stress_wave();
+  const char *wave_str = (w == MESH_STRESS_WAVE_SINE)
+                             ? "sine"
+                             : (w == MESH_STRESS_WAVE_TRIANGLE ? "triangle" : "off");
+  char resp[208];
+  int resp_len = snprintf(
+      resp, sizeof(resp),
+      "{\"type\":\"node_freq_status\",\"mac\":\"%s\","
+      "\"freq_hz\":%u,\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u}",
+      self_mac, (unsigned)mesh_highrate_get_freq_hz(),
+      mesh_highrate_is_stress_test() ? "true" : "false", wave_str,
+      (unsigned)mesh_highrate_get_sensor_port());
+  if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+    emit_upstream_control_frame(transport, resp, (size_t)resp_len);
+  }
+}
+
+bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
+                                           DataManager_t *data,
+                                           const char *json_str, size_t len) {
+  if (json_str == NULL || len == 0) {
+    return false;
+  }
+  cJSON *root = cJSON_ParseWithLength(json_str, len);
+  if (root == NULL) {
+    return false;
+  }
+
+  cJSON *type_item = cJSON_GetObjectItem(root, "type");
+  if (type_item == NULL || !cJSON_IsString(type_item)) {
+    cJSON_Delete(root);
+    return false;
+  }
+  const char *type_str = type_item->valuestring;
+  bool is_power = (strcmp(type_str, "node_power_cmd") == 0);
+  bool is_actuator = (strcmp(type_str, "node_actuator_cmd") == 0);
+  if (!is_power && !is_actuator) {
+    cJSON_Delete(root);
+    return false;
+  }
+
+  cJSON *target_item = cJSON_GetObjectItem(root, "targetMac");
+  if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "target");
+  if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "mac");
+  const char *target = (target_item != NULL && cJSON_IsString(target_item))
+                           ? target_item->valuestring
+                           : "all";
+  if (!node_target_matches_self(target)) {
+    cJSON_Delete(root);
+    return true;
+  }
+
+  char self_mac[18];
+  get_self_sta_mac_str(self_mac);
+
+  if (is_power) {
+    cJSON *cmd_item = cJSON_GetObjectItem(root, "command");
+    const char *cmd = (cmd_item != NULL && cJSON_IsString(cmd_item))
+                          ? cmd_item->valuestring
+                          : "";
+    cJSON *data_obj = cJSON_GetObjectItem(root, "data");
+    if (strcmp(cmd, "set_power_rails") == 0 && data_obj != NULL &&
+        cJSON_IsObject(data_obj)) {
+      cJSON *r5 = cJSON_GetObjectItem(data_obj, "rail_5v");
+      cJSON *r3 = cJSON_GetObjectItem(data_obj, "rail_3v3");
+      if (r5 != NULL && (cJSON_IsBool(r5) || cJSON_IsNumber(r5))) {
+        bool en5 = cJSON_IsBool(r5) ? cJSON_IsTrue(r5) : (r5->valueint != 0);
+        (void)PowerManager_SetState(POWER_CHANNEL_5V, en5);
+      }
+      if (r3 != NULL && (cJSON_IsBool(r3) || cJSON_IsNumber(r3))) {
+        bool en3 = cJSON_IsBool(r3) ? cJSON_IsTrue(r3) : (r3->valueint != 0);
+        (void)PowerManager_SetState(POWER_CHANNEL_3V3, en3);
+      }
+    }
+
+    bool state_5v = PowerManager_GetState(POWER_CHANNEL_5V);
+    bool state_3v3 = PowerManager_GetState(POWER_CHANNEL_3V3);
+    uint8_t bat_pct = (data != NULL) ? data->objectInfo.batteryInfo.levelPercent : 0;
+    bool charging = (data != NULL) ? data->objectInfo.batteryInfo.is_charging : false;
+
+    char resp[256];
+    int resp_len = snprintf(
+        resp, sizeof(resp),
+        "{\"type\":\"node_power_status\",\"mac\":\"%s\","
+        "\"rails\":{\"rail_5v\":%s,\"rail_3v3\":%s},"
+        "\"battery\":{\"percent\":%u,\"is_charging\":%s}}",
+        self_mac, state_5v ? "true" : "false", state_3v3 ? "true" : "false",
+        (unsigned)bat_pct, charging ? "true" : "false");
+    if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+      emit_upstream_control_frame(transport, resp, (size_t)resp_len);
+      ESP_LOGI(TAG, "Executed node_power_cmd on %s (5V=%d, 3V3=%d)", self_mac,
+               (int)state_5v, (int)state_3v3);
+    }
+  } else if (is_actuator) {
+    (void)ActuatorManager_Init();
+    cJSON *action_item = cJSON_GetObjectItem(root, "action");
+    const char *action = (action_item != NULL && cJSON_IsString(action_item))
+                             ? action_item->valuestring
+                             : "";
+    if (strcasecmp(action, "EMERGENCY_ALL_OFF") == 0) {
+      for (int ch = 1; ch <= 3; ch++) {
+        int gpio = actuator_channel_to_gpio(ch);
+        if (gpio >= 0) {
+          (void)ActuatorManager_SetLevel(gpio, false);
+        }
+      }
+    } else if (strcasecmp(action, "SET_STATE") == 0 ||
+               strcasecmp(action, "PULSE") == 0) {
+      cJSON *ch_item = cJSON_GetObjectItem(root, "channel");
+      cJSON *st_item = cJSON_GetObjectItem(root, "state");
+      int ch = (ch_item != NULL && cJSON_IsNumber(ch_item)) ? ch_item->valueint : 0;
+      bool en = (st_item != NULL && (cJSON_IsBool(st_item) || cJSON_IsNumber(st_item)))
+                    ? (cJSON_IsBool(st_item) ? cJSON_IsTrue(st_item) : (st_item->valueint != 0))
+                    : false;
+      int gpio = actuator_channel_to_gpio(ch);
+      if (gpio >= 0) {
+        (void)ActuatorManager_SetLevel(gpio, en);
+      }
+    }
+
+    bool s1 = false, s2 = false, s3 = false;
+    int g1 = actuator_channel_to_gpio(1);
+    int g2 = actuator_channel_to_gpio(2);
+    int g3 = actuator_channel_to_gpio(3);
+    if (g1 >= 0) (void)ActuatorManager_GetLevel(g1, &s1);
+    if (g2 >= 0) (void)ActuatorManager_GetLevel(g2, &s2);
+    if (g3 >= 0) (void)ActuatorManager_GetLevel(g3, &s3);
+
+    char resp[320];
+    int resp_len = snprintf(
+        resp, sizeof(resp),
+        "{\"type\":\"node_actuator_status\",\"mac\":\"%s\","
+        "\"actuators\":["
+        "{\"channel\":1,\"state\":%s,\"mode\":\"manual\"},"
+        "{\"channel\":2,\"state\":%s,\"mode\":\"manual\"},"
+        "{\"channel\":3,\"state\":%s,\"mode\":\"manual\"}]}",
+        self_mac, s1 ? "true" : "false", s2 ? "true" : "false",
+        s3 ? "true" : "false");
+    if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+      emit_upstream_control_frame(transport, resp, (size_t)resp_len);
+      ESP_LOGI(TAG, "Executed node_actuator_cmd (%s) on %s [1=%d,2=%d,3=%d]",
+               action, self_mac, (int)s1, (int)s2, (int)s3);
+    }
+  }
+
+  cJSON_Delete(root);
+  return true;
 }
 
 static void network_change_event_handler(void *arg, esp_event_base_t event_base,
@@ -436,6 +656,10 @@ static bool send_frame_with_newline(int socket_fd, const uint8_t *data,
                                     size_t length) {
   if (socket_fd < 0 || data == NULL || length == 0) {
     return false;
+  }
+  /* MSBIN v1 binary frames are length-prefixed; do not append '\n' */
+  if (mesh_highrate_is_binary_frame(data, length)) {
+    return send_all(socket_fd, data, length);
   }
   if (data[length - 1] == '\n') {
     return send_all(socket_fd, data, length);
@@ -675,50 +899,121 @@ static bool node_handle_incoming_frame(const uint8_t *frame, size_t length,
       }
     } else if (strcmp(type_item->valuestring, "set_mode") == 0) {
       cJSON *target_item = cJSON_GetObjectItem(root, "target");
+      if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "targetMac");
+      if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "mac");
       const char *target = (target_item != NULL && cJSON_IsString(target_item))
                                ? target_item->valuestring
                                : "all";
       if (node_target_matches_self(target)) {
-        uint16_t freq_hz = mesh_highrate_get_freq_hz();
-        bool stress_test = mesh_highrate_is_stress_test();
-        mesh_highrate_encoding_t enc = mesh_highrate_get_encoding();
-        bool valid_freq = true;
+        cJSON *action_item = cJSON_GetObjectItem(root, "action");
+        bool is_get_only = (action_item != NULL && cJSON_IsString(action_item) &&
+                            strcasecmp(action_item->valuestring, "get") == 0);
+        if (!is_get_only) {
+          uint16_t freq_hz = mesh_highrate_get_freq_hz();
+          mesh_stress_wave_t wave = mesh_highrate_get_stress_wave();
+          mesh_highrate_encoding_t enc = mesh_highrate_get_encoding();
+          bool valid_freq = true;
 
-        cJSON *freq_item = cJSON_GetObjectItem(root, "freq_hz");
-        if (freq_item == NULL) {
-          freq_item = cJSON_GetObjectItem(root, "rate_hz");
-        }
-        if (freq_item != NULL && cJSON_IsNumber(freq_item)) {
-          if (freq_item->valueint < 0 ||
-              freq_item->valueint > MESH_SEND_FREQ_MAX_HZ) {
-            ESP_LOGE(TAG,
-                     "Rejected remote freq_hz=%d (must be 0..%d Hz)",
-                     freq_item->valueint, MESH_SEND_FREQ_MAX_HZ);
-            valid_freq = false;
-          } else {
-            freq_hz = (uint16_t)freq_item->valueint;
+          cJSON *freq_item = cJSON_GetObjectItem(root, "freq_hz");
+          if (freq_item == NULL) {
+            freq_item = cJSON_GetObjectItem(root, "rate_hz");
+          }
+          if (freq_item != NULL && cJSON_IsNumber(freq_item)) {
+            if (freq_item->valueint < 0 ||
+                freq_item->valueint > MESH_SEND_FREQ_MAX_HZ) {
+              ESP_LOGE(TAG,
+                       "Rejected remote freq_hz=%d (must be 0..%d Hz)",
+                       freq_item->valueint, MESH_SEND_FREQ_MAX_HZ);
+              valid_freq = false;
+            } else {
+              freq_hz = (uint16_t)freq_item->valueint;
+            }
+          }
+
+          cJSON *stress_item = cJSON_GetObjectItem(root, "stress_test");
+          if (stress_item != NULL && cJSON_IsBool(stress_item)) {
+            if (cJSON_IsTrue(stress_item)) {
+              if (wave == MESH_STRESS_WAVE_OFF) {
+                wave = MESH_STRESS_WAVE_TRIANGLE;
+              }
+            } else {
+              wave = MESH_STRESS_WAVE_OFF;
+            }
+          }
+
+          cJSON *wave_item = cJSON_GetObjectItem(root, "wave");
+          if (wave_item != NULL && cJSON_IsString(wave_item)) {
+            if (strcasecmp(wave_item->valuestring, "sine") == 0 ||
+                strcasecmp(wave_item->valuestring, "sin") == 0) {
+              wave = MESH_STRESS_WAVE_SINE;
+            } else if (strcasecmp(wave_item->valuestring, "triangle") == 0 ||
+                       strcasecmp(wave_item->valuestring, "tri") == 0) {
+              wave = MESH_STRESS_WAVE_TRIANGLE;
+            } else if (strcasecmp(wave_item->valuestring, "off") == 0 ||
+                       strcasecmp(wave_item->valuestring, "none") == 0) {
+              wave = MESH_STRESS_WAVE_OFF;
+            }
+          }
+
+          cJSON *enc_item = cJSON_GetObjectItem(root, "encoding");
+          if (enc_item != NULL && cJSON_IsString(enc_item)) {
+            if (strcasecmp(enc_item->valuestring, "binary") == 0 ||
+                strcasecmp(enc_item->valuestring, "bin") == 0) {
+              enc = MESH_HIGHRATE_ENC_BINARY;
+            } else if (strcasecmp(enc_item->valuestring, "json") == 0) {
+              enc = MESH_HIGHRATE_ENC_JSON;
+            } else if (strcasecmp(enc_item->valuestring, "base64") == 0 ||
+                       strcasecmp(enc_item->valuestring, "b64") == 0) {
+              enc = MESH_HIGHRATE_ENC_BASE64;
+            }
+          }
+
+          cJSON *port_item = cJSON_GetObjectItem(root, "port");
+          if (port_item != NULL && cJSON_IsNumber(port_item) &&
+              port_item->valueint >= 0 && port_item->valueint <= 3) {
+            mesh_highrate_set_sensor_port((uint8_t)port_item->valueint);
+          }
+
+          if (valid_freq) {
+            (void)mesh_highrate_configure_wave(freq_hz, wave, enc);
+            if (transport != NULL) {
+              transport->next_send_tick = xTaskGetTickCount();
+            }
           }
         }
 
-        cJSON *stress_item = cJSON_GetObjectItem(root, "stress_test");
-        if (stress_item != NULL && cJSON_IsBool(stress_item)) {
-          stress_test = cJSON_IsTrue(stress_item);
+        mesh_tcp_transport_notify_freq_status(transport);
+      }
+    } else if (strcmp(type_item->valuestring, "node_power_cmd") == 0 ||
+               strcmp(type_item->valuestring, "node_actuator_cmd") == 0) {
+      (void)mesh_tcp_transport_handle_control_cmd(
+          transport, transport ? transport->data : NULL, json_str, length);
+    } else if (strcmp(type_item->valuestring, "sensor_schema_query") == 0) {
+      cJSON *st_item = cJSON_GetObjectItem(root, "sensor_type");
+      int req_type =
+          (st_item != NULL && cJSON_IsNumber(st_item)) ? st_item->valueint : -1;
+      char resp[512];
+      if (req_type >= 0) {
+        int resp_len = sensor_registry_build_schema_json(
+            (SensorType_t)req_type, resp, sizeof(resp));
+        if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+          (void)mesh_tcp_transport_send_node_frame(
+              transport, (const uint8_t *)resp, (size_t)resp_len);
+          ESP_LOGI(TAG, "Node replied sensor_schema_info for sensor_type=%d",
+                   req_type);
         }
-
-        cJSON *enc_item = cJSON_GetObjectItem(root, "encoding");
-        if (enc_item != NULL && cJSON_IsString(enc_item)) {
-          if (strcasecmp(enc_item->valuestring, "json") == 0) {
-            enc = MESH_HIGHRATE_ENC_JSON;
-          } else if (strcasecmp(enc_item->valuestring, "base64") == 0 ||
-                     strcasecmp(enc_item->valuestring, "b64") == 0) {
-            enc = MESH_HIGHRATE_ENC_BASE64;
+      } else {
+        size_t count = sensor_registry_get_count();
+        for (size_t i = 0; i < count; i++) {
+          sensor_descriptor_t desc;
+          if (!sensor_registry_get_descriptor_at(i, &desc)) {
+            continue;
           }
-        }
-
-        if (valid_freq) {
-          (void)mesh_highrate_configure(freq_hz, stress_test, enc);
-          if (transport != NULL) {
-            transport->next_send_tick = xTaskGetTickCount();
+          int resp_len = sensor_registry_build_schema_json(
+              desc.type, resp, sizeof(resp));
+          if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+            (void)mesh_tcp_transport_send_node_frame(
+                transport, (const uint8_t *)resp, (size_t)resp_len);
           }
         }
       }
@@ -756,17 +1051,20 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
   }
 
   mesh_highrate_batch_t batch;
-  char frame[MESH_TELEMETRY_FRAME_SIZE + 2];
+  uint8_t frame[MESH_TELEMETRY_FRAME_SIZE + 2];
   int sent_batches = 0;
-  while (sent_batches < 4 && mesh_highrate_pop_batch(&batch)) {
+  while (sent_batches < 8 && mesh_highrate_pop_batch(&batch)) {
+    bool is_binary = false;
     int frame_length = mesh_highrate_encode_batch(
-        frame, MESH_TELEMETRY_FRAME_SIZE + 1, &batch);
+        frame, MESH_TELEMETRY_FRAME_SIZE, &batch, &is_binary);
     if (frame_length <= 0) {
       continue;
     }
-    frame[frame_length] = '\n';
-    if (!send_all(transport->node_socket, (const uint8_t *)frame,
-                  (size_t)frame_length + 1)) {
+    size_t send_len = (size_t)frame_length;
+    if (!is_binary) {
+      frame[send_len++] = '\n';
+    }
+    if (!send_all(transport->node_socket, frame, send_len)) {
       ESP_LOGW(TAG, "High-rate TCP send failed: errno=%d", errno);
       reset_node_connection(transport, true);
       return false;
@@ -920,11 +1218,11 @@ static void run_node(mesh_tcp_transport_t *transport) {
     return;
   }
 
-  char frame[MESH_TELEMETRY_FRAME_SIZE + 2];
+  uint8_t frame[MESH_TELEMETRY_FRAME_SIZE];
   uint32_t sequence = transport->sequence + 1;
   int frame_length =
-      mesh_telemetry_build(frame, MESH_TELEMETRY_FRAME_SIZE + 1,
-                           transport->data, sequence);
+      mesh_telemetry_build_binary(frame, sizeof(frame), transport->data,
+                                  sequence);
   if (frame_length <= 0) {
     ErrorCodes_PushError(transport->data->error_code,
                          DATA_MANAGER_ERROR_CAPACITY, MRS_FAIL);
@@ -932,9 +1230,8 @@ static void run_node(mesh_tcp_transport_t *transport) {
     return;
   }
 
-  frame[frame_length] = '\n';
-  if (!send_all(transport->node_socket, (const uint8_t *)frame,
-                (size_t)frame_length + 1)) {
+  /* Unified MSBIN v2 binary frame (length-prefixed + CRC16; no '\n' appended) */
+  if (!send_all(transport->node_socket, frame, (size_t)frame_length)) {
     ESP_LOGW(TAG, "TCP connection lost: errno=%d", errno);
     reset_node_connection(transport, true);
     return;
@@ -1056,10 +1353,9 @@ static void send_client_ack_if_due(mesh_tcp_client_t *client, int slot_index,
 }
 
 static bool enqueue_frame(const uint8_t *frame, size_t length, void *context) {
+  bool is_binary = mesh_highrate_is_binary_frame(frame, length);
   if (MeshManager_IsTelemetryPaused()) {
-    // Drop regular sensor telemetry during OTA, but allow ota_progress frames
-    // through
-    if (frame == NULL ||
+    if (is_binary || frame == NULL ||
         strstr((const char *)frame, "\"ota_progress\"") == NULL) {
       return false;
     }
@@ -1074,14 +1370,36 @@ static bool enqueue_frame(const uint8_t *frame, size_t length, void *context) {
   char mac[18] = {0};
   uint32_t sequence = 0;
   int level = -1;
-  mesh_telemetry_extract_origin(frame, length, mac, sizeof(mac), &sequence,
-                                &level);
-  deduplicate_client(transport, callback->client_index, mac);
-  if (!client->active) {
-    return false;
+
+  if (is_binary) {
+    uint8_t bin_ver = 0;
+    if (!mesh_highrate_parse_binary_origin(frame, length, &bin_ver, mac,
+                                           sizeof(mac), &sequence, &level)) {
+      ESP_LOGW(TAG, "Dropped corrupt MSBIN frame (len=%u)", (unsigned)length);
+      return false;
+    }
+    deduplicate_client(transport, callback->client_index, mac);
+    if (!client->active) {
+      return false;
+    }
+    client->last_sequence = sequence;
+    if (bin_ver == MESH_BIN_VER_BURST) {
+      mesh_bin_header_t hdr;
+      if (mesh_highrate_parse_binary_header(frame, length, &hdr) &&
+          (hdr.flags & MESH_BIN_FLAG_STRESS) != 0) {
+        root_stress_record(mac, sequence, level, hdr.rate_hz, hdr.sample_count);
+      }
+    }
+  } else {
+    mesh_telemetry_extract_origin(frame, length, mac, sizeof(mac), &sequence,
+                                  &level);
+    deduplicate_client(transport, callback->client_index, mac);
+    if (!client->active) {
+      return false;
+    }
+    client->last_sequence = sequence;
+    root_stress_ingest_frame(frame, length, mac, sequence, level);
   }
-  client->last_sequence = sequence;
-  root_stress_ingest_frame(frame, length, mac, sequence, level);
 
   mesh_gateway_frame_t message = {
       .src_ip = client->peer_ip,
@@ -1168,6 +1486,52 @@ static void reap_idle_clients(mesh_tcp_transport_t *transport) {
   }
 }
 
+static void maybe_enqueue_root_status(mesh_tcp_transport_t *transport) {
+  if (transport == NULL || transport->data == NULL ||
+      transport->gateway_queue == NULL || MeshManager_IsTelemetryPaused()) {
+    return;
+  }
+  /* Skip Root status while active high-rate stress test streams saturate UART. */
+  if (mesh_tcp_transport_get_root_stress_count() > 0) {
+    return;
+  }
+  TickType_t now = xTaskGetTickCount();
+  if (transport->next_root_telemetry_tick != 0 &&
+      (int32_t)(now - transport->next_root_telemetry_tick) < 0) {
+    return;
+  }
+  transport->next_root_telemetry_tick =
+      now + pdMS_TO_TICKS(ROOT_STATUS_INTERVAL_MS);
+
+  uint8_t primary_ch = 0;
+  wifi_second_chan_t second_ch = WIFI_SECOND_CHAN_NONE;
+  (void)esp_wifi_get_channel(&primary_ch, &second_ch);
+
+  uint8_t connected_nodes = mesh_tcp_transport_client_count(transport);
+  UBaseType_t q_used = uxQueueMessagesWaiting(transport->gateway_queue);
+  UBaseType_t q_total = q_used + uxQueueSpacesAvailable(transport->gateway_queue);
+  uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000LL);
+  uint32_t free_heap_kb = (uint32_t)(esp_get_free_heap_size() / 1024U);
+
+  mesh_gateway_frame_t message = {0};
+  int pos = mesh_telemetry_build_root_status_binary(
+      message.data, sizeof(message.data), transport->data, primary_ch,
+      connected_nodes, (uint8_t)(q_used > 255U ? 255U : q_used),
+      (uint8_t)(q_total > 255U ? 255U : q_total), uptime_s,
+      transport->last_stats.rx_frames, transport->last_stats.queued_frames,
+      transport->last_stats.dropped_frames, free_heap_kb);
+  if (pos <= 0 || (size_t)pos > sizeof(message.data)) {
+    return;
+  }
+
+  message.len = (uint16_t)pos;
+  if (xQueueSend(transport->gateway_queue, &message, 0) == pdPASS) {
+    transport->counters.queued_frames++;
+  } else {
+    transport->counters.dropped_frames++;
+  }
+}
+
 static void run_root(mesh_tcp_transport_t *transport) {
   if (transport->listen_socket < 0) {
     transport->listen_socket = open_server_socket();
@@ -1179,6 +1543,7 @@ static void run_root(mesh_tcp_transport_t *transport) {
 
   drain_root_broadcasts(transport);
   reap_idle_clients(transport);
+  maybe_enqueue_root_status(transport);
 
   fd_set read_set;
   FD_ZERO(&read_set);
@@ -1320,13 +1685,16 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
   }
 
   transport->running = true;
-  if (mesh_highrate_init(highrate_wake_transport_cb, transport) == ESP_OK) {
+  if (mesh_highrate_init(highrate_wake_transport_cb,
+                         highrate_wake_transport_isr_cb, transport) == ESP_OK) {
     if (initial_role == MESH_ROLE_NODE) {
       mesh_highrate_encoding_t def_enc =
-#if CONFIG_MESH_BATCH_ENCODING_JSON
+#if defined(CONFIG_MESH_BATCH_ENCODING_JSON) && CONFIG_MESH_BATCH_ENCODING_JSON
           MESH_HIGHRATE_ENC_JSON;
-#else
+#elif defined(CONFIG_MESH_BATCH_ENCODING_BASE64) && CONFIG_MESH_BATCH_ENCODING_BASE64
           MESH_HIGHRATE_ENC_BASE64;
+#else
+          MESH_HIGHRATE_ENC_BINARY;
 #endif
       bool init_stress =
 #if CONFIG_MESH_STRESS_TEST_ENABLE
@@ -1345,7 +1713,7 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
       IP_EVENT, IP_EVENT_STA_GOT_IP, network_change_event_handler, transport,
       &transport->sta_ip_handler);
 
-  if (xTaskCreate(transport_task, "mesh_tcp", 6144, transport, 5,
+  if (xTaskCreate(transport_task, "mesh_tcp", 8192, transport, 5,
                   &transport->task) != pdPASS) {
     transport->running = false;
     if (transport->sta_disc_handler != NULL) {

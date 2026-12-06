@@ -23,6 +23,7 @@ import App from "App";
 
 // Vision UI Dashboard React Context Provider
 import { VisionUIControllerProvider } from "context";
+import { LanguageProvider } from "context/language";
 import { MeshRealtimeProvider } from "context/meshRealtime";
 
 // Lấy node gốc trong public/index.html (id="root") để mount toàn bộ React app.
@@ -33,16 +34,19 @@ const root = createRoot(rootElement);
 
 // Thứ tự bọc provider rất quan trọng:
 // 1) BrowserRouter: cấp context route/url cho toàn app.
-// 2) VisionUIControllerProvider: state giao diện chung (sidenav, layout, theme behavior...).
-// 3) MeshRealtimeProvider: state realtime toàn cục (websocket, nodes, sensors, latency...).
-// 4) App: component khung chính, render route và các màn hình.
+// 2) LanguageProvider: quản lý ngôn ngữ giao diện (EN / VI) toàn ứng dụng.
+// 3) VisionUIControllerProvider: state giao diện chung (sidenav, layout, theme behavior...).
+// 4) MeshRealtimeProvider: state realtime toàn cục (websocket, nodes, sensors, latency...).
+// 5) App: component khung chính, render route và các màn hình.
 root.render(
   <BrowserRouter>
-    <VisionUIControllerProvider>
-      <MeshRealtimeProvider>
-        <App />
-      </MeshRealtimeProvider>
-    </VisionUIControllerProvider>
+    <LanguageProvider>
+      <VisionUIControllerProvider>
+        <MeshRealtimeProvider>
+          <App />
+        </MeshRealtimeProvider>
+      </VisionUIControllerProvider>
+    </LanguageProvider>
   </BrowserRouter>
 );
 

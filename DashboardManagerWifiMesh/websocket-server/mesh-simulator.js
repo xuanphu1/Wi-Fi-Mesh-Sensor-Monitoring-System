@@ -9,9 +9,10 @@ const WebSocket = require("ws");
 const SIMULATED_GATEWAYS = [
   {
     gw_id: "GW-DL-01",
-    name: "Gateway 1 - Nhà Màng Đà Lạt",
-    location: "Đà Lạt - Lô A1",
+    name: "Gateway 1 - Greenhouse A1",
+    location: "Dalat - Sector A1",
     mesh_id: "MESH-DALAT-01",
+    gw_mac: "A0:B1:C2:01:00:01",
     root_mac: "30:AE:A4:07:0B:01",
     ip: "192.168.1.101",
     rssi: -58,
@@ -19,38 +20,38 @@ const SIMULATED_GATEWAYS = [
       {
         mac: "30:AE:A4:07:0B:01",
         name: "Root Node 1",
-        meshLevel: 0,
+        meshLevel: 1,
         sensorType: 0, // BME280 (temp, pressure, hum)
         baseTemp: 22.5,
         baseHum: 78.0,
       },
       {
         mac: "24:6F:28:B2:1A:01",
-        name: "Node 1.1 (Cảm biến môi trường)",
-        meshLevel: 1,
+        name: "Node 1.1 (Environment)",
+        meshLevel: 2,
         sensorType: 3, // DHT22 (temp, hum)
         baseTemp: 23.0,
         baseHum: 76.5,
       },
       {
         mac: "24:6F:28:B2:1A:02",
-        name: "Node 1.2 (Lưu lượng nước)",
-        meshLevel: 1,
+        name: "Node 1.2 (Ambient BME280)",
+        meshLevel: 2,
         sensorType: 0, // BME280
         baseTemp: 21.8,
         baseHum: 80.0,
       },
       {
         mac: "24:6F:28:B2:1A:03",
-        name: "Node 1.3 (Bụi mịn PM2.5)",
-        meshLevel: 2,
+        name: "Node 1.3 (Particulate PM2.5)",
+        meshLevel: 3,
         sensorType: 2, // PMS7003 (pm1, pm2.5, pm10)
         basePm25: 18.0,
       },
       {
         mac: "24:6F:28:B2:1A:04",
-        name: "Node 1.4 (Khí CO2)",
-        meshLevel: 2,
+        name: "Node 1.4 (CO2 Sensor)",
+        meshLevel: 3,
         sensorType: 1, // MH-Z14A (co2, temp)
         baseCo2: 450,
       },
@@ -58,9 +59,10 @@ const SIMULATED_GATEWAYS = [
   },
   {
     gw_id: "GW-HN-02",
-    name: "Gateway 2 - Thủy Canh Hà Nội",
-    location: "Hà Nội - Khu B2",
+    name: "Gateway 2 - Hydroponics B2",
+    location: "Hanoi - Zone B2",
     mesh_id: "MESH-HANOI-02",
+    gw_mac: "A0:B1:C2:02:00:02",
     root_mac: "30:AE:A4:08:CC:02",
     ip: "192.168.1.102",
     rssi: -64,
@@ -68,38 +70,38 @@ const SIMULATED_GATEWAYS = [
       {
         mac: "30:AE:A4:08:CC:02",
         name: "Root Node 2",
-        meshLevel: 0,
+        meshLevel: 1,
         sensorType: 0, // BME280
         baseTemp: 29.5,
         baseHum: 68.0,
       },
       {
         mac: "24:6F:28:C3:2B:01",
-        name: "Node 2.1 (Nhiệt ẩm BME)",
-        meshLevel: 1,
+        name: "Node 2.1 (Temp & Humidity)",
+        meshLevel: 2,
         sensorType: 0, // BME280
         baseTemp: 30.2,
         baseHum: 65.0,
       },
       {
         mac: "24:6F:28:C3:2B:02",
-        name: "Node 2.2 (SHT30)",
-        meshLevel: 1,
+        name: "Node 2.2 (AHT10)",
+        meshLevel: 2,
         sensorType: 4, // AHT10
         baseTemp: 29.8,
         baseHum: 70.0,
       },
       {
         mac: "24:6F:28:C3:2B:03",
-        name: "Node 2.3 (Bụi laser)",
-        meshLevel: 2,
+        name: "Node 2.3 (Laser Dust)",
+        meshLevel: 3,
         sensorType: 2, // PMS7003
         basePm25: 35.0,
       },
       {
         mac: "24:6F:28:C3:2B:04",
-        name: "Node 2.4 (Khí CO2)",
-        meshLevel: 3,
+        name: "Node 2.4 (CO2 Monitor)",
+        meshLevel: 4,
         sensorType: 1, // MH-Z14A
         baseCo2: 520,
       },
@@ -107,9 +109,10 @@ const SIMULATED_GATEWAYS = [
   },
   {
     gw_id: "GW-GL-03",
-    name: "Gateway 3 - Khí Tượng Đồi Gió",
-    location: "Gia Lai - Trạm Khí Tượng",
+    name: "Gateway 3 - Weather Station",
+    location: "Gia Lai - Ridge Station",
     mesh_id: "MESH-GIALAI-03",
+    gw_mac: "A0:B1:C2:03:00:03",
     root_mac: "30:AE:A4:09:DD:03",
     ip: "192.168.1.103",
     rssi: -71,
@@ -117,23 +120,23 @@ const SIMULATED_GATEWAYS = [
       {
         mac: "30:AE:A4:09:DD:03",
         name: "Root Node 3",
-        meshLevel: 0,
+        meshLevel: 1,
         sensorType: 0, // BME280
         baseTemp: 25.0,
         baseHum: 72.0,
       },
       {
         mac: "24:6F:28:D4:3C:01",
-        name: "Node 3.1 (Áp suất khí quyển)",
-        meshLevel: 1,
+        name: "Node 3.1 (Barometric)",
+        meshLevel: 2,
         sensorType: 0, // BME280
         baseTemp: 24.5,
         baseHum: 74.0,
       },
       {
         mac: "24:6F:28:D4:3C:02",
-        name: "Node 3.2 (Bụi ngoại cảnh)",
-        meshLevel: 1,
+        name: "Node 3.2 (Outdoor PM)",
+        meshLevel: 2,
         sensorType: 2, // PMS7003
         basePm25: 12.0,
       },
@@ -181,19 +184,18 @@ function generateNodePayload(gw, node) {
   const batteryPercent = node.baseBattery != null
     ? Math.max(10, Math.min(100, Math.round(node.baseBattery + (Math.random() - 0.5) * 4)))
     : Math.round(75 + Math.random() * 23);
-  const chargingStatus = node.meshLevel === 0 ? 1 : (batteryPercent < 40 ? 1 : 0);
+  const chargingStatus = node.meshLevel <= 1 ? 1 : (batteryPercent < 40 ? 1 : 0);
 
   return {
     v: 1,
     seq: seqCounter,
     n: node.meshLevel,
     M: node.mac,
-    i: node.mac,
     t,
     ver: "1.0.1",
     b: batteryPercent,
     c: chargingStatus,
-    err: ["0x0000"],
+    err: [],
     packetloss,
     gw_id: gw.gw_id,
     gw_name: gw.name,
@@ -225,8 +227,8 @@ function generateGatewayStatus(gw) {
     mesh_id: gw.mesh_id,
     name: gw.name,
     location: gw.location,
-    mac: gw.root_mac,
-    sta_mac: gw.root_mac,
+    mac: gw.gw_mac || gw.root_mac,
+    sta_mac: gw.gw_mac || gw.root_mac,
     sta_ip: gw.ip,
     cpu_load_percent: cpu,
     ram_used_percent: ram,
@@ -239,6 +241,30 @@ function generateGatewayStatus(gw) {
     uptime_s: uptimeCounter,
     wifi_ssid: "MSMS_MESH_NET",
     wifi_rssi: gw.rssi + Math.round((Math.random() - 0.5) * 4),
+  };
+}
+
+function generateRootStatus(gw) {
+  const childCount = gw.nodes.filter((n) => n.meshLevel >= 2).length;
+  return {
+    type: "root_status",
+    gw_id: gw.gw_id,
+    mesh_id: gw.mesh_id,
+    mac: gw.root_mac,
+    n: 1,
+    ver: "1.0.1",
+    uptime_s: uptimeCounter,
+    wifi_channel: 11,
+    connected_nodes: childCount,
+    rx_frames: Math.max(1, childCount * 2),
+    queued_frames: Math.max(1, childCount * 2),
+    dropped_frames: 0,
+    uart_queue_used: Math.floor(Math.random() * 3),
+    uart_queue_total: 24,
+    free_heap_kb: Math.round(132 + Math.random() * 14),
+    b: 100,
+    c: 1,
+    err: [],
   };
 }
 
@@ -263,7 +289,7 @@ function startEmbeddedSimulator(store, broadcast) {
           ip: gw.ip,
           status: "online",
           last_seen: new Date().toISOString(),
-          notes: "Trạm giả lập tự động",
+          notes: "Simulated Gateway station",
         });
       }
     } catch (e) {}
@@ -282,9 +308,19 @@ function startEmbeddedSimulator(store, broadcast) {
       }
       if (broadcast) broadcast(gwStatus);
 
-      // 2. Pick 1-2 random nodes from this gateway to emit telemetry
-      const count = Math.min(2, gw.nodes.length);
-      const shuffled = [...gw.nodes].sort(() => 0.5 - Math.random());
+      // 1b. Send Root Coordinator status packet
+      const rootStatus = generateRootStatus(gw);
+      if (store && typeof store.persistRootStatus === "function") {
+        try {
+          await store.persistRootStatus(rootStatus, gw.ip, receivedAt);
+        } catch (e) {}
+      }
+      if (broadcast) broadcast(rootStatus);
+
+      // 2. Pick 1-2 random child sensor nodes from this gateway to emit telemetry
+      const sensorNodes = gw.nodes.filter((n) => n.meshLevel >= 2);
+      const count = Math.min(2, sensorNodes.length);
+      const shuffled = [...sensorNodes].sort(() => 0.5 - Math.random());
       const selectedNodes = shuffled.slice(0, count);
 
       for (const node of selectedNodes) {
@@ -350,11 +386,16 @@ if (require.main === module) {
           const gwStatus = generateGatewayStatus(gw);
           ws.send(JSON.stringify(gwStatus));
 
-          // Send node packets
-          gw.nodes.forEach((node) => {
-            const payload = generateNodePayload(gw, node);
-            ws.send(JSON.stringify(payload));
-          });
+          // Send root coordinator status
+          ws.send(JSON.stringify(generateRootStatus(gw)));
+
+          // Send child sensor node packets
+          gw.nodes
+            .filter((n) => n.meshLevel >= 2)
+            .forEach((node) => {
+              const payload = generateNodePayload(gw, node);
+              ws.send(JSON.stringify(payload));
+            });
         });
         console.log(`[simulator-standalone] Sent burst of telemetry for ${SIMULATED_GATEWAYS.length} gateways at ${new Date().toLocaleTimeString()}`);
       }, 3000);

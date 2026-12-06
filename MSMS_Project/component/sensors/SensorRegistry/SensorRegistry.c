@@ -2,8 +2,11 @@
 #include "SensorRegistry_internal.h"
 #include "SensorConfig.h"
 #include "sdkconfig.h"
+#include <ctype.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 
 #define SENSOR_DRIVERS_COUNT (sizeof(sensor_drivers) / sizeof(sensor_drivers[0]))
@@ -21,6 +24,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 3,
         .is_init = false,
         .interface = COMMUNICATION_I2C,
+        .read_freq_hz = 1.0f,
     },
     {
         .type = SENSOR_MHZ14A,
@@ -33,6 +37,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 2,
         .is_init = false,
         .interface = COMMUNICATION_UART,
+        .read_freq_hz = 0.5f,
     },
     {
         .type = SENSOR_PMS7003,
@@ -45,6 +50,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 3,
         .is_init = false,
         .interface = COMMUNICATION_UART,
+        .read_freq_hz = 1.0f,
     },
     {
         .type = SENSOR_DHT22,
@@ -57,6 +63,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 2,
         .is_init = false,
         .interface = COMMUNICATION_PULSE,
+        .read_freq_hz = 0.5f,
     },
     {
         .type = SENSOR_AHT10,
@@ -69,6 +76,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 2,
         .is_init = false,
         .interface = COMMUNICATION_I2C,
+        .read_freq_hz = 1.0f,
     },
     {
         .type = SENSOR_DHT11,
@@ -81,6 +89,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 2,
         .is_init = false,
         .interface = COMMUNICATION_PULSE,
+        .read_freq_hz = 0.5f,
     },
     {
         .type = SENSOR_HTU21D,
@@ -93,6 +102,7 @@ static sensor_driver_t sensor_drivers[] = {
         .unit_count = 2,
         .is_init = false,
         .interface = COMMUNICATION_I2C,
+        .read_freq_hz = 1.0f,
     },
 };
 /* -------------------- Sensor Registry Functions -------------------- */
@@ -131,6 +141,7 @@ static void fill_descriptor(const sensor_driver_t *driver,
   out_descriptor->unit = driver->unit;
   out_descriptor->unit_count = driver->unit_count;
   out_descriptor->interface = driver->interface;
+  out_descriptor->read_freq_hz = driver->read_freq_hz;
 }
 
 bool sensor_registry_get_descriptor(SensorType_t sensor_type,
@@ -247,4 +258,127 @@ bool sensor_registry_get_descriptor_at_interface(
     k++;
   }
   return false;
+}
+
+static void build_upper_sensor_symbol(const char *display_name, char *out,
+                                      size_t cap) {
+  size_t pos = 0;
+  const char *prefix = "SENSOR_";
+  for (size_t i = 0; prefix[i] != '\0' && pos + 1 < cap; i++) {
+    out[pos++] = prefix[i];
+  }
+  if (display_name != NULL) {
+    for (size_t i = 0; display_name[i] != '\0' && pos + 1 < cap; i++) {
+      unsigned char ch = (unsigned char)display_name[i];
+      if (isalnum(ch)) {
+        out[pos++] = (char)toupper(ch);
+      }
+    }
+  }
+  out[pos] = '\0';
+}
+
+static void build_field_key(const char *label, const char *unit, size_t idx,
+                            char *out, size_t cap) {
+  if (label != NULL) {
+    if (strcmp(label, "Temperature") == 0) {
+      snprintf(out, cap, "temp_C");
+      return;
+    }
+    if (strcmp(label, "Humidity") == 0) {
+      snprintf(out, cap, "humidity_RH");
+      return;
+    }
+    if (strcmp(label, "Pressure") == 0) {
+      snprintf(out, cap, "pressure_hPa");
+      return;
+    }
+    if (strcmp(label, "CO2") == 0) {
+      snprintf(out, cap, "co2_ppm");
+      return;
+    }
+    if (strcmp(label, "PM1.0") == 0) {
+      snprintf(out, cap, "pm1_0_ugm3");
+      return;
+    }
+    if (strcmp(label, "PM2.5") == 0) {
+      snprintf(out, cap, "pm2_5_ugm3");
+      return;
+    }
+    if (strcmp(label, "PM10") == 0) {
+      snprintf(out, cap, "pm10_ugm3");
+      return;
+    }
+  }
+  /* Generic normalized snake_case key for any newly added custom sensor */
+  size_t pos = 0;
+  if (label != NULL) {
+    for (size_t i = 0; label[i] != '\0' && pos + 1 < cap; i++) {
+      unsigned char ch = (unsigned char)label[i];
+      if (isalnum(ch)) {
+        out[pos++] = (char)tolower(ch);
+      } else if (pos > 0 && out[pos - 1] != '_') {
+        out[pos++] = '_';
+      }
+    }
+  }
+  while (pos > 0 && out[pos - 1] == '_') {
+    pos--;
+  }
+  if (pos == 0) {
+    snprintf(out, cap, "v%u", (unsigned)idx);
+  } else {
+    out[pos] = '\0';
+    (void)unit;
+  }
+}
+
+int sensor_registry_build_schema_json(SensorType_t sensor_type, char *out_buf,
+                                      size_t out_cap) {
+  if (out_buf == NULL || out_cap < 96U) {
+    return -1;
+  }
+  sensor_descriptor_t desc = {0};
+  if (!sensor_registry_get_descriptor(sensor_type, &desc)) {
+    return -1;
+  }
+
+  char sym_name[32];
+  build_upper_sensor_symbol(desc.name, sym_name, sizeof(sym_name));
+  float freq = (desc.read_freq_hz > 0.0f) ? desc.read_freq_hz : 1.0f;
+
+  int pos = snprintf(
+      out_buf, out_cap,
+      "{\"type\":\"sensor_schema_info\",\"sensor_type\":%d,"
+      "\"name\":\"%s\",\"display_name\":\"%s\",\"read_freq_hz\":%.2f,"
+      "\"fields\":[",
+      (int)desc.type, sym_name, desc.name ? desc.name : sym_name,
+      (double)freq);
+  if (pos <= 0 || (size_t)pos >= out_cap - 4U) {
+    return -1;
+  }
+
+  uint8_t count = desc.unit_count > 5U ? 5U : desc.unit_count;
+  for (uint8_t i = 0; i < count; i++) {
+    const char *lbl = (desc.description && desc.description[i])
+                          ? desc.description[i]
+                          : "";
+    const char *u = (desc.unit && desc.unit[i]) ? desc.unit[i] : "";
+    char key_buf[32];
+    build_field_key(lbl, u, i, key_buf, sizeof(key_buf));
+    int w = snprintf(out_buf + pos, out_cap - (size_t)pos,
+                     "%s{\"key\":\"%s\",\"label\":\"%s\",\"unit\":\"%s\"}",
+                     (i == 0) ? "" : ",", key_buf, lbl, u);
+    if (w <= 0 || (size_t)(pos + w) >= out_cap - 4U) {
+      return -1;
+    }
+    pos += w;
+  }
+
+  int tail = snprintf(out_buf + pos, out_cap - (size_t)pos, "]}");
+  if (tail <= 0 || (size_t)(pos + tail) >= out_cap) {
+    return -1;
+  }
+  pos += tail;
+  return pos;
 }

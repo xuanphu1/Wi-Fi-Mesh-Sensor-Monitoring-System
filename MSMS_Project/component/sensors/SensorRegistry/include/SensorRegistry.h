@@ -62,6 +62,17 @@ bool sensor_registry_get_descriptor_at_interface(
     TypeCommunication_t iface, size_t index,
     sensor_descriptor_t *out_descriptor);
 
+/**
+ * @brief Serialize sensor metadata into a JSON "sensor_schema_info" frame
+ *        for dynamic Backend/Dashboard auto-discovery.
+ * @param sensor_type Registered sensor type ID
+ * @param out_buf Output JSON buffer
+ * @param out_cap Buffer capacity in bytes
+ * @return Written length (> 0) on success, or -1 if sensor_type is unknown / buffer too small.
+ */
+int sensor_registry_build_schema_json(SensorType_t sensor_type, char *out_buf,
+                                      size_t out_cap);
+
 #ifdef __cplusplus
 }
 #endif

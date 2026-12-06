@@ -10,57 +10,148 @@ const cors = require("cors");
 const http = require("http");
 const swaggerUi = require("swagger-ui-express");
 const swaggerJsdoc = require("swagger-jsdoc");
-const { Bonjour } = require("bonjour-service");
+const multicastDns = require("multicast-dns");
 
 
 const PORT = Number(process.env.WS_PORT || process.env.PORT || 9090);
 const HOST = process.env.WS_HOST || "0.0.0.0";
-const MDNS_HOSTNAME = process.env.MDNS_HOSTNAME || "systemmsems";
-let bonjour = null;
-let mdnsService = null;
+const MDNS_HOSTNAME = (process.env.MDNS_HOSTNAME || "systemmsems").replace(/\.local$/i, "");
+const mdnsResponders = [];
+let mdnsAnnounceTimer = null;
+
+function isLikelyVirtualOrLinkLocal(name, address = "") {
+  if (/^169\.254\./.test(address)) return true;
+  return /virtualbox|vmware|vethernet|hyper-?v|wsl|docker|npcap|zerotier|tailscale|nordvpn|hamachi|sunlogin|openvpn|wireguard|tap-?windows|bluetooth|local area connection\*/i.test(
+    name
+  );
+}
+
+function getLanInterfaces() {
+  const all = listIPv4Addresses();
+  const realLan = all.filter((x) => !isLikelyVirtualOrLinkLocal(x.name, x.address));
+  // Prefer Wi-Fi & Ethernet first
+  realLan.sort((a, b) => {
+    const score = (n) => (/wi-?fi|wlan/i.test(n) ? 0 : /ethernet/i.test(n) ? 1 : 2);
+    return score(a.name) - score(b.name);
+  });
+  return realLan.length > 0 ? realLan : all;
+}
 
 function startMdns(port) {
-  const preferredNetwork = getServerNetworkInfo();
-  const mdnsOptions = preferredNetwork?.ip
-    ? { interface: preferredNetwork.ip }
-    : {};
+  stopMdns();
+  const fqdn = `${MDNS_HOSTNAME}.local`;
+  const fqdnLower = fqdn.toLowerCase();
+  const svcType = "_http._tcp.local";
+  const svcInstance = `System MSEMS WebSocket.${svcType}`;
+  const lanIfaces = getLanInterfaces();
 
-  bonjour = new Bonjour(mdnsOptions);
-  mdnsService = bonjour.publish({
-    name: "System MSEMS WebSocket",
-    host: `${MDNS_HOSTNAME}.local`,
-    type: "http",
-    protocol: "tcp",
-    port,
-    disableIPv6: true,
-    txt: {
-      service: "websocket",
-      path: "/ws",
-    },
-  });
+  if (lanIfaces.length === 0) {
+    console.warn(`[mDNS] No IPv4 interface found to advertise ${fqdn}`);
+    return;
+  }
 
-  mdnsService.on("up", () => {
-    console.log(`[mDNS] Local server: ws://${MDNS_HOSTNAME}.local:${port}/ws`);
-    if (preferredNetwork?.ip) {
-      console.log(
-        `[mDNS] Advertising on ${preferredNetwork.adapter}: ${preferredNetwork.ip}`
+  const buildResponse = (ip, includeService = false) => {
+    const answers = [
+      {
+        name: fqdn,
+        type: "A",
+        ttl: 120,
+        flush: true,
+        data: ip,
+      },
+    ];
+    if (includeService) {
+      answers.push(
+        { name: svcType, type: "PTR", ttl: 120, data: svcInstance },
+        {
+          name: svcInstance,
+          type: "SRV",
+          ttl: 120,
+          flush: true,
+          data: { port, weight: 0, priority: 0, target: fqdn },
+        },
+        {
+          name: svcInstance,
+          type: "TXT",
+          ttl: 120,
+          flush: true,
+          data: ["service=websocket", "path=/ws"],
+        }
       );
+    }
+    return { answers };
+  };
+
+  lanIfaces.forEach(({ name, address }) => {
+    try {
+      const responder = multicastDns({
+        interface: address,
+        reuseAddr: true,
+        loopback: true,
+      });
+
+      responder.on("query", (query, rinfo) => {
+        if (!query || !Array.isArray(query.questions)) return;
+        let wantsHost = false;
+        let wantsService = false;
+        for (const q of query.questions) {
+          const qName = String(q.name || "").toLowerCase();
+          if (qName === fqdnLower && (q.type === "A" || q.type === "ANY")) {
+            wantsHost = true;
+          } else if (
+            (qName === svcType || qName === svcInstance.toLowerCase()) &&
+            (q.type === "PTR" || q.type === "SRV" || q.type === "TXT" || q.type === "ANY")
+          ) {
+            wantsService = true;
+          }
+        }
+        if (wantsHost || wantsService) {
+          responder.respond(buildResponse(address, wantsService), rinfo);
+        }
+      });
+
+      responder.on("error", (err) => {
+        console.warn(`[mDNS] Error on ${name} (${address}):`, err.message);
+      });
+      responder.on("warning", () => {
+        // Ignore malformed third-party mDNS packets on LAN
+      });
+
+      mdnsResponders.push({ responder, name, address });
+      // Proactive announcement
+      setTimeout(() => {
+        try {
+          responder.respond(buildResponse(address, true));
+        } catch {}
+      }, 300);
+
+      console.log(`[mDNS] Advertising ${fqdn} -> ${address} [${name}] (ws://${fqdn}:${port}/ws)`);
+    } catch (err) {
+      console.warn(`[mDNS] Failed to bind ${name} (${address}):`, err.message);
     }
   });
 
-  mdnsService.on("error", (error) => {
-    console.warn(`[mDNS] Could not advertise ${MDNS_HOSTNAME}.local:`, error.message);
-  });
+  if (mdnsResponders.length > 0) {
+    mdnsAnnounceTimer = setInterval(() => {
+      mdnsResponders.forEach(({ responder, address }) => {
+        try {
+          responder.respond(buildResponse(address, false));
+        } catch {}
+      });
+    }, 30000);
+  }
 }
 
 function stopMdns() {
-  if (mdnsService) {
-    mdnsService.stop();
-    mdnsService = null;
+  if (mdnsAnnounceTimer) {
+    clearInterval(mdnsAnnounceTimer);
+    mdnsAnnounceTimer = null;
   }
-  if (bonjour) {
-    bonjour.destroy();
-    bonjour = null;
+  while (mdnsResponders.length > 0) {
+    const item = mdnsResponders.pop();
+    try {
+      item.responder.destroy();
+    } catch {}
   }
 }
 
@@ -88,14 +179,12 @@ function listIPv4Addresses() {
 }
 
 function isLikelyVirtualAdapter(name) {
-  return /virtualbox|vmware|vethernet|hyper-?v|wsl|docker|npcap|zerotier|tailscale|nordvpn|hamachi|sunlogin|openvpn|wireguard|tap-?windows/i.test(
-    name
-  );
+  return isLikelyVirtualOrLinkLocal(name, "");
 }
 
 function logMachineLanHint(port) {
   const all = listIPv4Addresses();
-  const likelyLan = all.filter((x) => !isLikelyVirtualAdapter(x.name));
+  const likelyLan = getLanInterfaces();
   
   const lanIp = likelyLan.length > 0 ? likelyLan[0].address : "192.168.x.x";
 
@@ -149,30 +238,193 @@ function decodeHexUtf8(hex) {
   }
 }
 
-const SENSOR_TYPE_NAMES = {
-  0: "SENSOR_BME280",
-  1: "SENSOR_MHZ14A",
-  2: "SENSOR_PMS7003",
-  3: "SENSOR_DHT22",
-  4: "SENSOR_AHT10",
-  5: "SENSOR_DHT11",
-  6: "SENSOR_HTU21D",
-};
+const DEFAULT_SENSOR_CATALOG = [
+  {
+    sensor_type: 0,
+    name: "SENSOR_BME280",
+    display_name: "BME280",
+    read_freq_hz: 1.0,
+    fields: [
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+      { key: "pressure_hPa", label: "Pressure", unit: "hPa" },
+      { key: "humidity_RH", label: "Humidity", unit: "%" },
+    ],
+  },
+  {
+    sensor_type: 1,
+    name: "SENSOR_MHZ14A",
+    display_name: "MH-Z14A",
+    read_freq_hz: 0.5,
+    fields: [
+      { key: "co2_ppm", label: "CO2", unit: "ppm" },
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+    ],
+  },
+  {
+    sensor_type: 2,
+    name: "SENSOR_PMS7003",
+    display_name: "PMS7003",
+    read_freq_hz: 1.0,
+    fields: [
+      { key: "pm1_0_ugm3", label: "PM1.0", unit: "ug/m3" },
+      { key: "pm2_5_ugm3", label: "PM2.5", unit: "ug/m3" },
+      { key: "pm10_ugm3", label: "PM10", unit: "ug/m3" },
+    ],
+  },
+  {
+    sensor_type: 3,
+    name: "SENSOR_DHT22",
+    display_name: "DHT22",
+    read_freq_hz: 0.5,
+    fields: [
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+      { key: "humidity_RH", label: "Humidity", unit: "%" },
+    ],
+  },
+  {
+    sensor_type: 4,
+    name: "SENSOR_AHT10",
+    display_name: "AHT10",
+    read_freq_hz: 1.0,
+    fields: [
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+      { key: "humidity_RH", label: "Humidity", unit: "%" },
+    ],
+  },
+  {
+    sensor_type: 5,
+    name: "SENSOR_DHT11",
+    display_name: "DHT11",
+    read_freq_hz: 0.5,
+    fields: [
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+      { key: "humidity_RH", label: "Humidity", unit: "%" },
+    ],
+  },
+  {
+    sensor_type: 6,
+    name: "SENSOR_HTU21D",
+    display_name: "HTU21D",
+    read_freq_hz: 1.0,
+    fields: [
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+      { key: "humidity_RH", label: "Humidity", unit: "%" },
+    ],
+  },
+];
+
+const SENSOR_TYPE_NAMES = {};
+const SENSOR_VALUE_FIELD_NAMES = {};
+const sensorCatalogMap = new Map();
+const pendingSchemaQueries = new Map();
+const nodeFreqStates = new Map();
+const SCHEMA_QUERY_COOLDOWN_MS = 15000;
+let sensorCatalogLoaded = false;
+let sensorCatalogLoadPromise = null;
+
+async function ensureSensorCatalogLoaded() {
+  if (sensorCatalogLoaded) return getSensorCatalogList();
+  if (sensorCatalogLoadPromise) return sensorCatalogLoadPromise;
+  sensorCatalogLoadPromise = (async () => {
+    try {
+      await store.connect();
+      if (typeof store.getSensorCatalog === "function") {
+        const savedCatalog = await store.getSensorCatalog();
+        const savedTypes = new Set(savedCatalog.map((s) => s.sensor_type));
+        for (const def of DEFAULT_SENSOR_CATALOG) {
+          if (!savedTypes.has(def.sensor_type)) {
+            await store.upsertSensorSchema(def);
+          }
+        }
+        const fullCatalog = await store.getSensorCatalog();
+        fullCatalog.forEach((item) => applySensorSchemaToMemory(item));
+        sensorCatalogLoaded = true;
+        console.log(`[sensor-catalog] Loaded ${fullCatalog.length} sensor schemas from SQLite`);
+      }
+    } catch (err) {
+      console.error("[sensor-catalog] Failed to load catalog from SQLite:", err.message);
+    } finally {
+      sensorCatalogLoadPromise = null;
+    }
+    return getSensorCatalogList();
+  })();
+  return sensorCatalogLoadPromise;
+}
+
+function normalizeSensorSchemaPayload(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const sensorType = Number(raw.sensor_type ?? raw.sensorType);
+  if (!Number.isInteger(sensorType) || sensorType < 0) return null;
+
+  const displayName = String(raw.display_name || raw.displayName || raw.name || `Sensor #${sensorType}`).trim();
+  let name = String(raw.name || "").trim();
+  if (!name) {
+    const slug = displayName.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || `TYPE_${sensorType}`;
+    name = slug.startsWith("SENSOR_") ? slug : `SENSOR_${slug}`;
+  }
+  const readFreqRaw = Number(raw.read_freq_hz ?? raw.readFreqHz);
+  const readFreqHz = Number.isFinite(readFreqRaw) && readFreqRaw > 0 ? readFreqRaw : 1.0;
+
+  const rawFields = Array.isArray(raw.fields) ? raw.fields : [];
+  const fields = rawFields.map((f, idx) => {
+    const label = String(f?.label || f?.key || `Value ${idx}`).trim() || `Value ${idx}`;
+    const key = String(f?.key || "").trim() || `v${idx}`;
+    const unit = String(f?.unit ?? "").trim();
+    return { key, label, unit };
+  });
+
+  return {
+    sensor_type: sensorType,
+    name,
+    display_name: displayName,
+    read_freq_hz: readFreqHz,
+    fields,
+    updated_at: raw.updated_at || new Date().toISOString(),
+  };
+}
+
+function applySensorSchemaToMemory(entry) {
+  const normalized = normalizeSensorSchemaPayload(entry);
+  if (!normalized) return null;
+  sensorCatalogMap.set(normalized.sensor_type, normalized);
+  SENSOR_TYPE_NAMES[normalized.sensor_type] = normalized.name;
+  SENSOR_VALUE_FIELD_NAMES[normalized.sensor_type] = normalized.fields.map((f, idx) => f.key || `v${idx}`);
+  return normalized;
+}
+
+function getSensorCatalogList() {
+  return Array.from(sensorCatalogMap.values()).sort((a, b) => a.sensor_type - b.sensor_type);
+}
+
+DEFAULT_SENSOR_CATALOG.forEach((item) => applySensorSchemaToMemory(item));
+
+function maybeQueryUnknownSensors(pkt, ws, remoteIp = "") {
+  if (!pkt || !Array.isArray(pkt.p) || !ws || ws.readyState !== 1) return;
+  const now = Date.now();
+  for (const row of pkt.p) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const sensorType = Number(row[1]);
+    if (!Number.isInteger(sensorType) || sensorType < 0) continue;
+    if (sensorCatalogMap.has(sensorType)) continue;
+    const lastQueried = pendingSchemaQueries.get(sensorType) || 0;
+    if (now - lastQueried < SCHEMA_QUERY_COOLDOWN_MS) continue;
+    pendingSchemaQueries.set(sensorType, now);
+    const queryMsg = { type: "sensor_schema_query", sensor_type: sensorType };
+    try {
+      ws.send(JSON.stringify(queryMsg));
+      console.log(
+        `[sensor-catalog] Unknown sensor_type=${sensorType} from ${remoteIp || "gateway"} -> sent sensor_schema_query`
+      );
+    } catch (err) {
+      console.error("[sensor-catalog] Failed to send sensor_schema_query:", err.message);
+    }
+  }
+}
 
 function sensorTypeName(typeId) {
   if (typeof typeId !== "number" || !Number.isFinite(typeId)) return "SENSOR_UNKNOWN";
   return SENSOR_TYPE_NAMES[typeId] ?? `SENSOR_UNKNOWN_${typeId}`;
 }
-
-const SENSOR_VALUE_FIELD_NAMES = {
-  0: ["temp_C", "pressure_hPa", "humidity_RH"],
-  1: ["co2_ppm", "temp_C"],
-  2: ["pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3"],
-  3: ["temp_C", "humidity_RH"],
-  4: ["temp_C", "humidity_RH"],
-  5: ["temp_C", "humidity_RH"],
-  6: ["temp_C", "humidity_RH"],
-};
 
 function formatSensorScalar(x) {
   if (typeof x === "number" && Number.isFinite(x)) return x.toFixed(3);
@@ -198,6 +450,264 @@ function looksLikeMeshUdpJson(o) {
 
 const seqStats = new Map();
 const highRateStats = new Map();
+
+function crc16Ccitt(buf, length) {
+  let crc = 0xffff;
+  for (let i = 0; i < length; i++) {
+    crc ^= buf[i] << 8;
+    for (let b = 0; b < 8; b++) {
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}
+
+function deriveGwIdFromMac(macStr) {
+  if (typeof macStr !== "string") return "";
+  const hex = macStr.replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+  return hex.length >= 6 ? `GW-${hex.slice(-6)}` : "";
+}
+
+function buildSyncTimePayload(now = new Date()) {
+  const epochSec = Math.floor(now.getTime() / 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const timeStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  return {
+    type: "sync_time",
+    timestamp: epochSec,
+    timestamp_ms: now.getTime(),
+    datetime: timeStr,
+    time: timeStr,
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+    hour: now.getHours(),
+    min: now.getMinutes(),
+    sec: now.getSeconds(),
+  };
+}
+
+function shouldPersistHighRateBatch(batch) {
+  if (!batch || !batch.mac) return false;
+  // Stress Test (Sine / Triangle) stays in browser RAM only for .xlsx export — never saved to SQLite.
+  if (batch.stressTest) return false;
+  // Real Sensor high-rate streams (up to 10 kHz) always persist 100% of batches into HighRateBatches.
+  return true;
+}
+
+function stampGatewayContext(pkt, state) {
+  if (!pkt || typeof pkt !== "object" || !state) return pkt;
+  if (!pkt.gw_id && !pkt.gwId && state.gwId) {
+    pkt.gw_id = state.gwId;
+  }
+  if (!pkt.mesh_id && !pkt.meshId && state.meshId) {
+    pkt.mesh_id = state.meshId;
+  }
+  return pkt;
+}
+
+function decodeBinaryHighRateBurst(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 36 || buf[0] !== 0xaa || buf[1] !== 0x55) return null;
+  const payloadLen = buf.readUInt16LE(2);
+  if (payloadLen + 6 !== buf.length || payloadLen < 30) return null;
+  const rxCrc = buf.readUInt16LE(4 + payloadLen);
+  if (crc16Ccitt(buf, 4 + payloadLen) !== rxCrc) return null;
+
+  const ver = buf[4];
+  if (ver !== 1) return null;
+  const flags = buf[5];
+  const meshLevel = buf[6];
+  const port = buf[7];
+  const macParts = [];
+  for (let i = 0; i < 6; i++) {
+    macParts.push(buf[8 + i].toString(16).padStart(2, "0").toUpperCase());
+  }
+  const mac = macParts.join(":");
+  const rateHz = buf.readUInt16LE(14);
+  const scaleRaw = buf.readUInt16LE(16);
+  const scale = scaleRaw > 0 ? scaleRaw : 1;
+  const peak = buf.readUInt16LE(18);
+  const count = buf.readUInt16LE(20);
+  const seq = buf.readUInt32LE(22);
+  const t0Ms = Number(buf.readBigUInt64LE(26));
+  if (30 + count * 2 !== payloadLen || count === 0) return null;
+
+  const samples = new Array(count);
+  let min = Infinity;
+  let max = -Infinity;
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    const val = buf.readInt16LE(34 + i * 2) / scale;
+    samples[i] = val;
+    if (val < min) min = val;
+    if (val > max) max = val;
+    sum += val;
+  }
+
+  const stressTest = Boolean(flags & 0x01);
+  const waveType = flags & 0x02 ? "sine" : stressTest ? "triangle" : "sensor";
+
+  return {
+    type: "burst",
+    v: ver,
+    mac,
+    M: mac,
+    seq,
+    n: meshLevel,
+    level: meshLevel,
+    rateHz,
+    fs: rateHz,
+    t0Ms,
+    port,
+    scale,
+    peak,
+    stressTest,
+    waveType,
+    encoding: "msbin_v1",
+    count,
+    sampleCount: count,
+    min,
+    max,
+    avg: Number((sum / count).toFixed(3)),
+    samples,
+  };
+}
+
+function formatEpochLocalIso(epochSec) {
+  if (!Number.isFinite(epochSec) || epochSec < 1577836800) {
+    return "1970-01-01T00:00:00";
+  }
+  const d = new Date(epochSec * 1000);
+  if (!Number.isFinite(d.getTime())) return "1970-01-01T00:00:00";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatMacFromBuffer(buf, offset) {
+  const parts = [];
+  for (let i = 0; i < 6; i++) {
+    parts.push(buf[offset + i].toString(16).padStart(2, "0").toUpperCase());
+  }
+  return parts.join(":");
+}
+
+function decodeBinaryTelemetry(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 30 || buf[0] !== 0xaa || buf[1] !== 0x55) return null;
+  const payloadLen = buf.readUInt16LE(2);
+  if (payloadLen + 6 !== buf.length || payloadLen < 24) return null;
+  if (buf[4] !== 2) return null;
+  const rxCrc = buf.readUInt16LE(4 + payloadLen);
+  if (crc16Ccitt(buf, 4 + payloadLen) !== rxCrc) return null;
+
+  const pOff = 4;
+  const flags = buf[pOff + 1];
+  const meshLevel = buf[pOff + 2];
+  const batteryPct = buf[pOff + 3];
+  const mac = formatMacFromBuffer(buf, pOff + 4);
+  const fwVer = `${buf[pOff + 10]}.${buf[pOff + 11]}.${buf[pOff + 12]}`;
+  const errCount = buf[pOff + 13];
+  const seq = buf.readUInt32LE(pOff + 14);
+  const epochSec = buf.readUInt32LE(pOff + 18);
+  const portCount = buf[pOff + 22];
+
+  let off = 24;
+  if (off + errCount * 2 > payloadLen) return null;
+  const err = [];
+  for (let i = 0; i < errCount; i++) {
+    const code = buf.readUInt16LE(pOff + off);
+    err.push(`0x${code.toString(16).toUpperCase().padStart(4, "0")}`);
+    off += 2;
+  }
+
+  const ports = [];
+  for (let i = 0; i < portCount; i++) {
+    if (off + 3 > payloadLen) return null;
+    const portId = buf[pOff + off];
+    const sensorType = buf[pOff + off + 1];
+    const fieldCount = buf[pOff + off + 2];
+    off += 3;
+    if (off + fieldCount * 4 > payloadLen) return null;
+    const row = [portId, sensorType];
+    for (let f = 0; f < fieldCount; f++) {
+      const val = buf.readFloatLE(pOff + off);
+      row.push(Number.isFinite(val) ? Number(val.toFixed(3)) : 0);
+      off += 4;
+    }
+    ports.push(row);
+  }
+
+  const isCharging = flags & 0x01 ? 1 : 0;
+  const rtcValid = Boolean(flags & 0x02);
+
+  return {
+    v: 1,
+    seq,
+    n: meshLevel,
+    M: mac,
+    t: rtcValid ? formatEpochLocalIso(epochSec) : "1970-01-01T00:00:00",
+    ver: fwVer,
+    b: batteryPct,
+    c: isCharging,
+    err,
+    p: ports,
+    encoding: "msbin_v2",
+  };
+}
+
+function decodeBinaryRootStatus(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 44 || buf[0] !== 0xaa || buf[1] !== 0x55) return null;
+  const payloadLen = buf.readUInt16LE(2);
+  if (payloadLen + 6 !== buf.length || payloadLen < 38) return null;
+  if (buf[4] !== 3) return null;
+  const rxCrc = buf.readUInt16LE(4 + payloadLen);
+  if (crc16Ccitt(buf, 4 + payloadLen) !== rxCrc) return null;
+
+  const pOff = 4;
+  const flags = buf[pOff + 1];
+  const wifiChannel = buf[pOff + 2];
+  const batteryPct = buf[pOff + 3];
+  const mac = formatMacFromBuffer(buf, pOff + 4);
+  const fwVer = `${buf[pOff + 10]}.${buf[pOff + 11]}.${buf[pOff + 12]}`;
+  const errCount = buf[pOff + 13];
+  const connectedNodes = buf[pOff + 14];
+  const uartQueueUsed = buf[pOff + 15];
+  const uartQueueTotal = buf[pOff + 16];
+  const uptimeS = buf.readUInt32LE(pOff + 18);
+  const rxFrames = buf.readUInt32LE(pOff + 22);
+  const queuedFrames = buf.readUInt32LE(pOff + 26);
+  const droppedFrames = buf.readUInt32LE(pOff + 30);
+  const freeHeapKb = buf.readUInt32LE(pOff + 34);
+
+  if (38 + errCount * 2 > payloadLen) return null;
+  const err = [];
+  for (let i = 0; i < errCount; i++) {
+    const code = buf.readUInt16LE(pOff + 38 + i * 2);
+    err.push(`0x${code.toString(16).toUpperCase().padStart(4, "0")}`);
+  }
+
+  return {
+    type: "root_status",
+    mac,
+    n: 1,
+    ver: fwVer,
+    uptime_s: uptimeS,
+    wifi_channel: wifiChannel,
+    connected_nodes: connectedNodes,
+    rx_frames: rxFrames,
+    queued_frames: queuedFrames,
+    dropped_frames: droppedFrames,
+    uart_queue_used: uartQueueUsed,
+    uart_queue_total: uartQueueTotal,
+    free_heap_kb: freeHeapKb,
+    b: batteryPct,
+    c: flags & 0x01 ? 1 : 0,
+    err,
+    encoding: "msbin_v3",
+  };
+}
 
 function decodeHighRateBurst(pkt) {
   if (!pkt || typeof pkt !== "object" || pkt.type !== "burst") return null;
@@ -237,11 +747,18 @@ function decodeHighRateBurst(pkt) {
     sum += x;
   }
 
+  const meshLevel = Number.isFinite(Number(pkt.n)) ? Number(pkt.n) : 2;
+  const stressTest = Boolean(pkt.st);
+  const wtNum = Number(pkt.wt);
+  const waveType =
+    wtNum === 2 ? "sine" : wtNum === 1 ? "triangle" : stressTest ? "triangle" : "sensor";
+
   return {
     type: "burst",
     v: Number(pkt.v) || 1,
     seq: Number(pkt.seq) || 0,
-    n: Number(pkt.n) || 2,
+    n: meshLevel,
+    level: meshLevel,
     mac,
     M: mac,
     rateHz,
@@ -250,8 +767,10 @@ function decodeHighRateBurst(pkt) {
     port: Number(pkt.p) || 0,
     scale,
     peak: Number(pkt.pk) || Math.max(2, Math.floor(rateHz / 2)),
-    stressTest: Boolean(pkt.st),
+    stressTest,
+    waveType,
     encoding: pkt.enc || (typeof pkt.b64 === "string" ? "i16_b64" : "i16_json"),
+    count: samples.length,
     sampleCount: samples.length,
     min,
     max,
@@ -268,24 +787,38 @@ function trackHighRate(batch) {
     highRateStats.set(batch.mac, st);
   }
   st.batches++;
-  st.samples += batch.sampleCount;
+  st.samples += Number(batch.sampleCount ?? batch.count ?? batch.samples?.length ?? 0);
   st.rateHz = batch.rateHz;
   if (batch.seq < st.minSeq) st.minSeq = batch.seq;
   if (batch.seq > st.maxSeq) st.maxSeq = batch.seq;
 }
 
-function trackSeq(pkt) {
+function trackSeq(pkt, sourceIp = "") {
   if (!pkt || typeof pkt !== "object") return;
   const ip = pkt.M || pkt.i;
   const seq = pkt.seq;
   if (typeof ip === "string" && typeof seq === "number") {
     if (!seqStats.has(ip)) {
-      seqStats.set(ip, { count: 0, minSeq: seq, maxSeq: seq });
+      seqStats.set(ip, {
+        count: 0,
+        minSeq: seq,
+        maxSeq: seq,
+        meshLevel: Number.isFinite(Number(pkt.n)) ? Number(pkt.n) : 2,
+        schemaVersion: Number.isFinite(Number(pkt.v)) ? Number(pkt.v) : 1,
+        gw_id: pkt.gw_id || pkt.gwId || "gw-default",
+        mesh_id: pkt.mesh_id || pkt.meshId || "mesh-default",
+        sourceIp: sourceIp || "",
+      });
     }
     const stat = seqStats.get(ip);
     stat.count++;
     if (seq < stat.minSeq) stat.minSeq = seq;
     if (seq > stat.maxSeq) stat.maxSeq = seq;
+    if (Number.isFinite(Number(pkt.n))) stat.meshLevel = Number(pkt.n);
+    if (Number.isFinite(Number(pkt.v))) stat.schemaVersion = Number(pkt.v);
+    if (pkt.gw_id || pkt.gwId) stat.gw_id = pkt.gw_id || pkt.gwId;
+    if (pkt.mesh_id || pkt.meshId) stat.mesh_id = pkt.mesh_id || pkt.meshId;
+    if (sourceIp) stat.sourceIp = sourceIp;
   }
 }
 
@@ -394,12 +927,6 @@ const store = createSqliteStore({
   dbPath: SQLITE_DB_PATH,
   sensorValueFieldNames: SENSOR_VALUE_FIELD_NAMES,
   sensorTypeName,
-});
-
-store.connect().then(() => {
-  console.log(`[db] SQLite connected successfully: ${SQLITE_DB_PATH}`);
-}).catch((err) => {
-  console.error(`[db] SQLite connection failed:`, err.message);
 });
 
 const app = express();
@@ -728,7 +1255,7 @@ app.delete("/api/nodes", async (req, res) => {
       return res.status(400).json({ error: "macs array or mac string required" });
     }
     const count = await store.deleteNodes(macs);
-    broadcast({ type: "nodes_deleted", macs });
+    broadcastToDashboards({ type: "nodes_deleted", macs });
     res.json({ success: true, deleted: count, macs });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -752,7 +1279,7 @@ app.put("/api/nodes/:mac/meta", async (req, res) => {
       return res.status(500).json({ error: "Store does not support updateNodeMeta" });
     }
     const updated = await store.updateNodeMeta(mac, { name, location, latitude, longitude, notes });
-    broadcast({ type: "node_meta_updated", mac, meta: updated });
+    broadcastToDashboards({ type: "node_meta_updated", mac, meta: updated });
     res.json({ success: true, node: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -767,7 +1294,7 @@ app.post("/api/nodes/:mac/meta", async (req, res) => {
       return res.status(500).json({ error: "Store does not support updateNodeMeta" });
     }
     const updated = await store.updateNodeMeta(mac, { name, location, latitude, longitude, notes });
-    broadcast({ type: "node_meta_updated", mac, meta: updated });
+    broadcastToDashboards({ type: "node_meta_updated", mac, meta: updated });
     res.json({ success: true, node: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -800,7 +1327,7 @@ app.put("/api/gateways/:gwId", async (req, res) => {
   try {
     const updated = await store.updateGatewayMeta(req.params.gwId, req.body || {});
     const gateways = await store.getGateways();
-    broadcast({ type: "gateways_update", gateways });
+    broadcastToDashboards({ type: "gateways_update", gateways });
     res.json({ success: true, gateway: updated, gateways });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -820,7 +1347,7 @@ app.delete("/api/gateways", async (req, res) => {
       return res.status(400).json({ error: "gw_ids array or gw_id required" });
     }
     const count = await store.deleteGateways(gwIds);
-    broadcast({ type: "gateways_deleted", gw_ids: gwIds });
+    broadcastToDashboards({ type: "gateways_deleted", gw_ids: gwIds });
     res.json({ success: true, deleted: count, gw_ids: gwIds });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -831,7 +1358,7 @@ app.delete("/api/gateways/:gwId", async (req, res) => {
   try {
     const gwId = req.params.gwId;
     const count = await store.deleteGateway(gwId);
-    broadcast({ type: "gateways_deleted", gw_ids: [gwId] });
+    broadcastToDashboards({ type: "gateways_deleted", gw_ids: [gwId] });
     res.json({ success: true, deleted: count, gw_id: gwId });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -889,7 +1416,8 @@ app.post("/api/simulator/stop", (req, res) => {
 app.get("/api/history/meta", async (req, res) => {
   try {
     const limit = Number(req.query.limit) || 200;
-    const macs = await store.getHistoryMacs(limit);
+    const gwId = req.query.gw_id || null;
+    const macs = await store.getHistoryMacs(limit, gwId);
     res.json({ macs });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1032,7 +1560,7 @@ app.get("/api/history/export", async (req, res) => {
   }
 });
 
-// --- Unified Frequency (0..1000 Hz) & Stress Test Mode Control Endpoints ---
+// --- Unified Frequency (0..10000 Hz) & Stress Test Mode Control Endpoints ---
 app.post("/api/mesh/mode", (req, res) => {
   try {
     const body = req.body || {};
@@ -1040,10 +1568,10 @@ app.post("/api/mesh/mode", (req, res) => {
     let freq_hz = 1;
     if (rawFreq !== undefined) {
       const parsedFreq = Number(rawFreq);
-      if (!Number.isFinite(parsedFreq) || parsedFreq < 0 || parsedFreq > 1000) {
+      if (!Number.isFinite(parsedFreq) || parsedFreq < 0 || parsedFreq > 10000) {
         return res.status(400).json({
           ok: false,
-          error: "freq_hz must be between 0 and 1000 Hz",
+          error: "freq_hz must be between 0 and 10000 Hz",
         });
       }
       freq_hz = Math.round(parsedFreq);
@@ -1055,10 +1583,15 @@ app.post("/api/mesh/mode", (req, res) => {
 
     const stress_test =
       typeof body.stress_test === "boolean" ? body.stress_test : undefined;
+    const wave =
+      typeof body.wave === "string" &&
+      ["off", "triangle", "sine"].includes(body.wave.toLowerCase())
+        ? body.wave.toLowerCase()
+        : undefined;
+    const encRaw =
+      typeof body.encoding === "string" ? body.encoding.toLowerCase() : "binary";
     const encoding =
-      typeof body.encoding === "string" && body.encoding.toLowerCase() === "json"
-        ? "json"
-        : "base64";
+      encRaw === "json" ? "json" : encRaw === "base64" || encRaw === "b64" ? "base64" : "binary";
     const target = typeof body.target === "string" && body.target.trim()
       ? body.target.trim()
       : "all";
@@ -1071,6 +1604,9 @@ app.post("/api/mesh/mode", (req, res) => {
     };
     if (stress_test !== undefined) {
       cmd.stress_test = stress_test;
+    }
+    if (wave !== undefined) {
+      cmd.wave = wave;
     }
     broadcast(cmd, null);
     console.log("[ws] Broadcasted set_mode command:", JSON.stringify(cmd));
@@ -1090,6 +1626,59 @@ app.get("/api/highrate/batches", async (req, res) => {
   }
 });
 
+app.get("/api/sensors/catalog", async (req, res) => {
+  try {
+    await ensureSensorCatalogLoaded();
+    res.json({ ok: true, catalog: getSensorCatalogList() });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/sensors/catalog/query", async (req, res) => {
+  try {
+    const reqType =
+      req.body && req.body.sensor_type !== undefined && Number.isInteger(Number(req.body.sensor_type))
+        ? Number(req.body.sensor_type)
+        : -1;
+    const cmd = { type: "sensor_schema_query", sensor_type: reqType };
+    broadcast(cmd, null);
+    console.log("[sensor-catalog] Broadcasted manual sensor_schema_query:", JSON.stringify(cmd));
+    res.json({ ok: true, command: cmd, clients: wss.clients.size });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/nodes/freq", (req, res) => {
+  res.json({ ok: true, nodes: Object.fromEntries(nodeFreqStates) });
+});
+
+app.post("/api/nodes/:mac/freq", (req, res) => {
+  try {
+    const target = decodeURIComponent(req.params.mac || "").trim() || "all";
+    const { freq_hz, action } = req.body || {};
+    const cmd = {
+      type: "set_mode",
+      target,
+      action: action || "set",
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    if (cmd.action !== "get" && freq_hz !== undefined) {
+      const hz = Math.max(0, Math.min(10000, Math.round(Number(freq_hz))));
+      if (!Number.isFinite(hz)) {
+        return res.status(400).json({ ok: false, error: "Invalid freq_hz" });
+      }
+      cmd.freq_hz = hz;
+    }
+    broadcast(cmd, null);
+    console.log("[node-freq] Dispatched set_mode:", JSON.stringify(cmd));
+    res.json({ ok: true, command: cmd, clients: wss.clients.size });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
@@ -1098,9 +1687,16 @@ server.listen(PORT, HOST, () => {
   startMdns(PORT);
 });
 
-function shutdown(signal) {
+async function shutdown(signal) {
   console.log(`[server] ${signal} received, shutting down`);
   stopMdns();
+  try {
+    if (typeof store.flushHighRateBatches === "function") {
+      await store.flushHighRateBatches();
+    }
+  } catch (e) {
+    console.error("[db] Final high-rate flush failed:", e.message);
+  }
   server.close(() => process.exit(0));
 }
 
@@ -1115,8 +1711,40 @@ function broadcast(data, except) {
   });
 }
 
+function broadcastToDashboards(data, except) {
+  const payload = typeof data === "string" ? data : JSON.stringify(data);
+  wss.clients.forEach((client) => {
+    if (client === except || client.isDeviceClient) return;
+    if (client.readyState === 1) client.send(payload);
+  });
+}
+
+/**
+ * Split 1 or more concatenated MSBIN frames (0xAA 0x55 <len:u16_le> <payload> <crc16:u16_le>)
+ * sent inside a single coalesced WebSocket binary packet.
+ */
+function splitMsbinFrames(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 6 || buf[0] !== 0xaa || buf[1] !== 0x55) {
+    return [buf];
+  }
+  const frames = [];
+  let offset = 0;
+  while (offset + 6 <= buf.length && buf[offset] === 0xaa && buf[offset + 1] === 0x55) {
+    const payloadLen = buf.readUInt16LE(offset + 2);
+    const frameLen = payloadLen + 6;
+    if (payloadLen < 1 || offset + frameLen > buf.length) {
+      break;
+    }
+    frames.push(buf.subarray(offset, offset + frameLen));
+    offset += frameLen;
+  }
+  return frames.length > 0 && offset === buf.length ? frames : [buf];
+}
+
 wss.on("connection", async (ws, req) => {
   ws.isAlive = true;
+  ws.isDeviceClient = false;
   ws.on('pong', () => {
     ws.isAlive = true;
   });
@@ -1124,13 +1752,72 @@ wss.on("connection", async (ws, req) => {
   const ip = clientIpPretty(req.socket.remoteAddress || "");
   console.log(`[ws] client connected ${ip} (tổng ${wss.clients.size})`);
   const serverNet = getServerNetworkInfo();
-  const state = { uartCarry: "" };
+  const state = { uartCarry: "", gwId: null, gwMac: null, meshId: null, clientType: null };
 
   // MUST attach listeners SYNCHRONOUSLY to avoid missing early messages
   ws.on("message", async (raw, isBinary) => {
     if (isBinary) {
-      console.log(`[ws] RX binary from ${ip}: ${raw.length} bytes`);
-      broadcast(raw, ws);
+      ws.isDeviceClient = true;
+      const receivedAt = new Date();
+      const frames = splitMsbinFrames(raw);
+      let handledAny = false;
+
+      for (const frame of frames) {
+        const binBurst = decodeBinaryHighRateBurst(frame);
+        if (binBurst) {
+          handledAny = true;
+          stampGatewayContext(binBurst, state);
+          trackHighRate(binBurst);
+          if (
+            typeof store.persistHighRateBatch === "function" &&
+            shouldPersistHighRateBatch(binBurst)
+          ) {
+            Promise.resolve(
+              store.persistHighRateBatch(binBurst, ip, receivedAt)
+            ).catch((error) =>
+              console.error("[db] persistHighRateBatch failed:", error.message)
+            );
+          }
+          broadcastToDashboards(binBurst, ws);
+          continue;
+        }
+
+        const binTelemetry = decodeBinaryTelemetry(frame);
+        if (binTelemetry) {
+          handledAny = true;
+          stampGatewayContext(binTelemetry, state);
+          maybeQueryUnknownSensors(binTelemetry, ws, ip);
+          trackSeq(binTelemetry, ip);
+          logMeshUdpJson(ip, "msbin_v2", 0, binTelemetry);
+          Promise.resolve(
+            store.persistMeshPacket(binTelemetry, ip, receivedAt)
+          ).catch((error) =>
+            console.error("[db] persistMeshPacket (msbin_v2) failed:", error.message)
+          );
+          broadcastToDashboards(binTelemetry, ws);
+          continue;
+        }
+
+        const binRootStatus = decodeBinaryRootStatus(frame);
+        if (binRootStatus) {
+          handledAny = true;
+          stampGatewayContext(binRootStatus, state);
+          if (typeof store.persistRootStatus === "function") {
+            Promise.resolve(
+              store.persistRootStatus(binRootStatus, ip, receivedAt)
+            ).catch((error) =>
+              console.error("[db] persistRootStatus (msbin_v3) failed:", error.message)
+            );
+          }
+          broadcastToDashboards(binRootStatus, ws);
+          continue;
+        }
+      }
+
+      if (!handledAny) {
+        console.log(`[ws] RX unknown binary from ${ip}: ${raw.length} bytes`);
+        broadcastToDashboards(raw, ws);
+      }
       return;
     }
     const text = raw.toString();
@@ -1156,14 +1843,103 @@ wss.on("connection", async (ws, req) => {
       console.log(`[ws] Parsed JSON from ${ip}: type=${msgType}`);
     }
 
+    // Track Gateway identity per WebSocket connection
+    if (parsed && typeof parsed === "object") {
+      if (parsed.clientType) {
+        state.clientType = String(parsed.clientType);
+        if (state.clientType.toLowerCase() === "esp32") {
+          ws.isDeviceClient = true;
+        }
+      }
+      if (parsed.type === "register" || parsed.type === "gateway_status") {
+        ws.isDeviceClient = true;
+        const macStr = String(parsed.mac || parsed.sta_mac || "").trim();
+        if (macStr) state.gwMac = macStr;
+        const explicitGwId = String(parsed.gw_id || parsed.gwId || "").trim();
+        if (explicitGwId) {
+          state.gwId = explicitGwId;
+        } else if (macStr) {
+          state.gwId = deriveGwIdFromMac(macStr);
+        }
+        const explicitMeshId = String(parsed.mesh_id || parsed.meshId || "").trim();
+        if (explicitMeshId) {
+          state.meshId = explicitMeshId;
+        } else if (!state.meshId) {
+          state.meshId = "mesh-default";
+        }
+        if (parsed.type === "gateway_status") {
+          stampGatewayContext(parsed, state);
+        }
+      }
+
+      // Server-side authoritative auto-reply for Gateway/Node RTC sync requests
+      const isTimeSyncReq =
+        parsed.type === "request_time_sync" ||
+        (parsed.type === "sync_time" &&
+          (parsed.action === "get_time" || (!parsed.timestamp && !parsed.year)));
+      if (isTimeSyncReq) {
+        const syncReply = buildSyncTimePayload(new Date());
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify(syncReply));
+          console.log(`[time] Replied sync_time to ${ip}: ${syncReply.datetime}`);
+        }
+        return;
+      }
+      // Cache per-node telemetry send frequency reported from Mesh Nodes
+      if (parsed.type === "node_freq_status") {
+        const macKey = String(parsed.mac || parsed.target || "").trim();
+        if (macKey) {
+          nodeFreqStates.set(macKey, {
+            ...parsed,
+            updatedAtIso: new Date().toISOString(),
+          });
+          console.log(
+            `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz (stress=${Boolean(parsed.stress_test)})`
+          );
+        }
+      }
+
+      // Dynamic sensor catalog response from Root / Child Node
+      if (parsed.type === "sensor_schema_info") {
+        const normalized = normalizeSensorSchemaPayload(parsed);
+        if (normalized) {
+          applySensorSchemaToMemory(normalized);
+          pendingSchemaQueries.delete(normalized.sensor_type);
+          try {
+            const saved = await store.upsertSensorSchema(normalized);
+            applySensorSchemaToMemory(saved);
+            console.log(
+              `[sensor-catalog] Registered sensor_type=${saved.sensor_type} (${saved.name} / ${saved.display_name}, ${saved.read_freq_hz} Hz, ${saved.fields.length} fields)`
+            );
+          } catch (err) {
+            console.error("[sensor-catalog] upsertSensorSchema failed:", err.message);
+          }
+          broadcastToDashboards(
+            {
+              type: "sensor_catalog_update",
+              sensor: sensorCatalogMap.get(normalized.sensor_type),
+              catalog: getSensorCatalogList(),
+            },
+            ws
+          );
+        }
+        return;
+      }
+    }
+
     const receivedAt = new Date();
     let outboundPayload = parsed;
+    let shouldSkipFinalBroadcast = false;
     try {
       const burstBatch = decodeHighRateBurst(parsed);
       if (burstBatch) {
+        stampGatewayContext(burstBatch, state);
         trackHighRate(burstBatch);
         outboundPayload = burstBatch;
-        if (typeof store.persistHighRateBatch === "function") {
+        if (
+          typeof store.persistHighRateBatch === "function" &&
+          shouldPersistHighRateBatch(burstBatch)
+        ) {
           Promise.resolve(
             store.persistHighRateBatch(burstBatch, ip, receivedAt)
           ).catch((error) =>
@@ -1174,7 +1950,9 @@ wss.on("connection", async (ws, req) => {
 
       const uartPackets = parseUartFrames(parsed, state);
       uartPackets.forEach(({ idx, obj }) => {
-        trackSeq(obj);
+        stampGatewayContext(obj, state);
+        maybeQueryUnknownSensors(obj, ws, ip);
+        trackSeq(obj, ip);
         logMeshUdpJson(ip, "uart_rx", idx, obj);
         Promise.resolve(store.persistMeshPacket(obj, ip, receivedAt)).catch(
           (error) =>
@@ -1183,7 +1961,9 @@ wss.on("connection", async (ws, req) => {
       });
 
       if (looksLikeMeshUdpJson(parsed)) {
-        trackSeq(parsed);
+        stampGatewayContext(parsed, state);
+        maybeQueryUnknownSensors(parsed, ws, ip);
+        trackSeq(parsed, ip);
         logMeshUdpJson(ip, "mesh", 0, parsed);
         Promise.resolve(store.persistMeshPacket(parsed, ip, receivedAt)).catch(
           (error) =>
@@ -1200,6 +1980,19 @@ wss.on("connection", async (ws, req) => {
           store.persistGatewayStatus(parsed, ip, receivedAt)
         ).catch((error) =>
           console.error("[db] persistGatewayStatus failed:", error.message)
+        );
+      }
+
+      if (
+        parsed &&
+        parsed.type === "root_status" &&
+        typeof store.persistRootStatus === "function"
+      ) {
+        stampGatewayContext(parsed, state);
+        Promise.resolve(
+          store.persistRootStatus(parsed, ip, receivedAt)
+        ).catch((error) =>
+          console.error("[db] persistRootStatus failed:", error.message)
         );
       }
 
@@ -1241,6 +2034,7 @@ wss.on("connection", async (ws, req) => {
           target: parsed.target || "gateway",
           targetDetail: finalTargetDetail,
           targetMac: finalTargetDetail,
+          mac: parsed.mac || "",
           status,
           progress,
           percent: progress,
@@ -1254,15 +2048,21 @@ wss.on("connection", async (ws, req) => {
         };
 
         console.log(`[ota] Progress update for ${parsed.target || "gateway"}: [${status} ${progress}%] ${runningPart ? `(${runningPart} -> ${targetPart})` : ""}`);
-        broadcast(otaBroadcastPayload);
+        broadcastToDashboards(otaBroadcastPayload, ws);
+        shouldSkipFinalBroadcast = true;
       }
     } catch (error) {
       console.error(`[ws] Processing JSON from ${ip} failed:`, error.message);
     }
 
-    // Database or parser failures must never change a valid JSON message into
-    // plain text. Dashboard clients always receive the original structure.
-    broadcast(outboundPayload, ws);
+    if (shouldSkipFinalBroadcast) return;
+
+    // Device telemetry/status only goes to dashboard browsers; browser control commands go to all (including Gateways)
+    if (ws.isDeviceClient) {
+      broadcastToDashboards(outboundPayload, ws);
+    } else {
+      broadcast(outboundPayload, ws);
+    }
   });
 
   ws.on("close", () => {
@@ -1273,6 +2073,7 @@ wss.on("connection", async (ws, req) => {
   if (ws.readyState === 1) {
     let gateways = [];
     try {
+      await ensureSensorCatalogLoaded();
       gateways = await store.getGateways();
     } catch (e) {}
 
@@ -1283,6 +2084,8 @@ wss.on("connection", async (ws, req) => {
         message: "Dashboard WS server",
         serverNet,
         gateways,
+        sensorCatalog: getSensorCatalogList(),
+        nodeFreqStates: Object.fromEntries(nodeFreqStates),
       })
     );
   }
@@ -1318,17 +2121,22 @@ setInterval(() => {
       const loss = (lost / expected) * 100;
       updates[ip] = Number(loss.toFixed(2));
       
-      const fakePkt = {
-        v: 1, n: 2, i: ip,
+      const lossPkt = {
+        v: stat.schemaVersion || 1,
+        n: stat.meshLevel,
+        M: ip,
+        gw_id: stat.gw_id || "gw-default",
+        mesh_id: stat.mesh_id || "mesh-default",
         packetloss: updates[ip],
-        p: []
+        p: [],
+        _packetLossOnly: true,
       };
-      store.persistMeshPacket(fakePkt, "127.0.0.1", now);
+      store.persistMeshPacket(lossPkt, stat.sourceIp || "127.0.0.1", now);
     }
   }
   
   if (Object.keys(updates).length > 0) {
-    broadcast({ type: "packetloss_update", data: updates }, null);
+    broadcastToDashboards({ type: "packetloss_update", data: updates }, null);
   }
   seqStats.clear();
 }, 10000);
@@ -1452,7 +2260,7 @@ setInterval(async () => {
       connectedClients: wss.clients.size,
       receivedAtIso: new Date().toISOString(),
     };
-    broadcast(metrics, null);
+    broadcastToDashboards(metrics, null);
   } catch (err) {
     console.error("[metrics] fetch failed:", err.message);
   }
@@ -1461,7 +2269,8 @@ setInterval(async () => {
 async function start() {
   try {
     await store.connect();
-    console.log(`[db] connected to ${DB_TYPE} database`);
+    console.log(`[db] connected to SQLite database: ${SQLITE_DB_PATH}`);
+    await ensureSensorCatalogLoaded();
   } catch (err) {
     console.error(`[db] connect failed:`, err.message);
   }

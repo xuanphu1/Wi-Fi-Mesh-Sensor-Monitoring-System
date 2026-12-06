@@ -7,6 +7,13 @@
 
 int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
                          uint32_t sequence);
+int mesh_telemetry_build_binary(uint8_t *buffer, size_t capacity,
+                                DataManager_t *data, uint32_t sequence);
+int mesh_telemetry_build_root_status_binary(
+    uint8_t *buffer, size_t capacity, DataManager_t *data, uint8_t wifi_channel,
+    uint8_t connected_nodes, uint8_t uart_queue_used, uint8_t uart_queue_total,
+    uint32_t uptime_s, uint32_t rx_frames, uint32_t queued_frames,
+    uint32_t dropped_frames, uint32_t free_heap_kb);
 void mesh_telemetry_extract_origin(const uint8_t *frame, size_t length,
                                    char *mac, size_t mac_capacity,
                                    uint32_t *sequence, int *level);

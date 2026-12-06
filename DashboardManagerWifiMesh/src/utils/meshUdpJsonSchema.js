@@ -106,10 +106,51 @@ export const SENSOR_REGISTRY_FIELDS = Object.freeze({
 
 const MAX_VALUES_PER_ROW = 5;
 
+const BUILTIN_DB_NAMES = Object.fromEntries(
+  Object.entries(SensorType).map(([k, v]) => [v, k])
+);
+
+const DYNAMIC_TYPE_NAMES = {};
+const DYNAMIC_DB_NAMES = {};
+const DYNAMIC_SENSOR_FIELDS = {};
+const DYNAMIC_READ_FREQ_HZ = {};
+
+export function applyDynamicSensorCatalog(catalog) {
+  if (!Array.isArray(catalog)) return 0;
+  let applied = 0;
+  catalog.forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const st = Number(item.sensor_type ?? item.sensorType);
+    if (!Number.isInteger(st) || st < 0) return;
+    const displayName = String(item.display_name || item.displayName || item.name || `Sensor #${st}`).trim();
+    const dbName = String(item.name || BUILTIN_DB_NAMES[st] || `SENSOR_UNKNOWN_${st}`).trim();
+    const freqRaw = Number(item.read_freq_hz ?? item.readFreqHz);
+    DYNAMIC_TYPE_NAMES[st] = displayName;
+    DYNAMIC_DB_NAMES[st] = dbName;
+    DYNAMIC_READ_FREQ_HZ[st] = Number.isFinite(freqRaw) && freqRaw > 0 ? freqRaw : 1.0;
+    const rawFields = Array.isArray(item.fields) ? item.fields : [];
+    DYNAMIC_SENSOR_FIELDS[st] = rawFields.map((f, idx) => ({
+      key: String(f?.key || `v${idx}`).trim() || `v${idx}`,
+      description: String(f?.label || f?.description || f?.key || `Value ${idx}`).trim() || `Value ${idx}`,
+      unit: String(f?.unit ?? "").trim(),
+    }));
+    applied += 1;
+  });
+  return applied;
+}
+
 function sensorTypeToName(type) {
   const k = Number(type);
+  if (Object.prototype.hasOwnProperty.call(DYNAMIC_TYPE_NAMES, k)) return DYNAMIC_TYPE_NAMES[k];
   if (Object.prototype.hasOwnProperty.call(TYPE_NAMES, k)) return TYPE_NAMES[k];
   return `UNKNOWN_${k}`;
+}
+
+export function sensorTypeToDbName(type) {
+  const k = Number(type);
+  if (Object.prototype.hasOwnProperty.call(DYNAMIC_DB_NAMES, k)) return DYNAMIC_DB_NAMES[k];
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_DB_NAMES, k)) return BUILTIN_DB_NAMES[k];
+  return `SENSOR_UNKNOWN_${k}`;
 }
 
 /** type === SENSOR_NONE (-1). */
@@ -117,21 +158,49 @@ export function isSensorTypeNone(type) {
   return Number(type) === SensorType.SENSOR_NONE;
 }
 
-/** type có trong SensorType_t và không phải SENSOR_NONE (dùng cho kiểm tra wire). */
+/** type có trong SensorType_t (hoặc dynamic catalog) và không phải SENSOR_NONE. */
 export function isSensorTypeWireValue(type) {
   const k = Number(type);
-  return Number.isFinite(k) && k >= 0 && k <= SensorType.SENSOR_AHT10;
+  if (!Number.isFinite(k) || k < 0) return false;
+  if (Object.prototype.hasOwnProperty.call(DYNAMIC_TYPE_NAMES, k)) return true;
+  return k <= SensorType.SENSOR_HTU21D;
 }
 
 /** Danh sách định nghĩa trường theo SensorType_t (không có giá trị đo). */
 export function getSensorRegistryFields(sensorType) {
   const k = Number(sensorType);
+  const dyn = DYNAMIC_SENSOR_FIELDS[k];
+  if (Array.isArray(dyn) && dyn.length > 0) return [...dyn];
   const row = SENSOR_REGISTRY_FIELDS[k];
   return row ? [...row] : [];
 }
 
+export function getAllSensorSchemas() {
+  const ids = new Set();
+  Object.keys(SENSOR_REGISTRY_FIELDS).forEach((k) => {
+    const n = Number(k);
+    if (Number.isFinite(n) && n >= 0) ids.add(n);
+  });
+  Object.keys(DYNAMIC_TYPE_NAMES).forEach((k) => {
+    const n = Number(k);
+    if (Number.isFinite(n) && n >= 0) ids.add(n);
+  });
+
+  return Array.from(ids)
+    .sort((a, b) => a - b)
+    .map((sensorType) => ({
+      sensorType,
+      dbName: sensorTypeToDbName(sensorType),
+      displayName: sensorTypeToName(sensorType),
+      readFreqHz: DYNAMIC_READ_FREQ_HZ[sensorType] ?? 1.0,
+      fields: getSensorRegistryFields(sensorType),
+    }));
+}
+
 function fieldMetaAt(sensorType, index) {
   const k = Number(sensorType);
+  const dynDefs = DYNAMIC_SENSOR_FIELDS[k];
+  if (dynDefs && dynDefs[index] != null) return dynDefs[index];
   const defs = SENSOR_REGISTRY_FIELDS[k];
   if (defs && defs[index] != null) return defs[index];
   return {
@@ -296,13 +365,29 @@ export function parseMeshUdpSensorPayload(obj) {
   const firmwareVersionRaw = obj.ver;
   const firmwareVersion =
     firmwareVersionRaw == null ? "0.0.0" : String(firmwareVersionRaw).trim() || "0.0.0";
+  const seqRaw = obj.seq;
+  const seq =
+    seqRaw !== undefined && seqRaw !== null && Number.isFinite(Number(seqRaw))
+      ? Number(seqRaw)
+      : null;
+  const batteryRaw = obj.b;
+  const batteryPercent =
+    batteryRaw !== undefined && batteryRaw !== null && batteryRaw !== "" && Number.isFinite(Number(batteryRaw))
+      ? Number(batteryRaw)
+      : null;
+  const chargingRaw = obj.c;
+  const isCharging =
+    chargingRaw !== undefined && chargingRaw !== null && chargingRaw !== "" && Number.isFinite(Number(chargingRaw))
+      ? (Number(chargingRaw) ? 1 : 0)
+      : null;
   const runtimeErrorsRaw = Array.isArray(obj.err) ? obj.err : [];
   const runtimeErrors = runtimeErrorsRaw
     .map((e) => String(e).trim())
-    .filter((e) => /^0x[0-9a-fA-F]{1,2}$/.test(e))
+    .filter((e) => /^0x[0-9a-fA-F]{1,4}$/.test(e))
     .map((e) => {
-      const hex = e.slice(2).toUpperCase().padStart(2, "0");
-      return `0x${hex}`;
+      const hex = e.slice(2).toUpperCase();
+      const padded = hex.length <= 2 ? hex.padStart(2, "0") : hex.padStart(4, "0");
+      return `0x${padded}`;
     });
 
   if (!Number.isFinite(schemaVersion)) errors.push("v (schema) thiếu hoặc không phải số");
@@ -335,11 +420,14 @@ export function parseMeshUdpSensorPayload(obj) {
     ok: true,
     data: {
       schemaVersion,
+      seq,
       meshLevel,
       staIpv4,
       packetLoss,
       rtcIso,
       firmwareVersion,
+      batteryPercent,
+      isCharging,
       runtimeErrors,
       ports,
       raw: obj,

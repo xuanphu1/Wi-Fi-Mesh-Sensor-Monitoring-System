@@ -819,10 +819,26 @@ bool FunctionManager_IsStressTestEnabled(void) {
   return MeshManager_IsStressTestEnabled();
 }
 
+system_err_t FunctionManager_SetStressWave(uint8_t wave) {
+  mesh_stress_wave_t w = (wave <= (uint8_t)MESH_STRESS_WAVE_SINE)
+                             ? (mesh_stress_wave_t)wave
+                             : MESH_STRESS_WAVE_OFF;
+  esp_err_t err = MeshManager_SetStressWave(w);
+  if (err != ESP_OK) {
+    return (err == ESP_ERR_NOT_SUPPORTED) ? MRS_ERR_CORE_INVALID_PARAM
+                                          : MRS_ERR_CORE_INVALID_STATE;
+  }
+  return MRS_OK;
+}
+
+uint8_t FunctionManager_GetStressWave(void) {
+  return (uint8_t)MeshManager_GetStressWave();
+}
+
 bool FunctionManager_IsBatchingActive(void) {
   return MeshManager_IsBatchingActive();
 }
 
-uint8_t FunctionManager_GetBatchSize(void) {
+uint16_t FunctionManager_GetBatchSize(void) {
   return MeshManager_GetBatchSize();
 }

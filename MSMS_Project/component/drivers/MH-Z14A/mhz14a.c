@@ -115,7 +115,7 @@ esp_err_t mhz14a_get_data_uart(mhz14a_data_t *data)
     }
 
     uint8_t raw_data[9] = {0};
-    int len = uart_read_bytes(mhz14a_uart_num, raw_data, sizeof(raw_data), pdMS_TO_TICKS(500));
+    int len = uart_read_bytes(mhz14a_uart_num, raw_data, sizeof(raw_data), pdMS_TO_TICKS(150));
     xSemaphoreGive(mhz14a_uart_mutex);
 
     if (len != 9) {

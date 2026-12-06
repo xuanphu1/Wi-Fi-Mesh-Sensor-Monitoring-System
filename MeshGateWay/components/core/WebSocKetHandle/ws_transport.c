@@ -23,12 +23,40 @@ int ws_send_text_locked(const char *text, size_t len, TickType_t timeout) {
   if (s_ws_send_mutex == NULL) {
     s_ws_send_mutex = xSemaphoreCreateMutex();
   }
-  if (s_ws_send_mutex == NULL || xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+  if (s_ws_send_mutex == NULL || xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
     return -1;
   }
   int ret = -1;
   if (ws_internal_client != NULL && esp_websocket_client_is_connected(ws_internal_client) && is_wifi_connected()) {
     ret = esp_websocket_client_send_text(ws_internal_client, text, (int)len, timeout);
+    if (ret >= 0 && s_ws_telemetry) {
+      s_ws_telemetry->tx_packet_count++;
+      s_ws_telemetry->tx_byte_count += (uint32_t)len;
+    }
+  }
+  xSemaphoreGive(s_ws_send_mutex);
+  return ret;
+}
+
+int ws_send_bin_locked(const uint8_t *data, size_t len, TickType_t timeout) {
+  if (data == NULL || len == 0 || ws_internal_client == NULL ||
+      !esp_websocket_client_is_connected(ws_internal_client) ||
+      !is_wifi_connected()) {
+    return -1;
+  }
+  if (s_ws_send_mutex == NULL) {
+    s_ws_send_mutex = xSemaphoreCreateMutex();
+  }
+  if (s_ws_send_mutex == NULL ||
+      xSemaphoreTake(s_ws_send_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+    return -1;
+  }
+  int ret = -1;
+  if (ws_internal_client != NULL &&
+      esp_websocket_client_is_connected(ws_internal_client) &&
+      is_wifi_connected()) {
+    ret = esp_websocket_client_send_bin(ws_internal_client, (const char *)data,
+                                        (int)len, timeout);
     if (ret >= 0 && s_ws_telemetry) {
       s_ws_telemetry->tx_packet_count++;
       s_ws_telemetry->tx_byte_count += (uint32_t)len;
@@ -199,7 +227,10 @@ void ws_transport_event_handler(void *arg, esp_event_base_t base,
                 strcmp(t_str, "time_response") == 0 ||
                 strcmp(t_str, "request_time_sync") == 0) {
               ws_handle_sync_time(root);
-            } else if (strcmp(t_str, "set_mode") == 0) {
+            } else if (strcmp(t_str, "set_mode") == 0 ||
+                       strcmp(t_str, "node_power_cmd") == 0 ||
+                       strcmp(t_str, "node_actuator_cmd") == 0 ||
+                       strcmp(t_str, "sensor_schema_query") == 0) {
               uart_to_node_send_raw_json(json_buf);
             }
           }
@@ -243,7 +274,7 @@ void ws_transport_start(void) {
       .reconnect_timeout_ms = WS_RECONNECT_TIMEOUT_MS,
       .network_timeout_ms = WS_NETWORK_TIMEOUT_MS,
       .task_stack = 6144,
-      .buffer_size = 2048,
+      .buffer_size = 3600,
       .keep_alive_enable = true,
       .crt_bundle_attach = use_tls ? esp_crt_bundle_attach : NULL,
   };

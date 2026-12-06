@@ -1,66 +1,50 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-// Vision UI Dashboard React Base Styles
 import colors from "assets/theme/base/colors";
-import bgAdmin from "assets/images/Background_Galaxy_2.jpg";
 
-const { info, dark } = colors;
+const { info } = colors;
+
 export default {
   html: {
     scrollBehavior: "smooth",
-    background: "#000000",
+    backgroundColor: "#0B0F17",
+    color: "#F1F5F9",
     height: "100%",
+    colorScheme: "dark",
   },
   body: {
-    background: `url(${bgAdmin})`,
-    backgroundSize: "cover",
-    backgroundRepeat: "no-repeat",
-    backgroundPosition: "center center",
-    backgroundAttachment: "fixed",
+    backgroundColor: "#0B0F17",
+    backgroundImage: "none",
+    color: "#F1F5F9",
+    fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     minHeight: "100vh",
     height: "auto",
+    WebkitFontSmoothing: "antialiased",
+    MozOsxFontSmoothing: "grayscale",
     scrollbarWidth: "thin",
-    scrollbarColor: "rgba(124, 143, 255, 0.68) rgba(17, 22, 58, 0.55)",
+    scrollbarColor: "#2D3B54 #0B0F17",
   },
   "#root": {
     minHeight: "100vh",
     height: "auto",
+    backgroundColor: "#0B0F17",
   },
   "*": {
+    boxSizing: "border-box",
     scrollbarWidth: "thin",
-    scrollbarColor: "rgba(124, 143, 255, 0.68) rgba(17, 22, 58, 0.55)",
+    scrollbarColor: "#2D3B54 #0B0F17",
   },
   "*::-webkit-scrollbar": {
-    width: "10px",
-    height: "10px",
+    width: "8px",
+    height: "8px",
   },
   "*::-webkit-scrollbar-track": {
-    background: "rgba(17, 22, 58, 0.55)",
-    borderRadius: "999px",
+    background: "#0B0F17",
   },
   "*::-webkit-scrollbar-thumb": {
-    background: "linear-gradient(180deg, rgba(104, 122, 255, 0.95) 0%, rgba(72, 88, 224, 0.88) 100%)",
-    borderRadius: "999px",
-    border: "2px solid rgba(17, 22, 58, 0.45)",
+    background: "#263348",
+    borderRadius: "4px",
   },
   "*::-webkit-scrollbar-thumb:hover": {
-    background: "linear-gradient(180deg, rgba(129, 146, 255, 0.98) 0%, rgba(90, 108, 240, 0.94) 100%)",
+    background: "#3B4D6B",
   },
   "*::-webkit-scrollbar-corner": {
     background: "transparent",
@@ -70,13 +54,30 @@ export default {
     padding: 0,
   },
   "a, a:link, a:visited": {
-    textDecoration: "none !important",
+    textDecoration: "none",
+    color: "inherit",
   },
   "a.link, .link, a.link:link, .link:link, a.link:visited, .link:visited": {
-    color: `${dark.main} !important`,
-    transition: "color 150ms ease-in !important",
+    color: "#94A3B8",
+    transition: "color 150ms ease",
   },
   "a.link:hover, .link:hover, a.link:focus, .link:focus": {
-    color: `${info.main} !important`,
+    color: info.main,
+  },
+  "*:focus-visible": {
+    outline: "2px solid #38BDF8",
+    outlineOffset: "2px",
+  },
+  ".mono-data": {
+    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    fontVariantNumeric: "tabular-nums",
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    "*, *::before, *::after": {
+      animationDuration: "0.01ms !important",
+      animationIterationCount: "1 !important",
+      transitionDuration: "0.01ms !important",
+      scrollBehavior: "auto !important",
+    },
   },
 };

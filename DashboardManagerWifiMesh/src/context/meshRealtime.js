@@ -6,7 +6,11 @@ import {
   WS_CONFIG_CHANGED_EVENT,
   WS_URL_STORAGE_KEY,
 } from "utils/wsConfig";
-import { parseMeshUdpSensorPayload, parseMeshUdpSensorString } from "utils/meshUdpJsonSchema";
+import {
+  applyDynamicSensorCatalog,
+  parseMeshUdpSensorPayload,
+  parseMeshUdpSensorString,
+} from "utils/meshUdpJsonSchema";
 
 const MeshRealtimeContext = createContext(null);
 
@@ -62,17 +66,30 @@ function extractDeviceInfo(msg, current, fallbackStaIp) {
     return "";
   };
 
-  out.ssid = pick("ssid", "wifiSsid", "wifi_ssid") || out.ssid;
-  out.gatewayIp = pick("gatewayIp", "routerIp", "ip_gateway", "gateway", "sta_gateway") || out.gatewayIp;
-  out.staIp = pick("ip", "staIp", "wifiIp", "ip_sta", "sta_ipv4") || fallbackStaIp || out.staIp;
-  out.mac = pick("mac", "staMac", "wifiMac", "mac_sta") || out.mac;
+  const nextSsid = pick("ssid", "wifiSsid", "wifi_ssid") || out.ssid;
+  const nextGwIp = pick("gatewayIp", "routerIp", "ip_gateway", "gateway", "sta_gateway") || out.gatewayIp;
+  const nextStaIp = pick("ip", "staIp", "wifiIp", "ip_sta", "sta_ipv4") || fallbackStaIp || out.staIp;
+  const nextMac = pick("mac", "staMac", "wifiMac", "mac_sta") || out.mac;
 
-  // Lấy thông tin máy chạy websocket-server từ gói welcome.serverNet
+  out.ssid = nextSsid;
+  out.gatewayIp = nextGwIp;
+  out.staIp = nextStaIp;
+  out.mac = nextMac;
+
   if (msg.serverNet && typeof msg.serverNet === "object") {
     const sn = msg.serverNet;
     if (!out.ssid && sn.adapter) out.ssid = String(sn.adapter);
     if (!out.staIp && sn.ip) out.staIp = String(sn.ip);
     if (!out.mac && sn.mac) out.mac = String(sn.mac);
+  }
+
+  if (
+    out.ssid === current.ssid &&
+    out.gatewayIp === current.gatewayIp &&
+    out.staIp === current.staIp &&
+    out.mac === current.mac
+  ) {
+    return current;
   }
 
   return out;
@@ -91,8 +108,8 @@ function normalizeGatewayStatus(msg) {
   return {
     gw_id: gwId,
     mesh_id: meshId,
-    name: msg.name || msg.gw_name ? String(msg.name || msg.gw_name) : (gwId === "gw-default" ? "Gateway 1 - Trạm Trung Tâm" : gwId),
-    location: msg.location ? String(msg.location) : (gwId === "gw-default" ? "Khu Vực Quản Lý Chính" : ""),
+    name: msg.name || msg.gw_name ? String(msg.name || msg.gw_name) : (gwId === "gw-default" ? "Gateway 1 - Central Station" : gwId),
+    location: msg.location ? String(msg.location) : (gwId === "gw-default" ? "Primary Zone" : ""),
     mac: msg.mac || msg.sta_mac ? String(msg.mac || msg.sta_mac) : "",
     clientType: msg.clientType ? String(msg.clientType) : "",
     cpuLoadPercent: numberOrNull(msg.cpu_load_percent),
@@ -110,6 +127,54 @@ function normalizeGatewayStatus(msg) {
     staGateway: msg.sta_gateway ? String(msg.sta_gateway) : "",
     receivedAtIso: new Date().toISOString(),
     raw: msg,
+  };
+}
+
+function normalizeRootStatus(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  if (msg.type && msg.type !== "root_status") return null;
+  const mac = String(msg.mac || msg.M || "").trim();
+  if (!mac) return null;
+
+  const numOrNull = (v) => {
+    if (v === undefined || v === null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const gwId = String(msg.gw_id || msg.gwId || "gw-default").trim() || "gw-default";
+  const meshId = String(msg.mesh_id || msg.meshId || "mesh-default").trim() || "mesh-default";
+  const rawErrs = Array.isArray(msg.err) ? msg.err : Array.isArray(msg.runtimeErrors) ? msg.runtimeErrors : [];
+  const runtimeErrors = rawErrs
+    .map((e) => String(e).trim())
+    .filter((e) => /^0x[0-9a-fA-F]{1,4}$/.test(e))
+    .map((e) => {
+      const hex = e.slice(2).toUpperCase();
+      return `0x${hex.length <= 2 ? hex.padStart(2, "0") : hex.padStart(4, "0")}`;
+    });
+
+  const tsIso = msg.last_seen || msg.receivedAtIso || new Date().toISOString();
+  const parsedMs = new Date(tsIso).getTime();
+
+  return {
+    gw_id: gwId,
+    mesh_id: meshId,
+    mac,
+    meshLevel: 1,
+    firmwareVersion: String(msg.ver || msg.firmwareVersion || "0.0.0").trim() || "0.0.0",
+    uptimeS: numOrNull(msg.uptime_s ?? msg.uptimeS),
+    wifiChannel: numOrNull(msg.wifi_channel ?? msg.wifiChannel),
+    connectedNodes: numOrNull(msg.connected_nodes ?? msg.connectedNodes) ?? 0,
+    rxFrames: numOrNull(msg.rx_frames ?? msg.rxFrames) ?? 0,
+    queuedFrames: numOrNull(msg.queued_frames ?? msg.queuedFrames) ?? 0,
+    droppedFrames: numOrNull(msg.dropped_frames ?? msg.droppedFrames) ?? 0,
+    uartQueueUsed: numOrNull(msg.uart_queue_used ?? msg.uartQueueUsed) ?? 0,
+    uartQueueTotal: numOrNull(msg.uart_queue_total ?? msg.uartQueueTotal) ?? 0,
+    freeHeapKb: numOrNull(msg.free_heap_kb ?? msg.freeHeapKb),
+    batteryPercent: numOrNull(msg.b ?? msg.batteryPercent),
+    isCharging: numOrNull(msg.c ?? msg.isCharging),
+    runtimeErrors,
+    receivedAtIso: tsIso,
+    receivedAtMs: Number.isFinite(parsedMs) ? parsedMs : Date.now(),
   };
 }
 
@@ -133,8 +198,12 @@ function ingestParsedMesh(registry, data) {
   const next = new Map(registry);
   const prev = next.get(ip) || {};
 
-  // Track reconnects: Node was considered offline if lastSeenMs was > STALE_MS_NODES ago
-  const wasOffline = prev.lastSeenMs ? (nowMs - prev.lastSeenMs > STALE_MS_NODES) : false;
+  // Track reconnects only after this session has already received live WS telemetry for this node
+  // (avoids false +1 reconnect when first live packet updates an older SQLite HTTP snapshot).
+  const wasOffline =
+    Boolean(prev.hasLiveWsSeen) && prev.lastSeenMs
+      ? nowMs - prev.lastSeenMs > STALE_MS_NODES
+      : false;
   const currentReconnects = typeof prev.reconnectCount === "number" ? prev.reconnectCount : 0;
   const newReconnectCount = wasOffline ? currentReconnects + 1 : currentReconnects;
 
@@ -155,9 +224,16 @@ function ingestParsedMesh(registry, data) {
       ? data.packetLoss
       : prev.packetLoss ?? null,
     firmwareVersion: data.firmwareVersion || prev.firmwareVersion || "0.0.0",
+    b: typeof data.batteryPercent === "number" && Number.isFinite(data.batteryPercent)
+      ? data.batteryPercent
+      : prev.b,
+    c: typeof data.isCharging === "number" && Number.isFinite(data.isCharging)
+      ? data.isCharging
+      : prev.c,
     runtimeErrors: Array.isArray(data.runtimeErrors) ? data.runtimeErrors : prev.runtimeErrors || [],
     portCount: Array.isArray(data.ports) ? data.ports.length : 0,
     lastSeenMs: nowMs,
+    hasLiveWsSeen: true,
     rtcIso: data.rtcIso,
     latencyMs: deviceRtcMs != null ? Math.max(0, nowMs - deviceRtcMs) : null,
     ports: Array.isArray(data.ports) ? data.ports : [],
@@ -214,13 +290,10 @@ function applyWelcomeToRegistry(registry, obj) {
 function applyHttpNodesToRegistry(registry, nodes, knownGateways = []) {
   if (!Array.isArray(nodes)) return registry;
 
-  const gwIdentifiers = new Set();
+  const gwIdsOnly = new Set();
   if (Array.isArray(knownGateways)) {
     knownGateways.forEach((g) => {
-      if (g.gw_id) gwIdentifiers.add(String(g.gw_id).trim().toLowerCase());
-      if (g.mac) gwIdentifiers.add(String(g.mac).trim().toLowerCase());
-      if (g.root_mac) gwIdentifiers.add(String(g.root_mac).trim().toLowerCase());
-      if (g.ip) gwIdentifiers.add(String(g.ip).trim().toLowerCase());
+      if (g.gw_id) gwIdsOnly.add(String(g.gw_id).trim().toLowerCase());
     });
   }
 
@@ -229,7 +302,7 @@ function applyHttpNodesToRegistry(registry, nodes, knownGateways = []) {
     const ip = n && typeof n.ip === "string" && n.ip ? n.ip : (n && typeof n.mac === "string" ? n.mac : "");
     if (!ip) return;
     const ipLower = ip.trim().toLowerCase();
-    if (gwIdentifiers.has(ipLower)) return;
+    if (gwIdsOnly.has(ipLower)) return;
     if (n.meshLevel != null && Number(n.meshLevel) < 0) return;
     if (n.sensorName === "Gateway") return;
 
@@ -251,6 +324,12 @@ function applyHttpNodesToRegistry(registry, nodes, knownGateways = []) {
       meshLevel: n.meshLevel != null ? Number(n.meshLevel) : prev.meshLevel,
       schemaVersion: n.schemaVersion != null ? Number(n.schemaVersion) : prev.schemaVersion,
       packetLoss: n.packetLoss != null ? Number(n.packetLoss) : prev.packetLoss ?? null,
+      firmwareVersion: n.firmwareVersion || prev.firmwareVersion || "0.0.0",
+      b: n.b != null && Number.isFinite(Number(n.b)) ? Number(n.b) : prev.b,
+      c: n.c != null && Number.isFinite(Number(n.c)) ? Number(n.c) : prev.c,
+      runtimeErrors: Array.isArray(n.runtimeErrors) && n.runtimeErrors.length > 0
+        ? n.runtimeErrors
+        : (prev.runtimeErrors || []),
       portCount: prev.portCount ?? 0,
       lastSeenMs: lastSeenMs || prev.lastSeenMs || 0,
     });
@@ -273,6 +352,19 @@ export function MeshRealtimeProvider({ children }) {
 
   const [registry, setRegistry] = useState(() => new Map());
   const uartTextCarryRef = useRef("");
+  const lastBurstUpdateByMacRef = useRef(new Map());
+  const burstListenersRef = useRef(new Set());
+
+  const subscribeBurst = useMemo(
+    () => (listener) => {
+      if (typeof listener !== "function") return () => {};
+      burstListenersRef.current.add(listener);
+      return () => {
+        burstListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
 
   const [lastDeviceAt, setLastDeviceAt] = useState(0);
   const [lastUpdateIso, setLastUpdateIso] = useState("");
@@ -292,6 +384,7 @@ export function MeshRealtimeProvider({ children }) {
   const [gatewayStatusByGw, setGatewayStatusByGw] = useState({});
   const [gatewaySeriesByGw, setGatewaySeriesByGw] = useState({});
   const [gatewayLogsByGw, setGatewayLogsByGw] = useState({});
+  const [rootStatusByGw, setRootStatusByGw] = useState({});
 
   const [serverMetrics, setServerMetrics] = useState(null);
   const [serverMetricsSeries, setServerMetricsSeries] = useState([]);
@@ -303,9 +396,21 @@ export function MeshRealtimeProvider({ children }) {
   const [debugLogs, setDebugLogs] = useState([]);
   const [nodePowerStates, setNodePowerStates] = useState({});
   const [nodeActuatorStates, setNodeActuatorStates] = useState({});
+  const [nodeFreqStates, setNodeFreqStates] = useState({});
 
   const [gateways, setGateways] = useState([]);
   const [selectedGatewayId, setSelectedGatewayId] = useState("all");
+  const [sensorCatalog, setSensorCatalog] = useState([]);
+  const [sensorCatalogVersion, setSensorCatalogVersion] = useState(0);
+  const [readAlertKeys, setReadAlertKeys] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("msems_read_alert_keys");
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      return new Set();
+    }
+  });
 
   const sendMessage = (data) => {
     if (!wsRef.current || wsRef.current.readyState !== 1) return false;
@@ -378,8 +483,46 @@ export function MeshRealtimeProvider({ children }) {
   useEffect(() => {
     let active = true;
 
-    // 1. Fetch Gateways and Nodes via HTTP
+    const ingestSensorCatalog = (catalogList) => {
+      if (!Array.isArray(catalogList) || catalogList.length === 0) return;
+      applyDynamicSensorCatalog(catalogList);
+      setSensorCatalog(catalogList);
+      setSensorCatalogVersion((v) => v + 1);
+      // Re-parse any buffered live node payloads so newly discovered sensor names/units appear immediately
+      setRegistry((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [key, node] of next.entries()) {
+          if (node && node.rawPayload) {
+            const reparsed = parseMeshUdpSensorPayload(node.rawPayload);
+            if (reparsed.ok && Array.isArray(reparsed.data.ports)) {
+              next.set(key, {
+                ...node,
+                ports: reparsed.data.ports,
+                portCount: reparsed.data.ports.length,
+              });
+              changed = true;
+            }
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    // 1. Fetch Gateways, Sensor Catalog, and Nodes via HTTP
     const initData = async () => {
+      try {
+        const catRes = await fetch(`${getHttpUrl()}/api/sensors/catalog`);
+        if (catRes.ok) {
+          const catData = await catRes.json();
+          if (active && Array.isArray(catData.catalog)) {
+            ingestSensorCatalog(catData.catalog);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to fetch sensor catalog via HTTP:", err);
+      }
+
       let currentGateways = [];
       try {
         const gwRes = await fetch(`${getHttpUrl()}/api/gateways`);
@@ -388,6 +531,16 @@ export function MeshRealtimeProvider({ children }) {
           if (active && Array.isArray(gwData.gateways)) {
             currentGateways = gwData.gateways;
             setGateways(gwData.gateways);
+            const seededRoots = {};
+            gwData.gateways.forEach((g) => {
+              if (g.root_status) {
+                const norm = normalizeRootStatus({ ...g.root_status, gw_id: g.gw_id, mesh_id: g.mesh_id });
+                if (norm) seededRoots[g.gw_id] = norm;
+              }
+            });
+            if (Object.keys(seededRoots).length > 0) {
+              setRootStatusByGw((prev) => ({ ...seededRoots, ...prev }));
+            }
           }
         }
       } catch (err) {
@@ -506,6 +659,55 @@ export function MeshRealtimeProvider({ children }) {
           }
         }
 
+        if (msg && msg.type === "burst" && (msg.mac || msg.M)) {
+          const mac = String(msg.mac || msg.M).trim();
+          const nowBurstMs = Date.now();
+          if (burstListenersRef.current.size > 0) {
+            const burstEvent = {
+              ...msg,
+              mac,
+              receivedAtMs: nowBurstMs,
+            };
+            burstListenersRef.current.forEach((fn) => {
+              try {
+                fn(burstEvent);
+              } catch {
+                // Isolate subscriber errors so WS stream stays uninterrupted
+              }
+            });
+          }
+          const lastUpd = lastBurstUpdateByMacRef.current.get(mac) || 0;
+          if (nowBurstMs - lastUpd >= 400) {
+            lastBurstUpdateByMacRef.current.set(mac, nowBurstMs);
+            setLastDeviceAt(nowBurstMs);
+            setLastUpdateIso(new Date(nowBurstMs).toISOString());
+            setRegistry((prev) => {
+              const next = new Map(prev);
+              const existing = next.get(mac) || { id: mac, ip: mac };
+              const levelVal = msg.level ?? msg.n;
+              next.set(mac, {
+                ...existing,
+                id: mac,
+                ip: mac,
+                gw_id: msg.gw_id || existing.gw_id || "gw-default",
+                mesh_id: msg.mesh_id || existing.mesh_id || "mesh-default",
+                meshLevel: Number.isFinite(Number(levelVal)) ? Number(levelVal) : (existing.meshLevel ?? 2),
+                schemaVersion: existing.schemaVersion ?? 1,
+                lastSeenMs: nowBurstMs,
+                hasLiveWsSeen: true,
+                highRate: {
+                  rateHz: Number(msg.rateHz || msg.fs || 0),
+                  waveType: msg.waveType || "sensor",
+                  stressTest: Boolean(msg.stressTest),
+                  encoding: msg.encoding || "",
+                },
+              });
+              return next;
+            });
+          }
+          return;
+        }
+
         if (msg && msg.type === "packetloss_update" && msg.data) {
           setRegistry((prev) => {
             const next = new Map(prev);
@@ -520,8 +722,14 @@ export function MeshRealtimeProvider({ children }) {
           return;
         }
 
+        if (msg && msg.type === "sensor_catalog_update" && Array.isArray(msg.catalog)) {
+          ingestSensorCatalog(msg.catalog);
+          return;
+        }
+
         const isWelcomeMsg = Boolean(msg && msg.type === "welcome");
         const isGatewayStatus = Boolean(msg && msg.type === "gateway_status");
+        const isRootStatus = Boolean(msg && msg.type === "root_status");
         const isServerMetrics = Boolean(msg && msg.type === "server_metrics");
         const isDeviceMsg = Boolean(msg && msg.clientType === "esp32");
 
@@ -529,9 +737,43 @@ export function MeshRealtimeProvider({ children }) {
         if (isWelcomeMsg) {
           setRegistry((prev) => applyWelcomeToRegistry(prev, msg));
           setDeviceInfo((prev) => extractDeviceInfo(msg, prev, ""));
+          if (Array.isArray(msg.sensorCatalog)) {
+            ingestSensorCatalog(msg.sensorCatalog);
+          }
+          if (msg.nodeFreqStates && typeof msg.nodeFreqStates === "object") {
+            setNodeFreqStates((prev) => ({ ...msg.nodeFreqStates, ...prev }));
+          }
           if (Array.isArray(msg.gateways)) {
             setGateways(msg.gateways);
+            const seededRoots = {};
+            msg.gateways.forEach((g) => {
+              if (g.root_status) {
+                const norm = normalizeRootStatus({ ...g.root_status, gw_id: g.gw_id, mesh_id: g.mesh_id });
+                if (norm) seededRoots[g.gw_id] = norm;
+              }
+            });
+            if (Object.keys(seededRoots).length > 0) {
+              setRootStatusByGw((prev) => ({ ...seededRoots, ...prev }));
+            }
           }
+        }
+
+        if (isRootStatus) {
+          const normRoot = normalizeRootStatus({ ...msg, receivedAtIso: new Date().toISOString() });
+          if (normRoot) {
+            const nowRootMs = Date.now();
+            setLastDeviceAt(nowRootMs);
+            setLastUpdateIso(new Date(nowRootMs).toISOString());
+            setRootStatusByGw((prev) => ({ ...prev, [normRoot.gw_id]: { ...normRoot, receivedAtMs: nowRootMs } }));
+            setGateways((prev) =>
+              prev.map((g) =>
+                g.gw_id === normRoot.gw_id
+                  ? { ...g, root_mac: normRoot.mac || g.root_mac, root_status: msg, status: "online", last_seen: normRoot.receivedAtIso }
+                  : g
+              )
+            );
+          }
+          return;
         }
 
         if (msg && msg.type === "gateways_update" && Array.isArray(msg.gateways)) {
@@ -685,6 +927,18 @@ export function MeshRealtimeProvider({ children }) {
           }
         }
 
+        if (msg && msg.type === "node_freq_status") {
+          const key = String(msg.mac || msg.ip || msg.target || "").trim();
+          if (key) {
+            setNodeFreqStates((prev) => ({
+              ...prev,
+              [key]: msg,
+              [key.toUpperCase()]: msg,
+            }));
+          }
+          return;
+        }
+
         if (meshPayloads.length === 0 && !isDeviceMsg && !isWelcomeMsg && !isGatewayStatus && !isServerMetrics && msg?.type !== "node_power_status" && msg?.type !== "node_actuator_status") return;
 
         const nowMs = Date.now();
@@ -696,9 +950,6 @@ export function MeshRealtimeProvider({ children }) {
 
         if (isDeviceMsg) {
           setDeviceInfo((prev) => extractDeviceInfo(msg, prev, ""));
-        } else if (meshPayloads.length > 0) {
-          // Keep previous device info; just update host/server fields when they exist in mesh messages.
-          setDeviceInfo((prev) => extractDeviceInfo({}, prev, ""));
         }
 
         if (meshPayloads.length > 0) {
@@ -719,10 +970,12 @@ export function MeshRealtimeProvider({ children }) {
               const rawObj = mesh.raw && typeof mesh.raw === "object" ? mesh.raw : {};
               const gwObj = rawObj.gateway && typeof rawObj.gateway === "object" ? rawObj.gateway : {};
               const gwKey = String(rawObj.gw_id || rawObj.gwId || gwObj.gw_id || gwObj.id || "gw-default").trim() || "gw-default";
-              const gwName = String(rawObj.gw_name || gwObj.name || gwObj.gw_name || (gwKey === "gw-default" ? "Gateway 1 - Trạm Trung Tâm" : gwKey));
-              const location = String(rawObj.location || gwObj.location || (gwKey === "gw-default" ? "Khu Vực Quản Lý Chính" : ""));
+              const gwName = String(rawObj.gw_name || gwObj.name || gwObj.gw_name || (gwKey === "gw-default" ? "Gateway 1 - Central Station" : gwKey));
+              const location = String(rawObj.location || gwObj.location || (gwKey === "gw-default" ? "Primary Zone" : ""));
               const meshId = String(rawObj.mesh_id || rawObj.meshId || gwObj.mesh_id || "mesh-default");
-              const rootMac = String(rawObj.root_mac || gwObj.root_mac || (Number(mesh.meshLevel) === 0 ? mesh.staIpv4 : ""));
+              const levelNum = Number(mesh.meshLevel);
+              const isRootNode = levelNum === 0 || levelNum === 1;
+              const rootMac = String(rawObj.root_mac || gwObj.root_mac || (isRootNode ? mesh.staIpv4 : ""));
               const gwIp = String(gwObj.ip || "");
               const nowIso = new Date(nowMs).toISOString();
 
@@ -837,44 +1090,47 @@ export function MeshRealtimeProvider({ children }) {
   const connected = wsOpen && lastDeviceAt > 0 && now - lastDeviceAt <= UNIFIED_STALE_MS;
 
   const nodes = useMemo(() => {
-    const gwIdentifiers = new Set();
+    const gwIdsOnly = new Set();
     gateways.forEach((g) => {
-      if (g.gw_id) gwIdentifiers.add(String(g.gw_id).trim().toLowerCase());
-      if (g.mac) gwIdentifiers.add(String(g.mac).trim().toLowerCase());
-      if (g.root_mac) gwIdentifiers.add(String(g.root_mac).trim().toLowerCase());
-      if (g.ip) gwIdentifiers.add(String(g.ip).trim().toLowerCase());
+      if (g.gw_id) gwIdsOnly.add(String(g.gw_id).trim().toLowerCase());
     });
 
     const list = Array.from(registry.values())
       .filter((e) => {
-        if (e.meshLevel != null && Number(e.meshLevel) < 0) return false;
+        // Sensor Nodes list strictly excludes Gateway records (<0) and Root Coordinator (0 or 1);
+        // Root Coordinator is tracked separately in rootStatusByGw / rootNodes.
+        if (e.meshLevel != null && Number(e.meshLevel) <= 1) return false;
         if (e.schemaVersion != null && Number(e.schemaVersion) < 0) return false;
         const idLower = String(e.id || e.ip || "").trim().toLowerCase();
-        if (gwIdentifiers.has(idLower)) return false;
+        if (gwIdsOnly.has(idLower)) return false;
         return true;
       })
       .map((e) => {
         const age = now - e.lastSeenMs;
         const online = wsOpen && age < UNIFIED_STALE_MS;
         const ml = e.meshLevel != null ? Number(e.meshLevel) : null;
+        const isRoot = ml === 0 || ml === 1;
 
         return {
           id: e.id,
           mac: e.ip || e.id,
-          name: e.name || "Mesh Node",
+          name: e.name || (isRoot ? "Root Node" : "Mesh Node"),
           nodeName: e.name || "",
           location: e.location ? e.location : `${e.ip} · ${e.portCount ?? 0} sensors · schema v${e.schemaVersion ?? "?"}`,
           nodeLocation: e.location || "",
           latitude: e.latitude != null ? Number(e.latitude) : null,
           longitude: e.longitude != null ? Number(e.longitude) : null,
           notes: e.notes || "",
-          type: ml != null && Number.isFinite(ml) ? `MESH L${ml}` : "MESH",
+          type: isRoot ? "ROOT" : ml != null && Number.isFinite(ml) ? `MESH L${ml}` : "MESH",
           gw_id: e.gw_id || "gw-default",
           mesh_id: e.mesh_id || "mesh-default",
           meshLevel: ml,
           schemaVersion: e.schemaVersion ?? null,
           packetLoss: typeof e.packetLoss === "number" && Number.isFinite(e.packetLoss) ? e.packetLoss : null,
           firmwareVersion: e.firmwareVersion || "0.0.0",
+          b: typeof e.b === "number" && Number.isFinite(e.b) ? e.b : undefined,
+          c: typeof e.c === "number" && Number.isFinite(e.c) ? e.c : undefined,
+          highRate: e.highRate || null,
           runtimeErrors: Array.isArray(e.runtimeErrors) ? e.runtimeErrors : [],
           portCount: e.portCount ?? 0,
           online,
@@ -903,6 +1159,38 @@ export function MeshRealtimeProvider({ children }) {
     return nodes.filter((n) => (n.gw_id || "gw-default") === selectedGatewayId);
   }, [nodes, selectedGatewayId]);
 
+  const filteredGateways = useMemo(() => {
+    if (!selectedGatewayId || selectedGatewayId === "all") return gateways;
+    return gateways.filter((g) => g.gw_id === selectedGatewayId);
+  }, [gateways, selectedGatewayId]);
+
+  const filteredLatestSensors = useMemo(() => {
+    const list = [];
+    filteredNodes.forEach((n) => {
+      if (!Array.isArray(n.ports)) return;
+      n.ports.forEach((portRow) => {
+        if (!Array.isArray(portRow.readings)) return;
+        portRow.readings.forEach((r) => {
+          list.push({
+            key: `${n.id}:${portRow.wirePort}:${r.key}`,
+            nodeIp: n.id,
+            gw_id: n.gw_id || "gw-default",
+            meshLevel: n.meshLevel,
+            port: portRow.wirePort,
+            sensor: portRow.sensorName,
+            label: r.label,
+            unit: r.unit,
+            value: r.value,
+          });
+        });
+      });
+    });
+    if (list.length > 0) return list;
+    if (!selectedGatewayId || selectedGatewayId === "all") return latestSensors;
+    const allowedIds = new Set(filteredNodes.map((n) => n.id));
+    return latestSensors.filter((s) => allowedIds.has(s.nodeIp));
+  }, [filteredNodes, latestSensors, selectedGatewayId]);
+
   const activeGatewayStatus = useMemo(() => {
     if (!selectedGatewayId || selectedGatewayId === "all") return gatewayStatus;
     return gatewayStatusByGw[selectedGatewayId] || gatewayStatus;
@@ -917,6 +1205,34 @@ export function MeshRealtimeProvider({ children }) {
     if (!selectedGatewayId || selectedGatewayId === "all") return gatewayLogs;
     return gatewayLogsByGw[selectedGatewayId] || gatewayLogs;
   }, [selectedGatewayId, gatewayLogs, gatewayLogsByGw]);
+
+  const rootNodes = useMemo(() => {
+    const allowedGwIds = new Set(filteredGateways.map((g) => g.gw_id));
+    const list = [];
+    Object.entries(rootStatusByGw).forEach(([gwId, rs]) => {
+      if (!rs || !rs.mac) return;
+      if (selectedGatewayId && selectedGatewayId !== "all" && gwId !== selectedGatewayId) return;
+      if (allowedGwIds.size > 0 && !allowedGwIds.has(gwId)) return;
+      const age = now - (rs.receivedAtMs || 0);
+      const online = wsOpen && age < 15_000;
+      list.push({
+        ...rs,
+        id: rs.mac,
+        ip: rs.mac,
+        name: "Mesh Root Coordinator",
+        type: "ROOT",
+        online,
+      });
+    });
+    return list.sort((a, b) => a.gw_id.localeCompare(b.gw_id));
+  }, [rootStatusByGw, filteredGateways, selectedGatewayId, now, wsOpen]);
+
+  const activeRootStatus = useMemo(() => {
+    if (selectedGatewayId && selectedGatewayId !== "all") {
+      return rootNodes.find((r) => r.gw_id === selectedGatewayId) || null;
+    }
+    return rootNodes[0] || null;
+  }, [rootNodes, selectedGatewayId]);
 
   const nodeStats = useMemo(() => {
     let online = 0;
@@ -1069,17 +1385,109 @@ export function MeshRealtimeProvider({ children }) {
     };
   }, [throughputSeries]);
 
+  const alerts = useMemo(() => {
+    const items = [];
+    filteredNodes.forEach((n) => {
+      if (!n.online) {
+        const message = `No telemetry received within ${Math.round(UNIFIED_STALE_MS / 1000)}s`;
+        const id = `offline-${n.id}`;
+        items.push({
+          id,
+          alertKey: `${id}::${message}`,
+          nodeId: n.id,
+          nodeName: n.name || n.id,
+          mac: n.mac,
+          gw_id: n.gw_id || "gw-default",
+          severity: "error",
+          type: "Node Offline",
+          message,
+        });
+      }
+      if (Array.isArray(n.runtimeErrors) && n.runtimeErrors.length > 0) {
+        const message = `${n.runtimeErrors.length} error code(s): ${n.runtimeErrors.slice(0, 3).join(", ")}`;
+        const id = `err-${n.id}`;
+        items.push({
+          id,
+          alertKey: `${id}::${message}`,
+          nodeId: n.id,
+          nodeName: n.name || n.id,
+          mac: n.mac,
+          gw_id: n.gw_id || "gw-default",
+          severity: "warning",
+          type: "Runtime Error",
+          message,
+        });
+      }
+      if (typeof n.packetLoss === "number" && n.packetLoss > 5) {
+        const message = `Packet loss at ${n.packetLoss.toFixed(1)}%`;
+        const id = `loss-${n.id}`;
+        items.push({
+          id,
+          alertKey: `${id}::${message}`,
+          nodeId: n.id,
+          nodeName: n.name || n.id,
+          mac: n.mac,
+          gw_id: n.gw_id || "gw-default",
+          severity: n.packetLoss > 20 ? "error" : "warning",
+          type: "Packet Loss",
+          message,
+        });
+      }
+    });
+    return items.map((item) => ({
+      ...item,
+      unread: !readAlertKeys.has(item.alertKey),
+    }));
+  }, [filteredNodes, readAlertKeys]);
+
+  const unreadAlertCount = useMemo(
+    () => alerts.reduce((acc, a) => acc + (a.unread ? 1 : 0), 0),
+    [alerts]
+  );
+
+  const markAlertsAsRead = (keysToMark = []) => {
+    if (!Array.isArray(keysToMark) || keysToMark.length === 0) return;
+    setReadAlertKeys((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      keysToMark.forEach((k) => {
+        if (k && !next.has(k)) {
+          next.add(k);
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      try {
+        window.localStorage.setItem("msems_read_alert_keys", JSON.stringify(Array.from(next).slice(-300)));
+      } catch {}
+      return next;
+    });
+  };
+
+  const markAllAlertsRead = () => {
+    markAlertsAsRead(alerts.map((a) => a.alertKey));
+  };
+
   const value = useMemo(
     () => ({
       wsOpen,
+      wsConnected: wsOpen,
       connected,
+      alerts,
+      unreadAlertCount,
+      markAlertsAsRead,
+      markAllAlertsRead,
       nodeStats,
       gatewayStatus: activeGatewayStatus,
       gatewaySeries: activeGatewaySeries,
       gatewayLogs: activeGatewayLogs,
       gatewayStatusByGw,
+      rootStatus: activeRootStatus,
+      rootStatusByGw,
+      rootNodes,
       deviceInfo,
-      latestSensors,
+      latestSensors: filteredLatestSensors,
+      allLatestSensors: latestSensors,
       throughput,
       lastUpdateIso,
       lastDeviceRtcIso,
@@ -1088,6 +1496,7 @@ export function MeshRealtimeProvider({ children }) {
       nodes,
       filteredNodes,
       gateways,
+      filteredGateways,
       setGateways,
       selectedGatewayId,
       setSelectedGatewayId,
@@ -1101,18 +1510,28 @@ export function MeshRealtimeProvider({ children }) {
       serverMetricsSeries,
       sendTimeSync,
       sendMessage,
+      subscribeBurst,
       nodePowerStates,
       nodeActuatorStates,
+      nodeFreqStates,
+      sensorCatalog,
+      sensorCatalogVersion,
     }),
     [
       wsOpen,
       connected,
+      alerts,
+      unreadAlertCount,
       nodeStats,
       activeGatewayStatus,
       activeGatewaySeries,
       activeGatewayLogs,
       gatewayStatusByGw,
+      activeRootStatus,
+      rootStatusByGw,
+      rootNodes,
       deviceInfo,
+      filteredLatestSensors,
       latestSensors,
       throughput,
       lastUpdateIso,
@@ -1122,12 +1541,16 @@ export function MeshRealtimeProvider({ children }) {
       nodes,
       filteredNodes,
       gateways,
+      filteredGateways,
       selectedGatewayId,
       registry,
       serverMetrics,
       serverMetricsSeries,
       nodePowerStates,
       nodeActuatorStates,
+      nodeFreqStates,
+      sensorCatalog,
+      sensorCatalogVersion,
     ]
   );
 

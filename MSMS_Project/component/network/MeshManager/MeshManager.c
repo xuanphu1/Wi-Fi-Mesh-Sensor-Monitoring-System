@@ -352,6 +352,15 @@ esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len) {
                                       (const uint8_t *)json_str, len);
 }
 
+bool MeshManager_HandleControlCommand(DataManager_t *data, const char *json_str,
+                                      size_t len) {
+  if (!s_manager.started) {
+    return false;
+  }
+  return mesh_tcp_transport_handle_control_cmd(
+      &s_manager.transport, data != NULL ? data : s_manager.data, json_str, len);
+}
+
 esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz) {
   if (!s_manager.started) {
     return ESP_ERR_INVALID_STATE;
@@ -359,8 +368,12 @@ esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz) {
   if (freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
-  return mesh_highrate_configure(freq_hz, mesh_highrate_is_stress_test(),
-                                 mesh_highrate_get_encoding());
+  esp_err_t err = mesh_highrate_configure(freq_hz, mesh_highrate_is_stress_test(),
+                                          mesh_highrate_get_encoding());
+  if (err == ESP_OK) {
+    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+  }
+  return err;
 }
 
 uint16_t MeshManager_GetSendFreqHz(void) {
@@ -374,19 +387,42 @@ esp_err_t MeshManager_SetStressTestEnabled(bool enabled) {
   if (enabled && MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
-  return mesh_highrate_configure(mesh_highrate_get_freq_hz(), enabled,
-                                 mesh_highrate_get_encoding());
+  esp_err_t err = mesh_highrate_configure(mesh_highrate_get_freq_hz(), enabled,
+                                          mesh_highrate_get_encoding());
+  if (err == ESP_OK) {
+    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+  }
+  return err;
 }
 
 bool MeshManager_IsStressTestEnabled(void) {
   return mesh_highrate_is_stress_test();
 }
 
+esp_err_t MeshManager_SetStressWave(mesh_stress_wave_t wave) {
+  if (!s_manager.started) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (wave != MESH_STRESS_WAVE_OFF && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+  esp_err_t err = mesh_highrate_configure_wave(mesh_highrate_get_freq_hz(), wave,
+                                               mesh_highrate_get_encoding());
+  if (err == ESP_OK) {
+    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+  }
+  return err;
+}
+
+mesh_stress_wave_t MeshManager_GetStressWave(void) {
+  return mesh_highrate_get_stress_wave();
+}
+
 bool MeshManager_IsBatchingActive(void) {
   return mesh_highrate_is_batching();
 }
 
-uint8_t MeshManager_GetBatchSize(void) {
+uint16_t MeshManager_GetBatchSize(void) {
   return mesh_highrate_get_batch_size();
 }
 

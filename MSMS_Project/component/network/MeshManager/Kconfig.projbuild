@@ -28,33 +28,37 @@ menu "WiFi Mesh TCP config"
         default 5000
 
     config MESH_SEND_FREQ_HZ
-        int "Node send frequency (Hz, 0=stop, 1-10=direct, 11-1000=auto-batch)"
-        range 0 1000
+        int "Node send frequency (Hz, 0=stop, 1-10=direct, 11-10000=auto-batch)"
+        range 0 10000
         default 1
         help
-            Unified Node telemetry/sampling frequency in Hz (0..1000).
-            0 Hz      : Pause sending (keep TCP alive).
-            1..10 Hz  : Send directly 1 sample per packet.
-            11..1000Hz: Automatically batch samples to keep ~10 packets/sec.
-            Values > 1000 Hz are rejected at compile time with #error.
+            Unified Node telemetry/sampling frequency in Hz (0..10000).
+            0 Hz        : Pause sending (keep TCP alive).
+            1..10 Hz    : Send directly 1 sample per packet.
+            11..10000 Hz: Automatically batch samples via hardware gptimer ISR
+                          and MSBIN v1 binary framing (~2.1 B/sample).
+            Values > 10000 Hz are rejected at compile time with #error.
 
     config MESH_STRESS_TEST_ENABLE
         bool "Enable triangle-wave stress test mode on boot"
         default n
         help
-            When enabled, Nodes generate a deterministic triangle wave
-            (0..1000, step 20) at CONFIG_MESH_SEND_FREQ_HZ so the PC stress
-            test script can plot the waveform and detect packet/sample loss.
+            When enabled, Nodes generate a deterministic smooth triangle wave
+            (step = 1 per sample) at CONFIG_MESH_SEND_FREQ_HZ so the Gateway TFT
+            oscilloscope and PC stress test script can detect any packet/sample loss.
 
     choice MESH_BATCH_DEFAULT_ENCODING
         prompt "Auto-batch wire encoding (used when freq > 10 Hz)"
-        default MESH_BATCH_ENCODING_BASE64
+        default MESH_BATCH_ENCODING_BINARY
+
+        config MESH_BATCH_ENCODING_BINARY
+            bool "MSBIN v1 raw binary int16 + CRC16 (~2.36 KB/s @ 1kHz, ~20.9 KB/s @ 10kHz)"
 
         config MESH_BATCH_ENCODING_BASE64
-            bool "Base64 int16 (compact, ~3.7 KB/s at 1000 Hz)"
+            bool "Base64 int16 JSON (~4.16 KB/s @ 1kHz; auto-switches to Binary > 1kHz)"
 
         config MESH_BATCH_ENCODING_JSON
-            bool "JSON integer array (auto-falls back to Base64 above 500 Hz)"
+            bool "JSON integer array (auto-switches to Binary > 500 Hz)"
     endchoice
 
 endmenu

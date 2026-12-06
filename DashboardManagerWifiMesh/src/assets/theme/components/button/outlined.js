@@ -1,97 +1,66 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-// Vision UI Dashboard React Base Styles
 import colors from "assets/theme/base/colors";
-import typography from "assets/theme/base/typography";
-import boxShadows from "assets/theme/base/boxShadows";
-
-// Vision UI Dashboard React Helper Functions
 import pxToRem from "assets/theme/functions/pxToRem";
 
-const { transparent, light, info, secondary } = colors;
-const { size } = typography;
-const { buttonBoxShadow } = boxShadows;
+const { transparent, info } = colors;
 
 export default {
   base: {
-    minHeight: pxToRem(42),
-    color: light.main,
-    borderColor: light.main,
-    padding: `${pxToRem(12)} ${pxToRem(24)}`,
+    minHeight: pxToRem(36),
+    color: "#F1F5F9",
+    borderColor: "#2D3B54",
+    padding: `${pxToRem(8)} ${pxToRem(16)}`,
 
     "&:hover": {
-      opacity: 0.75,
-      backgroundColor: transparent.main,
+      backgroundColor: "rgba(255, 255, 255, 0.04)",
+      borderColor: "#3B4D6B",
     },
 
     "&:focus:not(:hover)": {
-      boxShadow: buttonBoxShadow.stateOfNotHover,
+      boxShadow: "none",
     },
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(16)} !important`,
+      fontSize: `${pxToRem(16)}`,
     },
   },
 
   small: {
-    minHeight: pxToRem(34),
-    padding: `${pxToRem(8)} ${pxToRem(32)}`,
-    fontSize: size.xs,
+    minHeight: pxToRem(32),
+    padding: `${pxToRem(6)} ${pxToRem(12)}`,
+    fontSize: "0.75rem",
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(12)} !important`,
+      fontSize: `${pxToRem(14)}`,
     },
   },
 
   large: {
-    minHeight: pxToRem(49),
-    padding: `${pxToRem(14)} ${pxToRem(64)}`,
-    fontSize: size.sm,
+    minHeight: pxToRem(42),
+    padding: `${pxToRem(10)} ${pxToRem(20)}`,
+    fontSize: "0.875rem",
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(22)} !important`,
+      fontSize: `${pxToRem(18)}`,
     },
   },
 
   primary: {
     backgroundColor: transparent.main,
     borderColor: info.main,
+    color: info.main,
 
     "&:hover": {
-      backgroundColor: transparent.main,
-    },
-
-    "&:focus:not(:hover)": {
-      boxShadow: buttonBoxShadow.stateOfNotHover,
+      backgroundColor: "rgba(56, 189, 248, 0.10)",
     },
   },
 
   secondary: {
     backgroundColor: transparent.main,
-    borderColor: secondary.main,
+    borderColor: "#2D3B54",
+    color: "#CBD5E1",
 
     "&:hover": {
-      backgroundColor: transparent.main,
-    },
-
-    "&:focus:not(:hover)": {
-      boxShadow: buttonBoxShadow.stateOfNotHover,
+      backgroundColor: "rgba(255, 255, 255, 0.04)",
     },
   },
 };

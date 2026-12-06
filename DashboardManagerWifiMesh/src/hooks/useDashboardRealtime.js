@@ -136,7 +136,11 @@ export function useDashboardRealtime() {
     connected: ctx.connected,
     nodeStats: ctx.nodeStats,
     nodes: ctx.filteredNodes || ctx.nodes,
-    gateways: ctx.gateways || [],
+    allNodes: ctx.nodes || [],
+    rootNodes: ctx.rootNodes || [],
+    rootStatus: ctx.rootStatus || null,
+    gateways: ctx.filteredGateways || ctx.gateways || [],
+    allGateways: ctx.gateways || [],
     selectedGatewayId: ctx.selectedGatewayId || "all",
     deviceInfo: ctx.deviceInfo,
     latestSensors: ctx.latestSensors,
@@ -147,6 +151,9 @@ export function useDashboardRealtime() {
     debugLogs: ctx.debugLogs,
     serverMetrics: ctx.serverMetrics,
     serverMetricsSeries: ctx.serverMetricsSeries,
+    sendMessage: ctx.sendMessage,
+    subscribeBurst: ctx.subscribeBurst,
+    nodeFreqStates: ctx.nodeFreqStates || {},
   };
   /*
   const url = getWebSocketUrl();

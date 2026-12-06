@@ -6,6 +6,7 @@
 #include "SensorRegistry_internal.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -17,7 +18,12 @@
 static const char *TAG = "SensorManager";
 
 static DataManager_t *s_data;
-static SemaphoreHandle_t s_mutex;
+/* Dual-mutex design to keep UI & button polling lock-free from blocking I2C/UART I/O:
+ * - s_io_mutex: serializes blocking driver init/read/deinit/probe/assign/reset.
+ * - s_state_mutex: microsecond-level lock for snapshots, port assignments, and port frequencies.
+ * Lock ordering rule: ALWAYS acquire s_io_mutex BEFORE s_state_mutex when both are needed. */
+static SemaphoreHandle_t s_io_mutex;
+static SemaphoreHandle_t s_state_mutex;
 static TaskHandle_t s_sample_task;
 static volatile bool s_stop_requested = false;
 static volatile sensor_manager_state_t s_sm_state = SENSOR_MANAGER_STATE_UNINITIALIZED;
@@ -106,23 +112,35 @@ static bool valid_port(PortId_t port) {
   return port >= PORT_1 && port < NUM_PORTS;
 }
 
-static bool take_manager_lock(TickType_t timeout) {
-  return s_mutex != NULL && xSemaphoreTake(s_mutex, timeout) == pdTRUE;
+static bool take_io_lock(TickType_t timeout) {
+  return s_io_mutex != NULL && xSemaphoreTake(s_io_mutex, timeout) == pdTRUE;
 }
 
-static bool take_bus_lock(const sensor_driver_t *driver) {
-  if (driver == NULL || driver->interface != COMMUNICATION_I2C ||
-      s_bus_lock == NULL) {
-    return true;
+static void give_io_lock(void) {
+  if (s_io_mutex != NULL) {
+    xSemaphoreGive(s_io_mutex);
   }
-  return s_bus_lock(SENSOR_BUS_LOCK_TIMEOUT_MS, s_bus_context);
+}
+
+static bool take_state_lock(TickType_t timeout) {
+  return s_state_mutex != NULL && xSemaphoreTake(s_state_mutex, timeout) == pdTRUE;
+}
+
+static void give_state_lock(void) {
+  if (s_state_mutex != NULL) {
+    xSemaphoreGive(s_state_mutex);
+  }
+}
+
+/* I2C bus sharing with OLED is enforced per-transaction inside i2cdev.c via i2cdev_lock_port(). */
+static bool take_bus_lock(const sensor_driver_t *driver) {
+  (void)driver;
+  return true;
 }
 
 static void give_bus_lock(const sensor_driver_t *driver, bool locked) {
-  if (locked && driver != NULL &&
-      driver->interface == COMMUNICATION_I2C && s_bus_unlock != NULL) {
-    s_bus_unlock(s_bus_context);
-  }
+  (void)driver;
+  (void)locked;
 }
 
 static bool type_assigned_locked(SensorType_t sensor_type,
@@ -235,7 +253,7 @@ static system_err_t deinitialize_driver_locked(sensor_driver_t *driver) {
 
 static void sensor_sample_task(void *parameter) {
   (void)parameter;
-  TickType_t last_yield_tick = xTaskGetTickCount();
+  int64_t next_port_read_us[NUM_PORTS] = {0};
 
   while (!s_stop_requested) {
     uint16_t freq_hz = s_sample_freq_hz;
@@ -244,43 +262,82 @@ static void sensor_sample_task(void *parameter) {
       continue;
     }
 
+    int64_t now_us = esp_timer_get_time();
     bool any_assigned = false;
+    bool any_read = false;
+    int64_t earliest_due_us = INT64_MAX;
+
     for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
       if (s_stop_requested || s_sampling_paused || s_sample_freq_hz == 0) {
         break;
       }
-      if (!take_manager_lock(pdMS_TO_TICKS(1000))) {
+
+      /* Step 1: Fast state snapshot (< 5 us) — NEVER blocks UI / button task! */
+      if (!take_state_lock(pdMS_TO_TICKS(200))) {
         continue;
       }
       SensorType_t type = s_data->selectedSensor[port];
       if (type == SENSOR_NONE) {
         s_snapshot_valid[port] = false;
-        xSemaphoreGive(s_mutex);
+        next_port_read_us[port] = 0;
+        give_state_lock();
         continue;
       }
+      give_state_lock();
+
       any_assigned = true;
 
-      sensor_driver_t *driver =
-          sensor_registry_get_driver_mutable(type);
+      /* Always honor the hardware datasheet read_freq_hz declared in SensorRegistry.c
+       * so slow sensors are never over-polled regardless of node TX send rate. */
+      sensor_driver_t *driver = sensor_registry_get_driver_mutable(type);
+      float hw_hz = (driver != NULL && driver->read_freq_hz > 0.0f)
+                        ? driver->read_freq_hz
+                        : 1.0f;
+      int64_t port_period_us =
+          (hw_hz > 0.01f) ? (int64_t)(1000000.0 / (double)hw_hz) : 1000000LL;
+
+      if (next_port_read_us[port] > 0 && now_us < next_port_read_us[port]) {
+        if (next_port_read_us[port] < earliest_due_us) {
+          earliest_due_us = next_port_read_us[port];
+        }
+        continue;
+      }
+
+      /* Step 2: Blocking hardware I/O under s_io_mutex ONLY (s_state_mutex & oled_mutex are FREE) */
+      if (!take_io_lock(pdMS_TO_TICKS(500))) {
+        continue;
+      }
       SensorData_t sample = {0};
       system_err_t result = read_driver_locked(driver, &sample);
-      if (result == MRS_OK) {
-        s_data->port_data[port] = sample;
-        s_snapshot_valid[port] = true;
-      } else {
-        ErrorCodes_PushError(s_data->error_code,
-                             DATA_MANAGER_ERROR_CAPACITY, result);
-        ESP_LOGW(TAG, "Read failed on port %d (%s): %s", (int)port + 1,
-                 sensor_type_to_name(type), system_err_to_name(result));
+      give_io_lock();
+
+      /* Step 3: Commit sample under fast s_state_mutex (< 5 us) */
+      if (take_state_lock(pdMS_TO_TICKS(200))) {
+        if (s_data->selectedSensor[port] == type) {
+          if (result == MRS_OK) {
+            s_data->port_data[port] = sample;
+            s_snapshot_valid[port] = true;
+          } else {
+            ErrorCodes_PushError(s_data->error_code,
+                                 DATA_MANAGER_ERROR_CAPACITY, result);
+            ESP_LOGW(TAG, "Read failed on port %d (%s): %s", (int)port + 1,
+                     sensor_type_to_name(type), system_err_to_name(result));
+          }
+        }
+        give_state_lock();
       }
-      xSemaphoreGive(s_mutex);
+
+      int64_t after_us = esp_timer_get_time();
+      next_port_read_us[port] = after_us + port_period_us;
+      if (next_port_read_us[port] < earliest_due_us) {
+        earliest_due_us = next_port_read_us[port];
+      }
+      any_read = true;
 
       if (result == MRS_OK && s_sample_cb != NULL) {
         s_sample_cb(port, type, &sample, s_sample_cb_context);
       }
-      if (freq_hz <= 10U) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-      }
+      vTaskDelay(pdMS_TO_TICKS(10));
     }
 
     if (!any_assigned) {
@@ -288,32 +345,27 @@ static void sensor_sample_task(void *parameter) {
       continue;
     }
 
-    uint16_t cur_freq = s_sample_freq_hz;
-    if (s_sampling_paused || cur_freq == 0) {
+    if (s_sampling_paused || s_sample_freq_hz == 0) {
       vTaskDelay(pdMS_TO_TICKS(50));
       continue;
     }
 
-    uint32_t interval_ms = 1000U / (uint32_t)cur_freq;
-    if (interval_ms >= 50U) {
-      for (uint32_t ms = 0; ms < interval_ms && !s_stop_requested &&
-                            !s_sampling_paused && s_sample_freq_hz == cur_freq;
-           ms += 50U) {
-        uint32_t step = (interval_ms - ms < 50U) ? (interval_ms - ms) : 50U;
-        vTaskDelay(pdMS_TO_TICKS(step));
+    uint32_t interval_ms = 50U;
+    if (earliest_due_us != INT64_MAX) {
+      int64_t rem_us = earliest_due_us - esp_timer_get_time();
+      if (rem_us <= 0) {
+        interval_ms = any_read ? 10U : 20U;
+      } else {
+        interval_ms = (uint32_t)(rem_us / 1000LL);
+        if (interval_ms < 10U) interval_ms = 10U;
+        if (interval_ms > 5000U) interval_ms = 5000U;
       }
-    } else if (interval_ms >= 10U) {
-      vTaskDelay(pdMS_TO_TICKS(interval_ms));
-    } else {
-      uint32_t period_us = 1000000U / (uint32_t)cur_freq;
-      if (period_us > 200U) {
-        esp_rom_delay_us(period_us);
-      }
-      TickType_t now = xTaskGetTickCount();
-      if ((now - last_yield_tick) >= 1) {
-        vTaskDelay(1);
-        last_yield_tick = xTaskGetTickCount();
-      }
+    }
+    for (uint32_t ms = 0; ms < interval_ms && !s_stop_requested &&
+                          !s_sampling_paused && s_sample_freq_hz != 0;
+         ms += 50U) {
+      uint32_t step = (interval_ms - ms < 50U) ? (interval_ms - ms) : 50U;
+      vTaskDelay(pdMS_TO_TICKS(step));
     }
   }
 
@@ -349,15 +401,26 @@ system_err_t SensorManager_Init(DataManager_t *data) {
     return s_data == data ? MRS_OK : MRS_ERR_CORE_ALREADY_INIT;
   }
 
-  s_mutex = xSemaphoreCreateMutex();
-  if (s_mutex == NULL) {
+  s_io_mutex = xSemaphoreCreateMutex();
+  s_state_mutex = xSemaphoreCreateMutex();
+  if (s_io_mutex == NULL || s_state_mutex == NULL) {
+    if (s_io_mutex != NULL) {
+      vSemaphoreDelete(s_io_mutex);
+      s_io_mutex = NULL;
+    }
+    if (s_state_mutex != NULL) {
+      vSemaphoreDelete(s_state_mutex);
+      s_state_mutex = NULL;
+    }
     return MRS_ERR_CORE_OUT_OF_MEMORY;
   }
 
   s_sample_task_stopped_sem = xSemaphoreCreateBinary();
   if (s_sample_task_stopped_sem == NULL) {
-    vSemaphoreDelete(s_mutex);
-    s_mutex = NULL;
+    vSemaphoreDelete(s_io_mutex);
+    vSemaphoreDelete(s_state_mutex);
+    s_io_mutex = NULL;
+    s_state_mutex = NULL;
     return MRS_ERR_CORE_OUT_OF_MEMORY;
   }
 
@@ -374,7 +437,7 @@ system_err_t SensorManager_Init(DataManager_t *data) {
 }
 
 system_err_t SensorManager_Start(void) {
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
   if (s_sm_state == SENSOR_MANAGER_STATE_RUNNING && s_sample_task != NULL) {
@@ -417,7 +480,7 @@ system_err_t SensorManager_Stop(void) {
 }
 
 system_err_t SensorManager_Deinit(void) {
-  if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED && s_data == NULL && s_mutex == NULL) {
+  if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED && s_data == NULL && s_io_mutex == NULL && s_state_mutex == NULL) {
     return MRS_OK;
   }
   if (s_sm_state == SENSOR_MANAGER_STATE_STOPPING) {
@@ -444,9 +507,14 @@ system_err_t SensorManager_Deinit(void) {
     s_sample_task_stopped_sem = NULL;
     vSemaphoreDelete(sem);
   }
-  if (s_mutex != NULL) {
-    SemaphoreHandle_t mutex = s_mutex;
-    s_mutex = NULL;
+  if (s_io_mutex != NULL) {
+    SemaphoreHandle_t mutex = s_io_mutex;
+    s_io_mutex = NULL;
+    vSemaphoreDelete(mutex);
+  }
+  if (s_state_mutex != NULL) {
+    SemaphoreHandle_t mutex = s_state_mutex;
+    s_state_mutex = NULL;
     vSemaphoreDelete(mutex);
   }
   s_data = NULL;
@@ -460,6 +528,8 @@ void SensorManager_SetBusGuard(sensor_manager_bus_lock_fn lock_fn,
   s_bus_lock = lock_fn;
   s_bus_unlock = unlock_fn;
   s_bus_context = context;
+  /* Shared I2C0 hardware serialization is handled directly by i2cdev port lock
+   * (locked around each ~0.2ms sensor transfer and around ssd1306_refresh_gram). */
 }
 
 static system_err_t assign_sensor_locked(PortId_t port,
@@ -529,10 +599,13 @@ static system_err_t assign_sensor_locked(PortId_t port,
       s_sensor_active_uart_lease = new_uart_lease;
     }
 
-    // Phase 6: Commit DataManager
-    s_data->selectedSensor[port] = sensor_type;
-    s_data->objectInfo.selectedSensorName[port] = driver->name;
-    s_snapshot_valid[port] = false;
+    // Phase 6: Commit DataManager under fast s_state_mutex
+    if (take_state_lock(pdMS_TO_TICKS(500))) {
+      s_data->selectedSensor[port] = sensor_type;
+      s_data->objectInfo.selectedSensorName[port] = driver->name;
+      s_snapshot_valid[port] = false;
+      give_state_lock();
+    }
   } else {
     // Activation failed: Rollback
     (void)deinitialize_driver_locked(driver);
@@ -554,10 +627,13 @@ static system_err_t assign_sensor_locked(PortId_t port,
         ESP_LOGE(TAG, "Failed to restore %s on port %d: %s. Rolling back to SENSOR_NONE.",
                  sensor_type_to_name(previous_type), (int)port + 1,
                  system_err_to_name(restore_result));
-        s_data->selectedSensor[port] = SENSOR_NONE;
-        s_data->objectInfo.selectedSensorName[port] = sensor_type_to_name(SENSOR_NONE);
-        memset(&s_data->port_data[port], 0, sizeof(s_data->port_data[port]));
-        s_snapshot_valid[port] = false;
+        if (take_state_lock(pdMS_TO_TICKS(500))) {
+          s_data->selectedSensor[port] = SENSOR_NONE;
+          s_data->objectInfo.selectedSensorName[port] = sensor_type_to_name(SENSOR_NONE);
+          memset(&s_data->port_data[port], 0, sizeof(s_data->port_data[port]));
+          s_snapshot_valid[port] = false;
+          give_state_lock();
+        }
         if (previous->interface == COMMUNICATION_UART) {
           release_sensor_uart_lease_locked(&s_sensor_active_uart_lease);
         }
@@ -572,7 +648,7 @@ system_err_t SensorManager_AssignSensor(PortId_t port,
                                         SensorType_t sensor_type) {
   if (s_sm_state == SENSOR_MANAGER_STATE_STOPPING) return MRS_ERR_CORE_INVALID_STATE;
   if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED) return MRS_ERR_CORE_NOT_INITIALIZED;
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
   if (!valid_port(port)) {
@@ -582,12 +658,12 @@ system_err_t SensorManager_AssignSensor(PortId_t port,
   if (driver == NULL) {
     return MRS_ERR_SENSORS_NOT_FOUND;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(2000))) {
+  if (!take_io_lock(pdMS_TO_TICKS(2000))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
   system_err_t result = assign_sensor_locked(port, sensor_type, driver);
-  xSemaphoreGive(s_mutex);
+  give_io_lock();
   if (result != MRS_OK) {
     ErrorCodes_PushError(s_data->error_code, DATA_MANAGER_ERROR_CAPACITY,
                          result);
@@ -599,7 +675,7 @@ system_err_t SensorManager_AssignFirstAvailable(SensorType_t sensor_type,
                                                 PortId_t *out_port) {
   if (s_sm_state == SENSOR_MANAGER_STATE_STOPPING) return MRS_ERR_CORE_INVALID_STATE;
   if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED) return MRS_ERR_CORE_NOT_INITIALIZED;
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
   if (out_port == NULL) {
@@ -609,7 +685,7 @@ system_err_t SensorManager_AssignFirstAvailable(SensorType_t sensor_type,
   if (driver == NULL) {
     return MRS_ERR_SENSORS_NOT_FOUND;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(2000))) {
+  if (!take_io_lock(pdMS_TO_TICKS(2000))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -629,7 +705,7 @@ system_err_t SensorManager_AssignFirstAvailable(SensorType_t sensor_type,
     }
   }
 
-  xSemaphoreGive(s_mutex);
+  give_io_lock();
   if (result != MRS_OK) {
     ErrorCodes_PushError(s_data->error_code, DATA_MANAGER_ERROR_CAPACITY,
                          result);
@@ -638,10 +714,10 @@ system_err_t SensorManager_AssignFirstAvailable(SensorType_t sensor_type,
 }
 
 static system_err_t reset_all_internal(void) {
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(2000))) {
+  if (!take_io_lock(pdMS_TO_TICKS(2000))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -658,28 +734,31 @@ static system_err_t reset_all_internal(void) {
   }
 
   // Only clear ports whose driver was successfully deinitialized
-  for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
-    SensorType_t ptype = s_data->selectedSensor[port];
-    if (ptype == SENSOR_NONE) {
-      continue;
+  if (take_state_lock(pdMS_TO_TICKS(500))) {
+    for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
+      SensorType_t ptype = s_data->selectedSensor[port];
+      if (ptype == SENSOR_NONE) {
+        continue;
+      }
+      sensor_driver_t *driver = sensor_registry_get_driver_mutable(ptype);
+      if (driver == NULL || !driver->is_init) {
+        s_data->selectedSensor[port] = SENSOR_NONE;
+        s_data->objectInfo.selectedSensorName[port] = sensor_type_to_name(SENSOR_NONE);
+        memset(&s_data->port_data[port], 0, sizeof(s_data->port_data[port]));
+        s_snapshot_valid[port] = false;
+      } else {
+        ESP_LOGW(TAG, "ResetAll: Driver for port %d (%s) failed to deinit; preserving metadata",
+                 (int)port + 1, sensor_type_to_name(ptype));
+      }
     }
-    sensor_driver_t *driver = sensor_registry_get_driver_mutable(ptype);
-    if (driver == NULL || !driver->is_init) {
-      s_data->selectedSensor[port] = SENSOR_NONE;
-      s_data->objectInfo.selectedSensorName[port] = sensor_type_to_name(SENSOR_NONE);
-      memset(&s_data->port_data[port], 0, sizeof(s_data->port_data[port]));
-      s_snapshot_valid[port] = false;
-    } else {
-      ESP_LOGW(TAG, "ResetAll: Driver for port %d (%s) failed to deinit; preserving metadata",
-               (int)port + 1, sensor_type_to_name(ptype));
-    }
+    give_state_lock();
   }
 
   if (!any_uart_sensor_assigned_locked()) {
     release_sensor_uart_lease_locked(&s_sensor_active_uart_lease);
   }
 
-  xSemaphoreGive(s_mutex);
+  give_io_lock();
   return first_deinit_err;
 }
 
@@ -696,10 +775,10 @@ system_err_t SensorManager_GetPortSnapshot(PortId_t port,
   if (!valid_port(port) || out_snapshot == NULL) {
     return MRS_ERR_CORE_INVALID_PARAM;
   }
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (!take_state_lock(pdMS_TO_TICKS(200))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -714,7 +793,7 @@ system_err_t SensorManager_GetPortSnapshot(PortId_t port,
     memset(&out_snapshot->data, 0, sizeof(out_snapshot->data));
   }
 
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return MRS_OK;
 }
 
@@ -726,10 +805,10 @@ system_err_t SensorManager_GetAllPortSnapshots(
   if (out_snapshots == NULL || max_snapshots == 0) {
     return MRS_ERR_CORE_INVALID_PARAM;
   }
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (!take_state_lock(pdMS_TO_TICKS(200))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -751,7 +830,7 @@ system_err_t SensorManager_GetAllPortSnapshots(
     *out_count = count;
   }
 
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return MRS_OK;
 }
 
@@ -763,14 +842,14 @@ system_err_t SensorManager_GetAssignedSensor(PortId_t port,
   if (!valid_port(port)) {
     return MRS_ERR_DATAMANAGER_INVALID_PORT;
   }
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(500))) {
+  if (!take_state_lock(pdMS_TO_TICKS(100))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
   *out_sensor_type = s_data->selectedSensor[port];
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return MRS_OK;
 }
 
@@ -780,10 +859,10 @@ system_err_t SensorManager_GetSnapshot(PortId_t port,
   if (!valid_port(port) || out_sensor_type == NULL || out_data == NULL) {
     return MRS_ERR_CORE_INVALID_PARAM;
   }
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_state_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (!take_state_lock(pdMS_TO_TICKS(200))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -799,7 +878,7 @@ system_err_t SensorManager_GetSnapshot(PortId_t port,
     *out_data = s_data->port_data[port];
   }
 
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return result;
 }
 
@@ -807,14 +886,14 @@ system_err_t SensorManager_ProbeSensor(SensorType_t sensor_type,
                                        SensorData_t *out_sample) {
   if (s_sm_state == SENSOR_MANAGER_STATE_STOPPING) return MRS_ERR_CORE_INVALID_STATE;
   if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED) return MRS_ERR_CORE_NOT_INITIALIZED;
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
   sensor_driver_t *driver = sensor_registry_get_driver_mutable(sensor_type);
   if (driver == NULL) {
     return MRS_ERR_SENSORS_NOT_FOUND;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(3000))) {
+  if (!take_io_lock(pdMS_TO_TICKS(3000))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -838,7 +917,7 @@ system_err_t SensorManager_ProbeSensor(SensorType_t sensor_type,
       esp_log_level_set("bmp280", prev_bmp);
       esp_log_level_set("MHZ14a", prev_mhz);
       esp_log_level_set("PMS7003", prev_pms);
-      xSemaphoreGive(s_mutex);
+      give_io_lock();
       return acq_err;
     }
   }
@@ -866,7 +945,7 @@ system_err_t SensorManager_ProbeSensor(SensorType_t sensor_type,
   esp_log_level_set("MHZ14a", prev_mhz);
   esp_log_level_set("PMS7003", prev_pms);
 
-  xSemaphoreGive(s_mutex);
+  give_io_lock();
   return result;
 }
 
@@ -874,14 +953,14 @@ system_err_t SensorManager_ReleaseSensorIfUnassigned(
     SensorType_t sensor_type) {
   if (s_sm_state == SENSOR_MANAGER_STATE_STOPPING) return MRS_ERR_CORE_INVALID_STATE;
   if (s_sm_state == SENSOR_MANAGER_STATE_UNINITIALIZED) return MRS_ERR_CORE_NOT_INITIALIZED;
-  if (s_data == NULL || s_mutex == NULL) {
+  if (s_data == NULL || s_io_mutex == NULL) {
     return MRS_ERR_CORE_NOT_INITIALIZED;
   }
   sensor_driver_t *driver = sensor_registry_get_driver_mutable(sensor_type);
   if (driver == NULL) {
     return MRS_ERR_SENSORS_NOT_FOUND;
   }
-  if (!take_manager_lock(pdMS_TO_TICKS(2000))) {
+  if (!take_io_lock(pdMS_TO_TICKS(2000))) {
     return MRS_ERR_CORE_TIMEOUT;
   }
 
@@ -893,30 +972,30 @@ system_err_t SensorManager_ReleaseSensorIfUnassigned(
     }
   }
 
-  xSemaphoreGive(s_mutex);
+  give_io_lock();
   return MRS_OK;
 }
 
 bool SensorManager_IsSensorAssigned(SensorType_t sensor_type) {
-  if (s_data == NULL || !take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (s_data == NULL || !take_state_lock(pdMS_TO_TICKS(200))) {
     return false;
   }
   bool assigned = type_assigned_locked(sensor_type, PORT_NONE);
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return assigned;
 }
 
 bool SensorManager_IsInterfaceAssigned(TypeCommunication_t interface) {
-  if (s_data == NULL || !take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (s_data == NULL || !take_state_lock(pdMS_TO_TICKS(200))) {
     return false;
   }
   bool assigned = interface_assigned_locked(interface, PORT_NONE);
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return assigned;
 }
 
 bool SensorManager_HasEmptyPort(void) {
-  if (s_data == NULL || !take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (s_data == NULL || !take_state_lock(pdMS_TO_TICKS(200))) {
     return false;
   }
   bool has_empty = false;
@@ -926,12 +1005,12 @@ bool SensorManager_HasEmptyPort(void) {
       break;
     }
   }
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return has_empty;
 }
 
 size_t SensorManager_GetAvailablePortCount(void) {
-  if (s_data == NULL || !take_manager_lock(pdMS_TO_TICKS(1500))) {
+  if (s_data == NULL || !take_state_lock(pdMS_TO_TICKS(200))) {
     return 0;
   }
   size_t count = 0;
@@ -940,6 +1019,6 @@ size_t SensorManager_GetAvailablePortCount(void) {
       count++;
     }
   }
-  xSemaphoreGive(s_mutex);
+  give_state_lock();
   return count;
 }

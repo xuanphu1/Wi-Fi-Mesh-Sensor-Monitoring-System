@@ -6,6 +6,7 @@
 #include "FOTAManager.h"
 #include "SD_Card.h"
 #include "SystemMonitor.h"
+#include "stress_monitor.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -111,7 +112,12 @@ static void system_monitor_task(void *arg) {
 #endif
 
   while (1) {
-    if (fota_is_running()) {
+    /*
+     * Tạm dừng uxTaskGetSystemState() (giữ xKernelLock trên cả 2 Core) + SD/ADC
+     * khi đang FOTA hoặc đang nhận stream tốc độ cao (>10Hz) để tránh
+     * chặn ngắt UART2 RX trên Core 1 gây UART_FIFO_OVF định kỳ mỗi 1 giây.
+     */
+    if (fota_is_running() || stress_monitor_is_highrate_active()) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }

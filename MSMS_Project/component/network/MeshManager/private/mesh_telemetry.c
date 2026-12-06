@@ -111,6 +111,11 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
   }
   int is_charging = data->objectInfo.batteryInfo.is_charging ? 1 : 0;
 
+  int mesh_level = esp_mesh_lite_get_level();
+  if (mesh_level <= 0 && MeshManager_IsRoot()) {
+    mesh_level = 1;
+  }
+
   size_t offset = 0;
   if (!append_format(buffer, capacity, &offset,
                      "{\"v\":%d,\"seq\":%" PRIu32
@@ -118,7 +123,7 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
                      "\"ver\":\"%u.%u.%u\","
                      "\"b\":%u,\"c\":%d,\"err\":[",
                      MESH_TELEMETRY_JSON_SCHEMA, sequence,
-                     esp_mesh_lite_get_level(), mac_string, timestamp,
+                     mesh_level, mac_string, timestamp,
                      (unsigned)data->version[0], (unsigned)data->version[1],
                      (unsigned)data->version[2],
                      (unsigned)bat_percent, is_charging)) {
@@ -151,7 +156,7 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
       if (!entries[i].valid) {
         continue;
       }
-      if (!cached_updated && entries[i].field_count > 0) {
+      if (entries[i].field_count > 0) {
         mesh_highrate_update_cached_sensor((uint8_t)(entries[i].port + 1),
                                            entries[i].values[0], true);
         cached_updated = true;
@@ -182,6 +187,216 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
     return -1;
   }
   return (int)offset;
+}
+
+static inline void tel_write_u16_le(uint8_t *dst, uint16_t v) {
+  dst[0] = (uint8_t)(v & 0xFFU);
+  dst[1] = (uint8_t)((v >> 8) & 0xFFU);
+}
+
+static inline void tel_write_u32_le(uint8_t *dst, uint32_t v) {
+  dst[0] = (uint8_t)(v & 0xFFU);
+  dst[1] = (uint8_t)((v >> 8) & 0xFFU);
+  dst[2] = (uint8_t)((v >> 16) & 0xFFU);
+  dst[3] = (uint8_t)((v >> 24) & 0xFFU);
+}
+
+static inline void tel_write_f32_le(uint8_t *dst, float f) {
+  uint32_t bits = 0;
+  memcpy(&bits, &f, sizeof(bits));
+  tel_write_u32_le(dst, bits);
+}
+
+int mesh_telemetry_build_binary(uint8_t *buffer, size_t capacity,
+                                DataManager_t *data, uint32_t sequence) {
+  if (buffer == NULL || data == NULL || capacity < (MESH_BIN_V2_HDR_LEN + 6U)) {
+    return -1;
+  }
+
+  uint8_t mac[6] = {0};
+  (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
+
+  uint8_t bat_percent = data->objectInfo.batteryInfo.levelPercent;
+  if (bat_percent > 100U) {
+    bat_percent = 100U;
+  }
+  uint32_t epoch_s = TimeManager_GetEpochTime();
+  if (epoch_s == 0) {
+    time_t now = time(NULL);
+    if (now >= 1577836800) {
+      epoch_s = (uint32_t)now;
+    }
+  }
+  uint8_t flags = 0;
+  if (data->objectInfo.batteryInfo.is_charging) {
+    flags |= 0x01U;
+  }
+  if (epoch_s >= 1577836800U) {
+    flags |= 0x02U;
+  }
+
+  int mesh_level = esp_mesh_lite_get_level();
+  if (mesh_level <= 0 && MeshManager_IsRoot()) {
+    mesh_level = 1;
+  }
+  if (mesh_level < 0) {
+    mesh_level = 0;
+  } else if (mesh_level > 255) {
+    mesh_level = 255;
+  }
+
+  uint16_t errors[8];
+  uint8_t err_count = 0;
+  for (size_t i = 0; i < DATA_MANAGER_ERROR_CAPACITY && err_count < 8U; i++) {
+    if (data->error_code[i] != MRS_OK) {
+      errors[err_count++] = data->error_code[i];
+    }
+  }
+
+  mesh_telemetry_port_entry_t entries[NUM_PORTS];
+  size_t entry_count = 0;
+  uint8_t valid_ports = 0;
+  bool cached_updated = false;
+  if (MeshManager_GetTelemetryEntries(entries, NUM_PORTS, &entry_count)) {
+    for (size_t i = 0; i < entry_count; i++) {
+      if (!entries[i].valid) {
+        continue;
+      }
+      if (entries[i].field_count > 0) {
+        mesh_highrate_update_cached_sensor((uint8_t)(entries[i].port + 1),
+                                           entries[i].values[0], true);
+        cached_updated = true;
+      }
+      valid_ports++;
+    }
+  }
+  if (!cached_updated) {
+    mesh_highrate_update_cached_sensor(0, 0.0f, false);
+  }
+
+  size_t payload_len = MESH_BIN_V2_HDR_LEN + (size_t)err_count * 2U;
+  for (size_t i = 0; i < entry_count; i++) {
+    if (!entries[i].valid) {
+      continue;
+    }
+    uint8_t fc = entries[i].field_count > 5U ? 5U : entries[i].field_count;
+    payload_len += 3U + (size_t)fc * 4U;
+  }
+
+  size_t total_len = 4U + payload_len + 2U;
+  if (total_len > capacity || payload_len > 0xFFFFU) {
+    return -1;
+  }
+
+  buffer[0] = MESH_BIN_SYNC0;
+  buffer[1] = MESH_BIN_SYNC1;
+  tel_write_u16_le(buffer + 2, (uint16_t)payload_len);
+
+  uint8_t *p = buffer + 4;
+  p[0] = MESH_BIN_VER_TELEMETRY;
+  p[1] = flags;
+  p[2] = (uint8_t)mesh_level;
+  p[3] = bat_percent;
+  memcpy(p + 4, mac, 6);
+  p[10] = data->version[0];
+  p[11] = data->version[1];
+  p[12] = data->version[2];
+  p[13] = err_count;
+  tel_write_u32_le(p + 14, sequence);
+  tel_write_u32_le(p + 18, epoch_s);
+  p[22] = valid_ports;
+  p[23] = 0;
+
+  size_t off = MESH_BIN_V2_HDR_LEN;
+  for (uint8_t i = 0; i < err_count; i++) {
+    tel_write_u16_le(p + off, errors[i]);
+    off += 2U;
+  }
+
+  for (size_t i = 0; i < entry_count; i++) {
+    if (!entries[i].valid) {
+      continue;
+    }
+    uint8_t fc = entries[i].field_count > 5U ? 5U : entries[i].field_count;
+    p[off++] = (uint8_t)(entries[i].port + 1);
+    p[off++] = (uint8_t)entries[i].type;
+    p[off++] = fc;
+    for (uint8_t f = 0; f < fc; f++) {
+      tel_write_f32_le(p + off, entries[i].values[f]);
+      off += 4U;
+    }
+  }
+
+  uint16_t crc = mesh_highrate_crc16(buffer, 4U + payload_len);
+  tel_write_u16_le(buffer + 4U + payload_len, crc);
+  return (int)total_len;
+}
+
+int mesh_telemetry_build_root_status_binary(
+    uint8_t *buffer, size_t capacity, DataManager_t *data, uint8_t wifi_channel,
+    uint8_t connected_nodes, uint8_t uart_queue_used, uint8_t uart_queue_total,
+    uint32_t uptime_s, uint32_t rx_frames, uint32_t queued_frames,
+    uint32_t dropped_frames, uint32_t free_heap_kb) {
+  if (buffer == NULL || data == NULL || capacity < (MESH_BIN_V3_HDR_LEN + 6U)) {
+    return -1;
+  }
+
+  uint8_t mac[6] = {0};
+  (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
+
+  uint8_t bat_percent = data->objectInfo.batteryInfo.levelPercent;
+  if (bat_percent > 100U) {
+    bat_percent = 100U;
+  }
+  uint8_t flags = data->objectInfo.batteryInfo.is_charging ? 0x01U : 0x00U;
+
+  uint16_t errors[8];
+  uint8_t err_count = 0;
+  for (size_t i = 0; i < DATA_MANAGER_ERROR_CAPACITY && err_count < 8U; i++) {
+    if (data->error_code[i] != MRS_OK) {
+      errors[err_count++] = data->error_code[i];
+    }
+  }
+
+  size_t payload_len = MESH_BIN_V3_HDR_LEN + (size_t)err_count * 2U;
+  size_t total_len = 4U + payload_len + 2U;
+  if (total_len > capacity) {
+    return -1;
+  }
+
+  buffer[0] = MESH_BIN_SYNC0;
+  buffer[1] = MESH_BIN_SYNC1;
+  tel_write_u16_le(buffer + 2, (uint16_t)payload_len);
+
+  uint8_t *p = buffer + 4;
+  p[0] = MESH_BIN_VER_ROOT_STATUS;
+  p[1] = flags;
+  p[2] = wifi_channel;
+  p[3] = bat_percent;
+  memcpy(p + 4, mac, 6);
+  p[10] = data->version[0];
+  p[11] = data->version[1];
+  p[12] = data->version[2];
+  p[13] = err_count;
+  p[14] = connected_nodes;
+  p[15] = uart_queue_used;
+  p[16] = uart_queue_total;
+  p[17] = 0;
+  tel_write_u32_le(p + 18, uptime_s);
+  tel_write_u32_le(p + 22, rx_frames);
+  tel_write_u32_le(p + 26, queued_frames);
+  tel_write_u32_le(p + 30, dropped_frames);
+  tel_write_u32_le(p + 34, free_heap_kb);
+
+  size_t off = MESH_BIN_V3_HDR_LEN;
+  for (uint8_t i = 0; i < err_count; i++) {
+    tel_write_u16_le(p + off, errors[i]);
+    off += 2U;
+  }
+
+  uint16_t crc = mesh_highrate_crc16(buffer, 4U + payload_len);
+  tel_write_u16_le(buffer + 4U + payload_len, crc);
+  return (int)total_len;
 }
 
 void mesh_telemetry_extract_origin(const uint8_t *frame, size_t length,

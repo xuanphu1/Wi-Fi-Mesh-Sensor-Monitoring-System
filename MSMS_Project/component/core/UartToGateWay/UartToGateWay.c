@@ -5,6 +5,7 @@
 #include "MeshManager.h"
 #include "PinManager.h"
 #include "ProcessingDataMesh.h"
+#include "SensorRegistry.h"
 #include "TimeManager.h"
 #include "UartResourceManager.h"
 #include "cJSON.h"
@@ -143,6 +144,9 @@ static void handle_gateway_line(char *line) {
         s_last_connected_tick = xTaskGetTickCount();
         cJSON *ts_item = cJSON_GetObjectItem(root, "timestamp");
         cJSON *time_item = cJSON_GetObjectItem(root, "time");
+        if (time_item == NULL) {
+          time_item = cJSON_GetObjectItem(root, "datetime");
+        }
         uint32_t timestamp = (ts_item != NULL && cJSON_IsNumber(ts_item))
                                  ? (uint32_t)ts_item->valuedouble
                                  : 0;
@@ -199,6 +203,58 @@ static void handle_gateway_line(char *line) {
         (void)MeshManager_BroadcastCommand(line, len);
         cJSON_Delete(root);
         return;
+      } else if (type_item != NULL && cJSON_IsString(type_item) &&
+                 (strcmp(type_item->valuestring, "node_power_cmd") == 0 ||
+                  strcmp(type_item->valuestring, "node_actuator_cmd") == 0)) {
+        s_last_connected_tick = xTaskGetTickCount();
+        ESP_LOGI(TAG_UART_GATEWAY, "Handling/forwarding %s: %s",
+                 type_item->valuestring, line);
+        (void)MeshManager_HandleControlCommand(s_data, line, len);
+        (void)MeshManager_BroadcastCommand(line, len);
+        cJSON_Delete(root);
+        return;
+      } else if (type_item != NULL && cJSON_IsString(type_item) &&
+                 strcmp(type_item->valuestring, "sensor_schema_query") == 0) {
+        s_last_connected_tick = xTaskGetTickCount();
+        cJSON *st_item = cJSON_GetObjectItem(root, "sensor_type");
+        int req_type =
+            (st_item != NULL && cJSON_IsNumber(st_item)) ? st_item->valueint : -1;
+        char resp[512];
+        if (req_type >= 0) {
+          int resp_len = sensor_registry_build_schema_json(
+              (SensorType_t)req_type, resp, sizeof(resp) - 1U);
+          if (resp_len > 0 && (size_t)resp_len < (sizeof(resp) - 1U)) {
+            resp[resp_len] = '\n';
+            (void)UartToGateWay_Send(resp, (size_t)resp_len + 1U);
+            ESP_LOGI(TAG_UART_GATEWAY,
+                     "Replied sensor_schema_info for sensor_type=%d (%d bytes)",
+                     req_type, resp_len);
+          } else {
+            ESP_LOGI(TAG_UART_GATEWAY,
+                     "sensor_type=%d not in Root registry -> broadcasting query to Mesh Nodes",
+                     req_type);
+            (void)MeshManager_BroadcastCommand(line, len);
+          }
+        } else {
+          size_t count = sensor_registry_get_count();
+          for (size_t i = 0; i < count; i++) {
+            sensor_descriptor_t desc;
+            if (!sensor_registry_get_descriptor_at(i, &desc)) {
+              continue;
+            }
+            int resp_len = sensor_registry_build_schema_json(
+                desc.type, resp, sizeof(resp) - 1U);
+            if (resp_len > 0 && (size_t)resp_len < (sizeof(resp) - 1U)) {
+              resp[resp_len] = '\n';
+              (void)UartToGateWay_Send(resp, (size_t)resp_len + 1U);
+            }
+          }
+          ESP_LOGI(TAG_UART_GATEWAY,
+                   "Replied full sensor_schema_info catalog (%u sensors)",
+                   (unsigned)count);
+        }
+        cJSON_Delete(root);
+        return;
       }
       cJSON_Delete(root);
     }
@@ -212,7 +268,17 @@ static bool uart_gateway_send_mesh_msg(const mesh_gateway_frame_t *msg) {
     return false;
   }
 
-  char tx_buffer[1450];
+  /* Unified MSBIN binary frame (v1/v2/v3, starts with 0xAA 0x55): send exact raw bytes without '\n' */
+  if (msg->len >= 6U && msg->data[0] == 0xAAU && msg->data[1] == 0x55U) {
+    int sent = UartToGateWay_Send((const char *)msg->data, msg->len);
+    if (sent > 0) {
+      s_uart_gateway_sent_frames++;
+      s_uart_gateway_sent_bytes += (uint32_t)sent;
+    }
+    return true;
+  }
+
+  static char tx_buffer[1024];
   int sent = 0;
   ESP_LOGD(TAG_UART_GATEWAY, "UART TX payload: %.*s", (int)msg->len, msg->data);
 
@@ -221,7 +287,7 @@ static bool uart_gateway_send_mesh_msg(const mesh_gateway_frame_t *msg) {
     tx_buffer[msg->len] = '\n';
     sent = UartToGateWay_Send(tx_buffer, msg->len + 1U);
   } else {
-    sent = UartToGateWay_Send(msg->data, msg->len);
+    sent = UartToGateWay_Send((const char *)msg->data, msg->len);
     int newline_sent = UartToGateWay_Send("\n", 1);
     if (newline_sent > 0) {
       sent += newline_sent;

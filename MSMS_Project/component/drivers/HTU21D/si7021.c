@@ -45,7 +45,9 @@
 
 static const char *TAG = "si7021";
 
-#define DELAY_MS 100  // fixed delay (100 ms for SHT20)
+#define DELAY_MS 100       // reset delay
+#define DELAY_TEMP_MS 55   // HTU21D/Si7021 14-bit temp max conversion = 50 ms
+#define DELAY_RH_MS   30   // HTU21D 12-bit RH max = 16 ms (Si7021 = 22.8 ms)
 
 #define CMD_MEAS_RH_HOLD     0xe5 // not used, can't stretch clock
 #define CMD_MEAS_RH_NOHOLD   0xf5
@@ -89,16 +91,16 @@ static bool check_crc(uint16_t value, uint8_t crc)
     return !row;
 }
 
-static esp_err_t measure(i2c_dev_t *dev, uint8_t cmd, uint16_t *raw)
+static esp_err_t measure(i2c_dev_t *dev, uint8_t cmd, uint32_t wait_ms, uint16_t *raw)
 {
     I2C_DEV_TAKE_MUTEX(dev);
-    // write command
+    // write command (bus guard locked only for ~0.15ms I2C transfer inside i2c_dev_write)
     I2C_DEV_CHECK(dev, i2c_dev_write(dev, NULL, 0, &cmd, 1));
 
-    // wait
-    vTaskDelay(DELAY_MS / portTICK_PERIOD_MS);
+    // wait in No-Hold Master mode — I2C bus & OLED are completely free during conversion
+    vTaskDelay(pdMS_TO_TICKS(wait_ms));
 
-    // read data
+    // read data (bus guard locked only for ~0.2ms I2C transfer inside i2c_dev_read)
     uint8_t buf[3];
     I2C_DEV_CHECK(dev, i2c_dev_read(dev, NULL, 0, buf, 3));
     I2C_DEV_GIVE_MUTEX(dev);
@@ -124,6 +126,8 @@ esp_err_t si7021_init_desc(i2c_dev_t *dev, i2c_port_t port, gpio_num_t sda_gpio,
     dev->addr = SI7021_I2C_ADDR;
     dev->cfg.sda_io_num = sda_gpio;
     dev->cfg.scl_io_num = scl_gpio;
+    dev->cfg.sda_pullup_en = GPIO_PULLUP_ENABLE;
+    dev->cfg.scl_pullup_en = GPIO_PULLUP_ENABLE;
 #if HELPER_TARGET_IS_ESP32
     dev->cfg.master.clk_speed = I2C_FREQ_HZ;
 #endif
@@ -243,7 +247,7 @@ esp_err_t si7021_measure_temperature(i2c_dev_t *dev, float *t)
     CHECK_ARG(dev && t);
 
     uint16_t raw;
-    CHECK(measure(dev, CMD_MEAS_T_NOHOLD, &raw));
+    CHECK(measure(dev, CMD_MEAS_T_NOHOLD, DELAY_TEMP_MS, &raw));
     *t = raw * 175.72 / 65536 - 46.85;
 
     return ESP_OK;
@@ -254,7 +258,7 @@ esp_err_t si7021_measure_humidity(i2c_dev_t *dev, float *rh)
     CHECK_ARG(dev && rh);
 
     uint16_t raw;
-    CHECK(measure(dev, CMD_MEAS_RH_NOHOLD, &raw));
+    CHECK(measure(dev, CMD_MEAS_RH_NOHOLD, DELAY_RH_MS, &raw));
     *rh = raw * 125.0 / 65536 - 6;
 
     return ESP_OK;

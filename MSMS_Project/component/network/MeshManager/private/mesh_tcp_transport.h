@@ -50,6 +50,7 @@ typedef struct {
   uint32_t reconnect_backoff_ms;
   TickType_t next_connect_tick;
   TickType_t next_send_tick;
+  TickType_t next_root_telemetry_tick;
 
   mesh_gateway_stats_t counters;
   mesh_gateway_stats_t last_stats;
@@ -73,6 +74,10 @@ esp_err_t mesh_tcp_transport_send_node_frame(mesh_tcp_transport_t *transport,
                                              const uint8_t *data,
                                              size_t length);
 void mesh_tcp_transport_register_downstream_cb(mesh_downstream_cb_t cb);
+bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
+                                           DataManager_t *data,
+                                           const char *json_str, size_t len);
+void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport);
 
 size_t mesh_tcp_transport_get_root_stress_count(void);
 bool mesh_tcp_transport_get_root_stress_node(size_t active_index,

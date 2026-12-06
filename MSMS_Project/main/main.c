@@ -154,7 +154,7 @@ void app_main(void) {
 
   if (ScreenManager_IsReady()) {
     ret = xTaskCreate(MenuNavigation_Task, "MenuNavigation_Task", 4096,
-                      &DataManager, 5, NULL);
+                      &DataManager, 6, NULL);
     if (ret != pdPASS) {
       ESP_LOGE(TAG_MAIN, "Failed to create MenuNavigation_Task: %s",
                esp_err_to_name(ret));

@@ -20,6 +20,7 @@ import base64
 import csv
 import datetime
 import json
+import math
 import socket
 import struct
 import threading
@@ -38,12 +39,64 @@ for _backend in ("QtAgg", "Qt5Agg", "TkAgg"):
 
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
+from matplotlib.widgets import Button
 import requests
 import websockets
 from zeroconf import ServiceInfo, Zeroconf
 
 TRIANGLE_STEP = 1.0
-DEFAULT_SWEEP_STEPS = [1, 5, 10, 20, 50, 100, 200, 500, 1000]
+MAX_FREQ_HZ = 10000
+DEFAULT_SWEEP_STEPS = [1, 10, 50, 100, 500, 1000, 2000, 5000, 10000]
+
+MSBIN_SYNC0 = 0xAA
+MSBIN_SYNC1 = 0x55
+MSBIN_HDR_LEN = 30
+MSBIN_VERSION = 1
+
+
+def crc16_ccitt(data: bytes) -> int:
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def decode_msbin_frame(
+    raw: bytes,
+) -> Optional[Tuple[str, int, int, List[float], bool, str, str, float]]:
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 36:
+        return None
+    if raw[0] != MSBIN_SYNC0 or raw[1] != MSBIN_SYNC1:
+        return None
+    payload_len = struct.unpack_from("<H", raw, 2)[0]
+    if payload_len + 6 != len(raw) or payload_len < MSBIN_HDR_LEN:
+        return None
+    rx_crc = struct.unpack_from("<H", raw, 4 + payload_len)[0]
+    if crc16_ccitt(raw[: 4 + payload_len]) != rx_crc:
+        print(f"\033[91m[ALERT] Dropped corrupt MSBIN v1 frame (CRC16 mismatch, len={len(raw)})\033[0m")
+        return None
+
+    ver, flags, _level, _port = struct.unpack_from("<BBBB", raw, 4)
+    if ver != MSBIN_VERSION:
+        return None
+    mac_bytes = raw[8:14]
+    mac = ":".join(f"{b:02X}" for b in mac_bytes)
+    rate_hz, scale, peak, sample_count, seq, _t0_ms = struct.unpack_from(
+        "<HHHHIQ", raw, 14
+    )
+    if MSBIN_HDR_LEN + sample_count * 2 != payload_len or sample_count == 0:
+        return None
+    scale_f = float(scale) if scale > 0 else 1.0
+    vals = struct.unpack_from(f"<{sample_count}h", raw, 4 + MSBIN_HDR_LEN)
+    samples = [v / scale_f for v in vals]
+    stress = bool(flags & 0x01)
+    wave_type = "sine" if (flags & 0x02) else "triangle"
+    return mac, rate_hz, seq, samples, stress, "MSBIN-v1", wave_type, float(peak)
 
 
 def detect_lan_ip(override_ip: Optional[str] = None) -> str:
@@ -88,9 +141,13 @@ class NodeTracker:
     total_samples: int = 0
     glitch_count: int = 0
     sample_index: int = 0
-    window_samples: deque = field(default_factory=lambda: deque(maxlen=1200))
-    window_indices: deque = field(default_factory=lambda: deque(maxlen=1200))
-    glitch_points: deque = field(default_factory=lambda: deque(maxlen=200))
+    last_batch_len: int = 1
+    wire_format: str = "MSBIN-v1"
+    wave_type: str = "triangle"
+    last_sample_time: Optional[float] = None
+    window_samples: deque = field(default_factory=lambda: deque(maxlen=150000))
+    window_times: deque = field(default_factory=lambda: deque(maxlen=150000))
+    glitch_points: deque = field(default_factory=lambda: deque(maxlen=400))
     rate_times: deque = field(default_factory=lambda: deque(maxlen=180))
     rate_actual: deque = field(default_factory=lambda: deque(maxlen=180))
     rate_target: deque = field(default_factory=lambda: deque(maxlen=180))
@@ -109,6 +166,10 @@ class NodeTracker:
         self.target_hz = new_hz
         self.last_seq = None
         self.last_sample = None
+        self.last_sample_time = None
+        self.window_samples.clear()
+        self.window_times.clear()
+        self.glitch_points.clear()
         self.step_batches = 0
         self.step_lost_batches = 0
         self.step_samples = 0
@@ -191,13 +252,13 @@ class StressTestController:
                 properties={"service": "websocket", "path": "/ws"},
                 server=fqdn,
             )
-            self.zeroconf.register_service(self.mdns_info)
+            self.zeroconf.register_service(self.mdns_info, allow_name_change=True)
             print(
                 f"[mDNS] Advertising {fqdn[:-1]} -> {self.lan_ip}:{self.args.port} "
                 f"(ws://{fqdn[:-1]}:{self.args.port}/ws)"
             )
         except Exception as exc:
-            print(f"[mDNS] Warning: could not register mDNS ({exc})")
+            print(f"[mDNS] Warning: could not register mDNS ({type(exc).__name__}: {exc})")
 
     def stop_mdns(self) -> None:
         if self.zeroconf is not None:
@@ -211,21 +272,25 @@ class StressTestController:
             self.mdns_info = None
 
     def build_set_mode_cmd(
-        self, freq_hz: int, stress_test: bool, encoding: str = "base64"
+        self, freq_hz: int, stress_test: bool, encoding: str = "binary"
     ) -> dict:
+        wave = getattr(self.args, "wave", "triangle")
+        if not stress_test:
+            wave = "off"
         return {
             "type": "set_mode",
             "freq_hz": freq_hz,
-            "stress_test": stress_test,
+            "stress_test": wave != "off",
+            "wave": wave,
             "encoding": encoding,
             "target": self.selected_mac or "all",
         }
 
     def send_mode_command(
-        self, freq_hz: int, stress_test: bool, encoding: str = "base64"
+        self, freq_hz: int, stress_test: bool, encoding: str = "binary"
     ) -> bool:
-        if freq_hz < 0 or freq_hz > 1000:
-            print(f"[ERROR] Refused freq_hz={freq_hz}: must be 0..1000 Hz")
+        if freq_hz < 0 or freq_hz > MAX_FREQ_HZ:
+            print(f"[ERROR] Refused freq_hz={freq_hz}: must be 0..{MAX_FREQ_HZ} Hz")
             return False
 
         cmd = self.build_set_mode_cmd(freq_hz, stress_test, encoding)
@@ -282,27 +347,17 @@ class StressTestController:
             return self.trackers[first_mac]
         return None
 
-    def ingest_packet(self, pkt: dict) -> None:
-        if not isinstance(pkt, dict):
-            return
-
-        # Track normal 1Hz/10Hz telemetry packets for user visibility
-        if "v" in pkt and "p" in pkt and pkt.get("type") != "burst":
-            mac = pkt.get("M") or pkt.get("i") or ""
-            with self.lock:
-                self.normal_telemetry_seen += 1
-                self.last_normal_mac = str(mac)
-            if self.normal_telemetry_seen % 5 == 1:
-                print(
-                    f"[INFO] Received normal telemetry from {mac} "
-                    f"(seq={pkt.get('seq')}) — enable Stress: ON on OLED or pass --freq / --sweep"
-                )
-            return
-
-        decoded = decode_burst_samples(pkt)
-        if not decoded:
-            return
-        mac, fs, seq, samples, stress = decoded
+    def ingest_decoded_burst(
+        self,
+        mac: str,
+        fs: int,
+        seq: int,
+        samples: List[float],
+        stress: bool,
+        wire_fmt: str = "JSON/B64",
+        wave_type: str = "triangle",
+        peak: float = 0.0,
+    ) -> None:
         mac_up = mac.upper()
         if self.selected_mac and mac_up != self.selected_mac:
             return
@@ -313,15 +368,31 @@ class StressTestController:
         with self.lock:
             tr = self.trackers.get(mac_up)
             if tr is None:
-                tr = NodeTracker(mac=mac_up, target_hz=fs)
-                self.trackers[mac_up] = tr
-                print(f"[INFO] Tracking Mesh Node MAC={mac_up} (initial fs={fs} Hz)")
-
-            if fs > 0 and tr.target_hz != fs:
-                print(
-                    f"[INFO] Node {mac_up} switched frequency: "
-                    f"{tr.target_hz} Hz -> {fs} Hz (resetting sequence continuity)"
+                win_cap = max(150000, int(self.args.time_window * MAX_FREQ_HZ) + 10000)
+                tr = NodeTracker(
+                    mac=mac_up,
+                    target_hz=fs,
+                    wire_format=wire_fmt,
+                    wave_type=wave_type,
+                    window_samples=deque(maxlen=win_cap),
+                    window_times=deque(maxlen=win_cap),
                 )
+                self.trackers[mac_up] = tr
+                print(
+                    f"[INFO] Tracking Mesh Node MAC={mac_up} "
+                    f"(initial fs={fs} Hz, wave={wave_type}, fmt={wire_fmt})"
+                )
+
+            tr.wire_format = wire_fmt
+            tr.last_batch_len = len(samples)
+
+            if (fs > 0 and tr.target_hz != fs) or (tr.wave_type != wave_type):
+                print(
+                    f"[INFO] Node {mac_up} switched config: "
+                    f"{tr.target_hz} Hz ({tr.wave_type}) -> {fs} Hz ({wave_type}) "
+                    f"(resetting continuity)"
+                )
+                tr.wave_type = wave_type
                 tr.reset_for_new_freq(fs)
             elif tr.last_seq is not None and seq == 1 and tr.last_seq > 1:
                 tr.last_seq = None
@@ -346,21 +417,41 @@ class StressTestController:
             tr.total_samples += len(samples)
             tr.step_samples += len(samples)
 
-            # Layer 2: Triangle wave geometric continuity check (step = 1 per sample)
+            # Layer 2: Fixed 1000-sample cycle continuity check
+            #  - Triangle (0..500..0): exact |d| == 1
+            #  - Sine (0..1000, 1000 samples/cycle): max |d| = ceil(pi*1000/1000) = 4 -> bound 8
+            sine_max_step = 8.0
+
+            dt_s = 1.0 / max(1, fs)
+            if (
+                tr.last_sample_time is None
+                or abs((tr.last_sample_time + len(samples) * dt_s) - elapsed) > 0.25
+            ):
+                t0 = elapsed - (len(samples) - 1) * dt_s
+            else:
+                t0 = tr.last_sample_time + dt_s
+
             batch_glitches = 0
-            for val in samples:
+            for idx, val in enumerate(samples):
+                t_s = t0 + idx * dt_s
                 if stress and tr.last_sample is not None:
                     diff = abs(val - tr.last_sample)
-                    if abs(diff - TRIANGLE_STEP) > 0.25:
+                    is_glitch = (
+                        (diff > sine_max_step)
+                        if wave_type == "sine"
+                        else (abs(diff - TRIANGLE_STEP) > 0.25)
+                    )
+                    if is_glitch:
                         batch_glitches += 1
                         tr.glitch_count += 1
                         tr.step_glitches += 1
-                        tr.glitch_points.append((tr.sample_index, val))
+                        tr.glitch_points.append((t_s, val))
                 tr.last_sample = val
-                tr.window_indices.append(tr.sample_index)
+                tr.last_sample_time = t_s
+                tr.window_times.append(t_s)
                 tr.window_samples.append(val)
                 if self.args.save_csv:
-                    self.csv_rows.append((elapsed, mac_up, fs, seq, tr.sample_index, val))
+                    self.csv_rows.append((t_s, mac_up, fs, seq, tr.sample_index, val))
                 tr.sample_index += 1
 
             if batch_glitches > 0:
@@ -399,6 +490,43 @@ class StressTestController:
             tr.rate_target.append(float(tr.target_hz))
             tr.loss_history.append(loss_pct)
 
+    def ingest_binary_frame(self, raw: bytes) -> None:
+        decoded = decode_msbin_frame(raw)
+        if not decoded:
+            return
+        mac, fs, seq, samples, stress, wire_fmt, wave_type, peak = decoded
+        self.ingest_decoded_burst(
+            mac, fs, seq, samples, stress, wire_fmt, wave_type, peak
+        )
+
+    def ingest_packet(self, pkt: dict) -> None:
+        if not isinstance(pkt, dict):
+            return
+
+        # Track normal 1Hz/10Hz telemetry packets for user visibility
+        if "v" in pkt and "p" in pkt and pkt.get("type") != "burst":
+            mac = pkt.get("M") or pkt.get("i") or ""
+            with self.lock:
+                self.normal_telemetry_seen += 1
+                self.last_normal_mac = str(mac)
+            if self.normal_telemetry_seen % 5 == 1:
+                print(
+                    f"[INFO] Received normal telemetry from {mac} "
+                    f"(seq={pkt.get('seq')}) — chon Test -> Triangle/Sine tren OLED hoac chay --freq / --sweep"
+                )
+            return
+
+        decoded = decode_burst_samples(pkt)
+        if not decoded:
+            return
+        mac, fs, seq, samples, stress = decoded
+        fmt = "B64" if pkt.get("b64") else "JSON"
+        wave_type = "sine" if (pkt.get("wt") == 2 or pkt.get("waveType") == "sine") else "triangle"
+        peak = float(pkt.get("pk") or pkt.get("peak") or 0.0)
+        self.ingest_decoded_burst(
+            mac, fs, seq, samples, stress, fmt, wave_type, peak
+        )
+
     async def handle_gateway_client(self, ws) -> None:
         peer = getattr(ws, "remote_address", ("?", 0))
         self.server_clients.add(ws)
@@ -419,7 +547,8 @@ class StressTestController:
 
         try:
             async for raw in ws:
-                if isinstance(raw, bytes):
+                if isinstance(raw, (bytes, bytearray)):
+                    self.ingest_binary_frame(raw)
                     continue
                 try:
                     pkt = json.loads(raw)
@@ -497,7 +626,8 @@ class StressTestController:
                             raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
                         except asyncio.TimeoutError:
                             continue
-                        if isinstance(raw, bytes):
+                        if isinstance(raw, (bytes, bytearray)):
+                            self.ingest_binary_frame(raw)
                             continue
                         try:
                             pkt = json.loads(raw)
@@ -625,21 +755,57 @@ class StressTestController:
                     daemon=True,
                 ).start()
 
-        fig, (ax_wave, ax_rate) = plt.subplots(2, 1, figsize=(12, 7.5))
+        fig, (ax_wave, ax_rate) = plt.subplots(2, 1, figsize=(12, 7.8))
+        plt.subplots_adjust(top=0.90, hspace=0.32)
         mode_title = (
             f"SERVER ws://{self.args.mdns_host}.local:{self.args.port}/ws"
             if self.args.mode == "server"
             else f"CLIENT {self.args.ws_url}"
         )
-        fig.canvas.manager.set_window_title(f"MSMS Stress Test (1-1000 Hz) [{mode_title}]")
+        fig.canvas.manager.set_window_title(f"MSMS Stress Test (1-10000 Hz) [{mode_title}]")
         ax_loss = ax_rate.twinx()
 
-        (line_wave,) = ax_wave.plot([], [], lw=1.4, color="#1f77b4", label="Triangle Wave")
+        timebase_presets = [1.2, 12.0, 60.0]
+        cur_win = [float(self.args.time_window)]
+
+        def set_timebase(new_win: float) -> None:
+            cur_win[0] = new_win
+            ax_wave.set_xlabel(
+                f"Time (s) — TIME/DIV Window: {cur_win[0]:.1f}s (press 't' or click button to switch)"
+            )
+            fig.canvas.draw_idle()
+
+        def on_key(event) -> None:
+            if event.key == "t":
+                try:
+                    idx = timebase_presets.index(cur_win[0])
+                    nxt = timebase_presets[(idx + 1) % len(timebase_presets)]
+                except ValueError:
+                    nxt = timebase_presets[0]
+                set_timebase(nxt)
+
+        fig.canvas.mpl_connect("key_press_event", on_key)
+
+        # Clickable TIME/DIV oscilloscope scale buttons at top-right of window
+        ax_btn_1 = fig.add_axes([0.66, 0.925, 0.08, 0.045])
+        ax_btn_2 = fig.add_axes([0.75, 0.925, 0.08, 0.045])
+        ax_btn_3 = fig.add_axes([0.84, 0.925, 0.08, 0.045])
+        btn_1 = Button(ax_btn_1, "1.2s")
+        btn_2 = Button(ax_btn_2, "12s")
+        btn_3 = Button(ax_btn_3, "60s")
+        btn_1.on_clicked(lambda _e: set_timebase(1.2))
+        btn_2.on_clicked(lambda _e: set_timebase(12.0))
+        btn_3.on_clicked(lambda _e: set_timebase(60.0))
+        self._tb_buttons = (btn_1, btn_2, btn_3)
+
+        (line_wave,) = ax_wave.plot([], [], lw=1.4, color="#1f77b4", label="Waveform")
         (scat_glitch,) = ax_wave.plot(
             [], [], "rx", markersize=8, markeredgewidth=2.0, label="Loss / Glitch"
         )
-        ax_wave.set_ylabel("Triangle Amplitude")
-        ax_wave.set_xlabel("Sample Index")
+        ax_wave.set_ylabel("Amplitude")
+        ax_wave.set_xlabel(
+            f"Time (s) — TIME/DIV Window: {cur_win[0]:.1f}s (press 't' or click button to switch)"
+        )
         ax_wave.set_ylim(-5, 600)
         ax_wave.grid(True, alpha=0.3)
         ax_wave.legend(loc="upper right")
@@ -692,7 +858,7 @@ class StressTestController:
                     banner.set_text(f"{gw_txt} | {self.current_sweep_label}\n{extra}")
                     return line_wave, scat_glitch, line_actual_hz, line_target_hz, line_loss_pct, banner
 
-                xs = list(tr.window_indices)
+                xs = list(tr.window_times)
                 ys = list(tr.window_samples)
                 glitches = list(tr.glitch_points)
                 rt = list(tr.rate_times)
@@ -704,23 +870,39 @@ class StressTestController:
                 lost_b = tr.lost_batches
                 gl_cnt = tr.glitch_count
                 target_hz = tr.target_hz
+                batch_len = tr.last_batch_len
+                wire_fmt = tr.wire_format
+                wave_type = tr.wave_type
                 mac = tr.mac
                 last_alert = tr.last_alert_msg
                 alert_recent = (time.monotonic() - tr.last_alert_time) < 5.0
 
             if xs:
-                view_n = min(len(xs), max(40, min(1200, target_hz * 2 if target_hz > 0 else 400)))
-                vx = xs[-view_n:]
-                vy = ys[-view_n:]
-                line_wave.set_data(vx, vy)
-                ax_wave.set_xlim(vx[0], max(vx[-1], vx[0] + 10))
-                y_max = max(max(vy, default=10.0), 4.0)
-                y_min = min(min(vy, default=0.0), 0.0)
+                win_s = cur_win[0]
+                t_end = xs[-1]
+                t_start = t_end - win_s
+                # Slice exact fixed time window [t_start, t_end]
+                lo = 0
+                hi = len(xs)
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if xs[mid] < t_start:
+                        lo = mid + 1
+                    else:
+                        hi = mid
+                start_idx = max(0, lo - 1)
+                vx = xs[start_idx:]
+                vy = ys[start_idx:]
+                # Keep plotted vertex count <= 2400 (~200 pts/wave across 12 waves) for smooth 10kHz rendering
+                plot_step = max(1, len(vx) // 2400)
+                line_wave.set_data(vx[::plot_step], vy[::plot_step])
+                ax_wave.set_xlim(t_start, t_end)
+                y_max = max(max(vy[::plot_step], default=10.0), 4.0)
+                y_min = min(min(vy[::plot_step], default=0.0), 0.0)
                 pad = max(1.0, (y_max - y_min) * 0.15)
                 ax_wave.set_ylim(y_min - pad, y_max + pad * 2.0)
-                min_x = vx[0]
-                gx = [p[0] for p in glitches if p[0] >= min_x]
-                gy = [p[1] for p in glitches if p[0] >= min_x]
+                gx = [p[0] for p in glitches if p[0] >= t_start]
+                gy = [p[1] for p in glitches if p[0] >= t_start]
                 scat_glitch.set_data(gx, gy)
 
             if rt:
@@ -736,7 +918,12 @@ class StressTestController:
             exp_b = total_b + lost_b
             loss_pct = (lost_b / exp_b * 100.0) if exp_b > 0 else 0.0
             cur_hz = ra[-1] if ra else 0.0
-            mode_tag = "DIRECT" if target_hz <= 10 else f"AUTO-BATCH (x{(target_hz + 9)//10})"
+            wave_tag = "SINE" if wave_type == "sine" else "TRI"
+            mode_tag = (
+                f"{wave_tag} DIRECT/{wire_fmt}"
+                if target_hz <= 10
+                else f"{wave_tag} {wire_fmt} x{batch_len}"
+            )
 
             if lost_b > 0 or gl_cnt > 0:
                 status_text = (
@@ -765,7 +952,6 @@ class StressTestController:
         self.ani = animation.FuncAnimation(
             fig, update_plot, interval=150, blit=False, cache_frame_data=False
         )
-        plt.tight_layout()
         try:
             plt.show()
         finally:
@@ -777,7 +963,7 @@ class StressTestController:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="MSMS Mesh Triangle-Wave Stress Test (1 - 1000 Hz) — Standalone WS Server + mDNS"
+        description="MSMS Mesh Triangle-Wave Stress Test (1 - 10000 Hz, MSBIN v1 Binary) — Standalone WS Server + mDNS"
     )
     parser.add_argument(
         "--mode",
@@ -820,29 +1006,35 @@ def parse_args() -> argparse.Namespace:
         "--freq",
         type=int,
         default=None,
-        help="Set a fixed send frequency (0..1000 Hz) automatically",
+        help="Set a fixed send frequency (0..10000 Hz) automatically",
     )
     parser.add_argument(
         "--stress-on",
         action="store_true",
         default=True,
-        help="Enable triangle-wave stress source when --freq is used (default: true)",
+        help="Enable waveform stress source when --freq is used (default: true)",
+    )
+    parser.add_argument(
+        "--wave",
+        choices=["triangle", "sine", "off"],
+        default="triangle",
+        help="Stress test waveform when --freq / --sweep is used (default: triangle)",
     )
     parser.add_argument(
         "--encoding",
-        choices=["base64", "json"],
-        default="base64",
-        help="Batch wire encoding when freq > 10 Hz (default: base64)",
+        choices=["binary", "base64", "json"],
+        default="binary",
+        help="Batch wire encoding when freq > 10 Hz (default: binary MSBIN v1)",
     )
     parser.add_argument(
         "--sweep",
         action="store_true",
-        help="Auto-sweep frequencies from 1 Hz to 1000 Hz and print PASS/FAIL summary",
+        help="Auto-sweep frequencies from 1 Hz to 10000 Hz and print PASS/FAIL summary",
     )
     parser.add_argument(
         "--sweep-steps",
         default=",".join(str(x) for x in DEFAULT_SWEEP_STEPS),
-        help="Comma-separated sweep frequencies (default: 1,5,10,20,50,100,200,500,1000)",
+        help="Comma-separated sweep frequencies (default: 1,10,50,100,500,1000,2000,5000,10000)",
     )
     parser.add_argument(
         "--step-duration",
@@ -856,6 +1048,12 @@ def parse_args() -> argparse.Namespace:
         help="Automatically restore Node back to 1 Hz (stress_test=false) after sweep completes",
     )
     parser.add_argument(
+        "--time-window",
+        type=float,
+        default=1.2,
+        help="Initial oscilloscope TIME/DIV window in seconds (default: 1.2s; switch live between 1.2s / 12s / 60s)",
+    )
+    parser.add_argument(
         "--save-png",
         default=None,
         help="Save final plot PNG on exit (e.g. report.png)",
@@ -867,8 +1065,8 @@ def parse_args() -> argparse.Namespace:
     )
     args = parser.parse_args()
 
-    if args.freq is not None and (args.freq < 0 or args.freq > 1000):
-        parser.error("--freq must be between 0 and 1000 Hz")
+    if args.freq is not None and (args.freq < 0 or args.freq > MAX_FREQ_HZ):
+        parser.error(f"--freq must be between 0 and {MAX_FREQ_HZ} Hz")
 
     parsed_steps: List[int] = []
     for token in args.sweep_steps.split(","):
@@ -876,8 +1074,8 @@ def parse_args() -> argparse.Namespace:
         if not token:
             continue
         val = int(token)
-        if val < 1 or val > 1000:
-            parser.error(f"Invalid sweep step {val}: must be 1..1000 Hz")
+        if val < 1 or val > MAX_FREQ_HZ:
+            parser.error(f"Invalid sweep step {val}: must be 1..{MAX_FREQ_HZ} Hz")
         parsed_steps.append(val)
     args.sweep_steps = parsed_steps or DEFAULT_SWEEP_STEPS
     return args

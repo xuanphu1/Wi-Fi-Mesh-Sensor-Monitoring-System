@@ -48,6 +48,33 @@ typedef struct {
 
 static i2c_port_state_t states[I2C_NUM_MAX];
 
+esp_err_t i2cdev_lock_port(i2c_port_t port, uint32_t timeout_ms)
+{
+#if CONFIG_I2CDEV_NOLOCK
+    (void)port;
+    (void)timeout_ms;
+    return ESP_OK;
+#else
+    if (port >= I2C_NUM_MAX || !states[port].lock)
+        return ESP_ERR_INVALID_STATE;
+    if (!xSemaphoreTake(states[port].lock, pdMS_TO_TICKS(timeout_ms)))
+        return ESP_ERR_TIMEOUT;
+    return ESP_OK;
+#endif
+}
+
+esp_err_t i2cdev_unlock_port(i2c_port_t port)
+{
+#if CONFIG_I2CDEV_NOLOCK
+    (void)port;
+    return ESP_OK;
+#else
+    if (port >= I2C_NUM_MAX || !states[port].lock)
+        return ESP_ERR_INVALID_STATE;
+    return xSemaphoreGive(states[port].lock) ? ESP_OK : ESP_FAIL;
+#endif
+}
+
 #if CONFIG_I2CDEV_NOLOCK
 #define SEMAPHORE_TAKE(port)
 #else
@@ -217,25 +244,17 @@ esp_err_t i2c_dev_give_mutex(i2c_dev_t *dev)
     return ESP_OK;
 }
 
-inline static bool cfg_equal(const i2c_config_t *a, const i2c_config_t *b)
-{
-    return a->scl_io_num == b->scl_io_num
-        && a->sda_io_num == b->sda_io_num
-#if HELPER_TARGET_IS_ESP32
-        && a->master.clk_speed == b->master.clk_speed
-#elif HELPER_TARGET_IS_ESP8266
-        && a->clk_stretch_tick == b->clk_stretch_tick
-#endif
-        && a->scl_pullup_en == b->scl_pullup_en
-        && a->sda_pullup_en == b->sda_pullup_en;
-}
-
 static esp_err_t i2c_setup_port(const i2c_dev_t *dev)
 {
     if (dev->port >= I2C_NUM_MAX) return ESP_ERR_INVALID_ARG;
 
     esp_err_t res;
-    if (!cfg_equal(&dev->cfg, &states[dev->port].config) || !states[dev->port].installed)
+    /* Keep the shared I2C port installed once pins match; never tear down/reinstall
+     * mid-flight when devices specify different pullup or clock fields while OLED shares the bus. */
+    bool pins_changed = states[dev->port].installed &&
+                        (dev->cfg.sda_io_num != states[dev->port].config.sda_io_num ||
+                         dev->cfg.scl_io_num != states[dev->port].config.scl_io_num);
+    if (!states[dev->port].installed || pins_changed)
     {
         ESP_LOGD(TAG, "Reconfiguring I2C driver on port %d", dev->port);
         i2c_config_t temp;

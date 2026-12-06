@@ -12,6 +12,7 @@ typedef enum {
   STRESS_TOUCH_NEXT,
   STRESS_TOUCH_RESET,
   STRESS_TOUCH_DASH,
+  STRESS_TOUCH_TIMEBASE,
 } stress_touch_action_t;
 
 /** Draw static frame & touch buttons for the Stress Test Monitor screen. */

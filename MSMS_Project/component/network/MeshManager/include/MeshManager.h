@@ -62,10 +62,11 @@ bool MeshManager_ReceiveGatewayFrame(mesh_gateway_frame_t *frame,
 /** Callback for downstream frames received on Node from Root */
 typedef void (*mesh_downstream_cb_t)(DataManager_t *data, const char *json_str, size_t len);
 
-/** Wire encoding for high-rate (e.g. 1000 Hz) batched telemetry frames. */
+/** Wire encoding for high-rate (11..10000 Hz) batched telemetry frames. */
 typedef enum {
   MESH_HIGHRATE_ENC_BASE64 = 0,
   MESH_HIGHRATE_ENC_JSON = 1,
+  MESH_HIGHRATE_ENC_BINARY = 2,
 } mesh_highrate_encoding_t;
 
 /** Optional custom lock-free sample source for 1000 Hz mode (no internal ADC required). */
@@ -114,13 +115,25 @@ esp_err_t MeshManager_SendFrameToRoot(const char *json_str, size_t len);
 /** Broadcast an arbitrary JSON control command from Root to all connected Nodes. */
 esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len);
 
-/** Unified Node send frequency control (0=stop, 1..10=direct, 11..1000=auto-batch). */
+/** Handle local node_power_cmd / node_actuator_cmd JSON targeting this node (or "all"). */
+bool MeshManager_HandleControlCommand(DataManager_t *data, const char *json_str, size_t len);
+
+/** Stress-test synthetic waveform selection (OFF = real sensor mode). */
+typedef enum {
+  MESH_STRESS_WAVE_OFF = 0,
+  MESH_STRESS_WAVE_TRIANGLE = 1,
+  MESH_STRESS_WAVE_SINE = 2,
+} mesh_stress_wave_t;
+
+/** Unified Node send frequency control (0=stop, 1..10=direct, 11..10000=auto-batch). */
 esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz);
 uint16_t MeshManager_GetSendFreqHz(void);
 esp_err_t MeshManager_SetStressTestEnabled(bool enabled);
 bool MeshManager_IsStressTestEnabled(void);
+esp_err_t MeshManager_SetStressWave(mesh_stress_wave_t wave);
+mesh_stress_wave_t MeshManager_GetStressWave(void);
 bool MeshManager_IsBatchingActive(void);
-uint8_t MeshManager_GetBatchSize(void);
+uint16_t MeshManager_GetBatchSize(void);
 esp_err_t MeshManager_SetBatchEncoding(mesh_highrate_encoding_t encoding);
 mesh_highrate_encoding_t MeshManager_GetBatchEncoding(void);
 void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn, void *context);

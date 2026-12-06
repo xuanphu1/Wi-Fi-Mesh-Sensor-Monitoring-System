@@ -118,9 +118,11 @@ export function useMeshNodesFromWebSocket() {
   const ctx = useMeshRealtime();
   return {
     connected: ctx.wsOpen,
-    nodes: ctx.nodes,
+    nodes: ctx.filteredNodes || ctx.nodes,
+    allNodes: ctx.nodes,
     filteredNodes: ctx.filteredNodes || ctx.nodes,
-    gateways: ctx.gateways || [],
+    gateways: ctx.filteredGateways || ctx.gateways || [],
+    allGateways: ctx.gateways || [],
     selectedGatewayId: ctx.selectedGatewayId || "all",
     setSelectedGatewayId: ctx.setSelectedGatewayId,
     deleteNodes: ctx.deleteNodes,

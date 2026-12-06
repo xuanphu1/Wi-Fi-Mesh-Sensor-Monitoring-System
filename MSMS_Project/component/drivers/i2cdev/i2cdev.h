@@ -231,6 +231,17 @@ esp_err_t i2c_dev_write_reg(const i2c_dev_t *dev, uint8_t reg,
  */
 esp_err_t i2cInitDevCommon(void);
 
+/**
+ * @brief Acquire the shared I2C port hardware mutex directly (e.g. for SSD1306 GRAM flush).
+ *        Lock order is always: caller mutex -> i2cdev port lock (never reversed).
+ */
+esp_err_t i2cdev_lock_port(i2c_port_t port, uint32_t timeout_ms);
+
+/**
+ * @brief Release the shared I2C port hardware mutex.
+ */
+esp_err_t i2cdev_unlock_port(i2c_port_t port);
+
 
 
 #define I2C_DEV_TAKE_MUTEX(dev) do { \

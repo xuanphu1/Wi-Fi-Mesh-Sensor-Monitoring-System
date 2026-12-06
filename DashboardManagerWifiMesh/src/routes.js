@@ -1,115 +1,88 @@
-/*!
+import { lazy } from "react";
+import {
+  IoGridOutline,
+  IoWifiOutline,
+  IoHardwareChipOutline,
+  IoMapOutline,
+  IoPulseOutline,
+  IoAnalyticsOutline,
+  IoWarningOutline,
+  IoCloudUploadOutline,
+  IoGitNetworkOutline,
+  IoSettingsOutline,
+  IoFlashOutline,
+  IoInformationCircleOutline,
+} from "react-icons/io5";
 
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-/** 
-  All of the routes for the Vision UI Dashboard React are added here,
-  You can add a new route, customize the routes and delete the routes here.
-
-  Once you add a new route on this file it will be visible automatically on
-  the Sidenav.
-
-  For adding a new route you can follow the existing routes in the routes array.
-  1. The `type` key with the `collapse` value is used for a route.
-  2. The `type` key with the `title` value is used for a title inside the Sidenav. 
-  3. The `type` key with the `divider` value is used for a divider between Sidenav items.
-  4. The `name` key is used for the name of the route on the Sidenav.
-  5. The `key` key is used for the key of the route (It will help you with the key prop inside a loop).
-  6. The `icon` key is used for the icon of the route on the Sidenav, you have to add a node.
-  7. The `collapse` key is used for making a collapsible item on the Sidenav that has other routes
-  inside (nested routes), you need to pass the nested routes inside an array as a value for the `collapse` key.
-  8. The `route` key is used to store the route location which is used for the react router.
-  9. The `href` key is used to store the external links location.
-  10. The `title` key is only for the item with the type of `title` and its used for the title text on the Sidenav.
-  10. The `component` key is used to store the component of its route.
-*/
-
-// Project layouts
-import Dashboard from "layouts/dashboard";
-import Gateway from "layouts/gateway";
-import Nodes from "layouts/nodes";
-import NodeDetail from "layouts/node-detail";
-import Sensors from "layouts/sensors";
-import History from "layouts/history";
-import Alerts from "layouts/alerts";
-import Performance from "layouts/performance";
-import OtaGateway from "layouts/ota-gateway";
-import OtaNodes from "layouts/ota-nodes";
-import SystemSettings from "layouts/system-settings";
-import About from "layouts/about";
-import HardwarePinout from "layouts/hardware-pinout";
-import MeshMap from "layouts/map";
-
-// Icons
-import { IoHome, IoHardwareChip, IoPulse, IoWarning, IoCloudDownload, IoSettings, IoInformationCircle, IoWifi, IoAnalytics, IoServer, IoFlash, IoMap } from "react-icons/io5";
-import { IoList } from "react-icons/io5";
+const Dashboard = lazy(() => import("layouts/dashboard"));
+const Gateway = lazy(() => import("layouts/gateway"));
+const Nodes = lazy(() => import("layouts/nodes"));
+const NodeDetail = lazy(() => import("layouts/node-detail"));
+const Sensors = lazy(() => import("layouts/sensors"));
+const History = lazy(() => import("layouts/history"));
+const Alerts = lazy(() => import("layouts/alerts"));
+const OtaGateway = lazy(() => import("layouts/ota-gateway"));
+const OtaNodes = lazy(() => import("layouts/ota-nodes"));
+const SystemSettings = lazy(() => import("layouts/system-settings"));
+const About = lazy(() => import("layouts/about"));
+const HardwarePinout = lazy(() => import("layouts/hardware-pinout"));
+const MeshMap = lazy(() => import("layouts/map"));
 
 const routes = [
+  { type: "title", title: "Operations", key: "ops-title" },
   {
     type: "collapse",
     name: "Dashboard",
     key: "dashboard",
     route: "/dashboard",
-    icon: <IoHome size="15px" color="inherit" />,
+    icon: <IoGridOutline size={16} />,
     component: Dashboard,
     noCollapse: true,
   },
   {
     type: "collapse",
-    name: "Gateway",
+    name: "Gateways",
     key: "gateway",
     route: "/gateway",
-    icon: <IoWifi size="15px" color="inherit" />,
+    icon: <IoWifiOutline size={16} />,
     component: Gateway,
     noCollapse: true,
   },
   {
     type: "collapse",
-    name: "Nodes",
+    name: "Mesh Nodes",
     key: "nodes",
     route: "/nodes",
-    icon: <IoList size="15px" color="inherit" />,
+    icon: <IoGitNetworkOutline size={16} />,
     component: Nodes,
     noCollapse: true,
   },
   {
     type: "collapse",
-    name: "Bản Đồ Mesh",
+    name: "Mesh Map",
     key: "map",
     route: "/map",
-    icon: <IoMap size="15px" color="inherit" />,
+    icon: <IoMapOutline size={16} />,
     component: MeshMap,
     noCollapse: true,
   },
+
+  { type: "title", title: "Telemetry", key: "telemetry-title" },
   {
     type: "collapse",
-    name: "Sensor Data",
+    name: "Live Sensors",
     key: "sensors",
     route: "/sensors",
-    icon: <IoPulse size="15px" color="inherit" />,
+    icon: <IoPulseOutline size={16} />,
     component: Sensors,
     noCollapse: true,
   },
   {
     type: "collapse",
-    name: "History / Charts",
+    name: "History & Charts",
     key: "history",
     route: "/history",
-    icon: <IoHardwareChip size="15px" color="inherit" />,
+    icon: <IoAnalyticsOutline size={16} />,
     component: History,
     noCollapse: true,
   },
@@ -118,55 +91,47 @@ const routes = [
     name: "Alerts",
     key: "alerts",
     route: "/alerts",
-    icon: <IoWarning size="15px" color="inherit" />,
+    icon: <IoWarningOutline size={16} />,
     component: Alerts,
     noCollapse: true,
   },
-  // {
-  //   type: "collapse",
-  //   name: "Performance",
-  //   key: "performance",
-  //   route: "/performance",
-  //   icon: <IoAnalytics size="15px" color="inherit" />,
-  //   component: Performance,
-  //   noCollapse: true,
-  // },
-  { type: "title", title: "OTA / Firmware", key: "ota-title" },
+
+  { type: "title", title: "Firmware", key: "ota-title" },
   {
     type: "collapse",
-    name: "OTA Gateway",
+    name: "Gateway OTA",
     key: "ota-gateway",
     route: "/ota/gateway",
-    icon: <IoCloudDownload size="15px" color="inherit" />,
+    icon: <IoCloudUploadOutline size={16} />,
     component: OtaGateway,
     noCollapse: true,
   },
   {
     type: "collapse",
-    name: "OTA Node / Root",
+    name: "Mesh Node OTA",
     key: "ota-nodes",
     route: "/ota/nodes",
-    icon: <IoHardwareChip size="15px" color="inherit" />,
+    icon: <IoHardwareChipOutline size={16} />,
     component: OtaNodes,
     noCollapse: true,
   },
+
   { type: "title", title: "System", key: "system-title" },
   {
     type: "collapse",
-    name: "System Settings",
+    name: "Settings",
     key: "system-settings",
     route: "/settings/system",
-    icon: <IoSettings size="15px" color="inherit" />,
+    icon: <IoSettingsOutline size={16} />,
     component: SystemSettings,
     noCollapse: true,
   },
-
   {
     type: "collapse",
     name: "Hardware Pinout",
     key: "hardware-pinout",
     route: "/hardware-pinout",
-    icon: <IoFlash size="15px" color="inherit" />,
+    icon: <IoFlashOutline size={16} />,
     component: HardwarePinout,
     noCollapse: true,
   },
@@ -175,12 +140,12 @@ const routes = [
     name: "About",
     key: "about",
     route: "/about",
-    icon: <IoInformationCircle size="15px" color="inherit" />,
+    icon: <IoInformationCircleOutline size={16} />,
     component: About,
     noCollapse: true,
   },
 
-  // Hidden route (not shown in sidenav) for node detail
+  // Detail route (hidden from sidebar)
   {
     key: "node-detail",
     route: "/nodes/:nodeId",

@@ -1,107 +1,84 @@
-/*!
-
-=========================================================
-* Vision UI Free React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-free-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-* Licensed under MIT (https://github.com/creativetimofficial/vision-ui-free-react/blob/master LICENSE.md)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-*/
-
-// Vision UI Dashboard React Base Styles
 import colors from "assets/theme/base/colors";
-import typography from "assets/theme/base/typography";
-import boxShadows from "assets/theme/base/boxShadows";
-
-// Vision UI Dashboard React Helper Functions
 import pxToRem from "assets/theme/functions/pxToRem";
 
-const { white, text, info, secondary } = colors;
-const { size } = typography;
-const { buttonBoxShadow } = boxShadows;
+const { info, secondary } = colors;
 
 export default {
   base: {
-    backgroundColor: white.main,
-    minHeight: pxToRem(40),
-    color: text.main,
-    boxShadow: buttonBoxShadow.main,
-    padding: `${pxToRem(12)} ${pxToRem(24)}`,
+    backgroundColor: "#1A2334",
+    minHeight: pxToRem(36),
+    color: "#F1F5F9",
+    boxShadow: "none",
+    padding: `${pxToRem(8)} ${pxToRem(16)}`,
 
     "&:hover": {
-      backgroundColor: white.main,
-      boxShadow: buttonBoxShadow.stateOf,
+      backgroundColor: "#243047",
+      boxShadow: "none",
     },
 
     "&:focus": {
-      boxShadow: buttonBoxShadow.stateOf,
+      boxShadow: "none",
     },
 
     "&:active, &:active:focus, &:active:hover": {
-      opacity: 0.85,
-      boxShadow: buttonBoxShadow.stateOf,
+      opacity: 0.9,
+      boxShadow: "none",
     },
 
     "&:disabled": {
-      boxShadow: buttonBoxShadow.main,
+      boxShadow: "none",
     },
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(16)} !important`,
+      fontSize: `${pxToRem(16)}`,
     },
   },
 
   small: {
     minHeight: pxToRem(32),
-    padding: `${pxToRem(8)} ${pxToRem(32)}`,
-    fontSize: size.xs,
+    padding: `${pxToRem(6)} ${pxToRem(12)}`,
+    fontSize: "0.75rem",
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(12)} !important`,
+      fontSize: `${pxToRem(14)}`,
     },
   },
 
   large: {
-    minHeight: pxToRem(47),
-    padding: `${pxToRem(14)} ${pxToRem(64)}`,
-    fontSize: size.sm,
+    minHeight: pxToRem(42),
+    padding: `${pxToRem(10)} ${pxToRem(20)}`,
+    fontSize: "0.875rem",
 
     "& .material-icon, .material-icons-round, svg": {
-      fontSize: `${pxToRem(22)} !important`,
+      fontSize: `${pxToRem(18)}`,
     },
   },
 
   primary: {
     backgroundColor: info.main,
+    color: "#082032",
 
     "&:hover": {
-      backgroundColor: info.main,
+      backgroundColor: info.focus,
     },
 
     "&:focus:not(:hover)": {
       backgroundColor: info.focus,
-      boxShadow: buttonBoxShadow.stateOfNotHover,
+      boxShadow: "none",
     },
   },
 
   secondary: {
     backgroundColor: secondary.main,
+    color: "#F1F5F9",
 
     "&:hover": {
-      backgroundColor: secondary.main,
+      backgroundColor: secondary.focus,
     },
 
     "&:focus:not(:hover)": {
       backgroundColor: secondary.focus,
-      boxShadow: buttonBoxShadow.stateOfNotHover,
+      boxShadow: "none",
     },
   },
 };

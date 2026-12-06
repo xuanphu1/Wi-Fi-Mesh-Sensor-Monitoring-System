@@ -1,72 +1,65 @@
 import React, { useState, useMemo } from "react";
-import Card from "@mui/material/Card";
 import Grid from "@mui/material/Grid";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
+import ButtonBase from "@mui/material/ButtonBase";
 import Tooltip from "@mui/material/Tooltip";
 import TextField from "@mui/material/TextField";
-import Chip from "@mui/material/Chip";
 
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
-
-// Vision UI Dashboard React example components
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Footer from "examples/Footer";
+import {
+  TOKENS,
+  panelSx,
+  wellSx,
+  monoSx,
+  statusBadgeSx,
+  sectionTitleSx,
+  labelCapsSx,
+  filterInputSx,
+} from "assets/theme/surfaceStyles";
 
-// Clean, Flat Card Style (No colorful glowing, no heavy gradients)
-const cardSx = {
-  background: "rgba(15, 21, 53, 0.75)",
-  border: "1px solid rgba(255, 255, 255, 0.1)",
-  borderRadius: "14px",
-  boxShadow: "none",
-  p: 2.5,
-};
-
-// Simplified flat color palette for pin categories
 const PIN_TYPES = {
   POWER: {
-    label: "Nguồn / Power",
-    color: "#f87171",
+    label: "Power Rail",
+    color: "#EF4444",
     bg: "rgba(239, 68, 68, 0.14)",
-    border: "rgba(239, 68, 68, 0.4)",
+    border: "rgba(239, 68, 68, 0.42)",
   },
   GND: {
     label: "Ground (0V)",
-    color: "#94a3b8",
+    color: "#94A3B8",
     bg: "rgba(148, 163, 184, 0.14)",
     border: "rgba(148, 163, 184, 0.35)",
   },
   BUS: {
-    label: "Bus / Truyền thông",
-    color: "#38bdf8",
+    label: "Serial / I2C / SPI Bus",
+    color: "#38BDF8",
     bg: "rgba(56, 189, 248, 0.14)",
-    border: "rgba(56, 189, 248, 0.4)",
+    border: "rgba(56, 189, 248, 0.42)",
   },
   ACTUATOR: {
-    label: "Cơ cấu chấp hành / Actuator",
-    color: "#c084fc",
-    bg: "rgba(192, 132, 252, 0.14)",
-    border: "rgba(192, 132, 252, 0.4)",
+    label: "Actuator Output",
+    color: "#A78BFA",
+    bg: "rgba(167, 139, 250, 0.14)",
+    border: "rgba(167, 139, 250, 0.42)",
   },
   PULSE: {
-    label: "Xung & Ngắt / Pulse GPIO",
-    color: "#34d399",
-    bg: "rgba(52, 211, 153, 0.14)",
-    border: "rgba(52, 211, 153, 0.4)",
+    label: "Pulse / Interrupt GPIO",
+    color: "#22C55E",
+    bg: "rgba(34, 197, 94, 0.14)",
+    border: "rgba(34, 197, 94, 0.42)",
   },
 };
 
-// Data for the 3 IDC connectors (10 pins each, 2x5 layout)
 const PORTS_DATA = [
   {
     id: "port1",
     name: "Port 1 (IDC2)",
-    title: "Serial UART & I2C & Actuator Hub",
+    title: "Serial UART, I2C & Actuator 1",
     badge: "UART2 / I2C / Relay 1",
-    desc: "Cổng chuyên dụng cho cảm biến truyền thông nối tiếp UART tốc độ cao, cảm biến môi trường I2C và điều khiển cơ cấu chấp hành 1.",
-    recommended: "Cảm biến bụi PM2.5, Cảm biến CO2 MH-Z14A, Modbus RS485, SHT30, BME280, Van/Relay 1",
+    recommended: "PMS7003 PM2.5, MH-Z14A CO2, RS485 Modbus, SHT30, BME280, Relay / Valve 1",
     pins: [
       {
         pin: 1,
@@ -74,44 +67,44 @@ const PORTS_DATA = [
         name: "ActivePower",
         type: "POWER",
         voltage: "3.3V / 5.0V (Switched)",
-        desc: "Đường nguồn điều khiển đóng/ngắt qua transistor/MOSFET. Cho phép ESP32 ngắt nguồn cảm biến khi vào chế độ ngủ (Deep Sleep) để tối ưu hoá năng lượng pin.",
-        warning: "Không cấp trực tiếp nguồn ngoài vào chân này. Tải dòng khuyến nghị < 500mA.",
+        desc: "MOSFET-switched power rail controlled by ESP32. Allows cutting sensor idle draw during Deep Sleep.",
+        warning: "Do not back-feed external power into this pin. Keep continuous load below 500 mA.",
       },
       {
         pin: 2,
         isSquare: false,
         name: "RX2",
         type: "BUS",
-        voltage: "3.3V Logic (TTL)",
-        desc: "Chân nhận tín hiệu UART2 của vi điều khiển. Dùng nhận dữ liệu từ cảm biến UART (PMS7003, MH-Z19B, GPS, IC RS485).",
-        warning: "Mức logic tối đa 3.3V. Nếu nối với thiết bị 5V cần dùng mạch phân áp hoặc IC chuyển mức logic.",
+        voltage: "3.3V TTL",
+        desc: "ESP32 UART2 receive input for serial sensors (PMS7003, MH-Z19B, GPS, RS485 transceivers).",
+        warning: "3.3V logic maximum. Use a level shifter or resistor divider for 5V UART outputs.",
       },
       {
         pin: 3,
         isSquare: false,
         name: "SDA",
         type: "BUS",
-        voltage: "3.3V (I2C Data)",
-        desc: "Tuyến dữ liệu nối tiếp I2C Data (nối chung bus với các cổng khác). Đã có trở kéo nội bộ / trên bo mạch.",
-        warning: "Có thể mắc song song nhiều cảm biến I2C có địa chỉ khác nhau.",
+        voltage: "3.3V I2C Data",
+        desc: "Shared I2C bidirectional data line with onboard pull-up resistors.",
+        warning: "Multiple I2C sensors can share this bus provided each has a unique 7-bit address.",
       },
       {
         pin: 4,
         isSquare: false,
         name: "TX2",
         type: "BUS",
-        voltage: "3.3V Logic (TTL)",
-        desc: "Chân phát tín hiệu UART2 của vi điều khiển. Dùng gửi lệnh điều khiển xuống cảm biến hoặc giao tiếp Modbus.",
-        warning: "Không đấu chập trực tiếp vào nguồn hoặc mass.",
+        voltage: "3.3V TTL",
+        desc: "ESP32 UART2 transmit output for sending sensor commands or Modbus queries.",
+        warning: "Never short directly to VCC or GND.",
       },
       {
         pin: 5,
         isSquare: false,
         name: "SCL",
         type: "BUS",
-        voltage: "3.3V (I2C Clock)",
-        desc: "Tuyến xung nhịp nối tiếp I2C Clock của vi điều khiển. Đồng bộ dữ liệu I2C tốc độ chuẩn 100kHz hoặc 400kHz.",
-        warning: "Đảm bảo đường dây ngắn (< 50cm) để tránh suy hao xung nhịp.",
+        voltage: "3.3V I2C Clock",
+        desc: "Shared I2C clock line supporting 100 kHz standard and 400 kHz fast mode.",
+        warning: "Keep cable runs under 50 cm to avoid clock edge degradation.",
       },
       {
         pin: 6,
@@ -119,8 +112,8 @@ const PORTS_DATA = [
         name: "Actuator1",
         type: "ACTUATOR",
         voltage: "3.3V Logic / PWM",
-        desc: "Đường tín hiệu điều khiển cơ cấu chấp hành 1 (Relay 1, MOSFET bật tắt đèn/quạt, hoặc xung PWM điều khiển tốc độ).",
-        warning: "Chân xuất dòng tín hiệu điều khiển, không nối trực tiếp vào cuộn dây Relay không có mạch bảo vệ diode/transistor.",
+        desc: "Control signal for Relay 1, MOSFET switch, or PWM load driver.",
+        warning: "Logic-level drive only; always use a transistor/optocoupler stage and flyback diode for inductive coils.",
       },
       {
         pin: 7,
@@ -128,8 +121,8 @@ const PORTS_DATA = [
         name: "GND",
         type: "GND",
         voltage: "0V",
-        desc: "Mass đất chung hệ thống (Common Ground). Tất cả cảm biến và ngoại vi bắt buộc phải chung GND.",
-        warning: "Đảm bảo tiếp xúc chắc chắn để tín hiệu đo đạt độ chính xác cao.",
+        desc: "Common system ground reference shared across all sensors and peripherals.",
+        warning: "Ensure low-impedance ground continuity for accurate measurements.",
       },
       {
         pin: 8,
@@ -137,17 +130,17 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Nguồn dương 5V cấp cho ngoại vi và cảm biến tải lớn (như quạt hút cảm biến bụi, module RS485, còi buzzer).",
-        warning: "Dòng cực đại phụ thuộc nguồn cấp đầu vào mạch.",
+        desc: "Primary +5V peripheral power rail for dust sensor fans, CO2 modules, and RS485 drivers.",
+        warning: "Maximum current depends on upstream USB / solar power supply.",
       },
       {
         pin: 9,
         isSquare: false,
         name: "+3V3_Peri",
         type: "POWER",
-        voltage: "+3.3V DC (Regulated)",
-        desc: "Nguồn dương ổn áp 3.3V cấp cho các chip cảm biến kỹ thuật số bán dẫn (SHT3x, BME280, AHT10).",
-        warning: "Tuyệt đối không chập chân 3V3 sang chân 5V vì sẽ gây cháy chip và hỏng cảm biến.",
+        voltage: "+3.3V Regulated",
+        desc: "Regulated +3.3V power supply for digital I2C/SPI sensor ICs (SHT3x, BME280, AHT10).",
+        warning: "Never bridge +3V3_Peri to 5V_Peri — doing so will permanently damage 3.3V ICs.",
       },
       {
         pin: 10,
@@ -155,18 +148,17 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Đường nguồn 5V phụ trợ nối song song với chân 8 nhằm tăng tiết diện dẫn dòng và chống sụt áp khi tải lớn.",
-        warning: "Chung đường ray với chân 8.",
+        desc: "Secondary +5V peripheral pin tied in parallel with Pin 8 to double current capacity.",
+        warning: "Shared rail with Pin 8.",
       },
     ],
   },
   {
     id: "port2",
     name: "Port 2",
-    title: "Pulse Counter & GPIO & Actuator Hub",
+    title: "Pulse Counter, Interrupt GPIO & Actuator 2",
     badge: "Pulse / Flow / Rain / Relay 2",
-    desc: "Cổng chuyên dụng cho các loại cảm biến đếm xung tốc độ cao (lưu lượng nước, lượng mưa gầu lật), ngắt ngoài, I2C và điều khiển Actuator 2.",
-    recommended: "Cảm biến lưu lượng YF-S201, Cảm biến đo mưa Tipping Bucket, Cảm biến phao từ, SHT30, BME280, Bơm/Van 2",
+    recommended: "YF-S201 Hall Flow Sensor, Tipping-Bucket Rain Gauge, Float Switch, SHT30, BME280, Relay / Valve 2",
     pins: [
       {
         pin: 1,
@@ -174,8 +166,8 @@ const PORTS_DATA = [
         name: "ActivePower",
         type: "POWER",
         voltage: "3.3V / 5.0V (Switched)",
-        desc: "Nguồn điều khiển ngắt mở tiết kiệm năng lượng. Giúp tắt nguồn cảm biến xung khi không cần đo liên tục.",
-        warning: "Tải dòng tối đa 500mA.",
+        desc: "Switched sensor supply rail for low-power duty cycling.",
+        warning: "Maximum load 500 mA.",
       },
       {
         pin: 2,
@@ -183,44 +175,44 @@ const PORTS_DATA = [
         name: "Actuator2",
         type: "ACTUATOR",
         voltage: "3.3V Logic / PWM",
-        desc: "Đường tín hiệu điều khiển cơ cấu chấp hành 2 (Van điện từ tưới nước, bơm định lượng, còi cảnh báo).",
-        warning: "Cần thông qua mạch đệm transistor / optocoupler cách ly.",
+        desc: "Control output for Actuator Channel 2 (solenoid valve, dosing pump, or alarm).",
+        warning: "Drive through an isolated relay module or MOSFET driver.",
       },
       {
         pin: 3,
         isSquare: false,
         name: "SDA",
         type: "BUS",
-        voltage: "3.3V (I2C Data)",
-        desc: "Tuyến dữ liệu I2C Data nối chung bus toàn bo mạch.",
-        warning: "Hỗ trợ mắc song song nhiều cảm biến I2C.",
+        voltage: "3.3V I2C Data",
+        desc: "Shared system I2C Data bus.",
+        warning: "Supports parallel I2C sensors with distinct addresses.",
       },
       {
         pin: 4,
         isSquare: false,
         name: "Pulse/GPIO_1",
         type: "PULSE",
-        voltage: "3.3V Logic (Interrupt)",
-        desc: "Kênh đếm xung phần cứng số 1 hoặc chân GPIO đa dụng. Tích hợp mạch lọc chống dội (debounce) và ngắt ngoài của vi điều khiển. Rất lý tưởng cho cảm biến lưu lượng nước (Flow sensor Hall effect).",
-        warning: "Nếu cảm biến cấp ngõ ra xung 5V, bắt buộc dùng cầu phân áp hạ về 3.3V trước khi cắm vào chân này.",
+        voltage: "3.3V Interrupt",
+        desc: "Hardware pulse counter / external interrupt input channel 1 (ideal for Hall-effect water flow meters).",
+        warning: "Divide 5V pulse outputs down to 3.3V before connecting.",
       },
       {
         pin: 5,
         isSquare: false,
         name: "SCL",
         type: "BUS",
-        voltage: "3.3V (I2C Clock)",
-        desc: "Tuyến xung nhịp I2C Clock nối chung bus toàn bo mạch.",
-        warning: "Chuẩn xung 100k - 400kHz.",
+        voltage: "3.3V I2C Clock",
+        desc: "Shared system I2C Clock bus (100–400 kHz).",
+        warning: "Keep wire length minimal.",
       },
       {
         pin: 6,
         isSquare: false,
         name: "Pulse/GPIO_2",
         type: "PULSE",
-        voltage: "3.3V Logic (Interrupt)",
-        desc: "Kênh đếm xung phần cứng số 2 hoặc chân GPIO phụ. Dành cho cảm biến đo lượng mưa (Rain Gauge), đếm vòng quay hoặc phao báo mức nước cao/thấp.",
-        warning: "Điện áp tối đa 3.3V.",
+        voltage: "3.3V Interrupt",
+        desc: "Hardware pulse counter / GPIO channel 2 (ideal for tipping-bucket rain gauges or level switches).",
+        warning: "Maximum input voltage 3.3V.",
       },
       {
         pin: 7,
@@ -228,8 +220,8 @@ const PORTS_DATA = [
         name: "GND",
         type: "GND",
         voltage: "0V",
-        desc: "Mass đất chung hệ thống (Common Ground).",
-        warning: "Cần tiếp mass chắc chắn.",
+        desc: "Common system ground.",
+        warning: "Verify solid ground connection.",
       },
       {
         pin: 8,
@@ -237,17 +229,17 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Nguồn 5V công suất cấp cho cảm biến lưu lượng hoặc van từ nhỏ.",
-        warning: "Kiểm tra dòng tiêu thụ của phụ tải.",
+        desc: "5V peripheral supply for Hall sensors or auxiliary logic.",
+        warning: "Monitor aggregate load current.",
       },
       {
         pin: 9,
         isSquare: false,
         name: "+3V3_Peri",
         type: "POWER",
-        voltage: "+3.3V DC (Regulated)",
-        desc: "Nguồn 3.3V cấp cho các IC kỹ thuật số.",
-        warning: "Không nối chập vào 5V.",
+        voltage: "+3.3V Regulated",
+        desc: "Regulated 3.3V rail for digital sensor modules.",
+        warning: "Do not short to 5V.",
       },
       {
         pin: 10,
@@ -255,18 +247,17 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Đường nguồn 5V phụ trợ nối song song.",
-        warning: "Chung ray nguồn với chân 8.",
+        desc: "Parallel +5V power pin tied to Pin 8.",
+        warning: "Shared rail with Pin 8.",
       },
     ],
   },
   {
     id: "port3",
     name: "Port 3 (IDC3)",
-    title: "High-Speed SPI & Actuator Hub",
+    title: "High-Speed SPI & Actuator 3",
     badge: "SPI / LoRa / SD / Relay 3",
-    desc: "Cổng giao tiếp đồng bộ tốc độ cao SPI (dành cho module LoRa SX1278, thẻ nhớ MicroSD lưu log dữ liệu, màn hình SPI TFT) và điều khiển Actuator 3.",
-    recommended: "Module LoRa SX1278 tầm xa, Thẻ nhớ MicroSD SPI, Màn hình TFT ST7789, Module mở rộng MCP2515 CAN-Bus, Van/Relay 3",
+    recommended: "SX1278 / SX1262 LoRa Module, MicroSD SPI Logger, ST7789 TFT Display, MCP2515 CAN, Relay 3",
     pins: [
       {
         pin: 1,
@@ -274,35 +265,35 @@ const PORTS_DATA = [
         name: "ActivePower",
         type: "POWER",
         voltage: "3.3V / 5.0V (Switched)",
-        desc: "Nguồn điều khiển ngắt mở tiết kiệm năng lượng cho module LoRa / ngoại vi SPI.",
-        warning: "Tải dòng tối đa 500mA.",
+        desc: "Switched power rail for shutting down SPI peripherals during sleep.",
+        warning: "Maximum load 500 mA.",
       },
       {
         pin: 2,
         isSquare: false,
         name: "MOSI",
         type: "BUS",
-        voltage: "3.3V (SPI MOSI)",
-        desc: "Tuyến Master Out Slave In - Vi điều khiển truyền dữ liệu tới module ngoại vi SPI (như LoRa, thẻ nhớ).",
-        warning: "Mức logic 3.3V.",
+        voltage: "3.3V SPI",
+        desc: "SPI Master Out Slave In data line.",
+        warning: "3.3V logic level.",
       },
       {
         pin: 3,
         isSquare: false,
         name: "CS/NSS",
         type: "BUS",
-        voltage: "3.3V (Chip Select)",
-        desc: "Tuyến chọn chip ngoại vi SPI (Chip Select - tích cực mức thấp). Kích hoạt module khi cần giao tiếp.",
-        warning: "Mỗi thiết bị trên đường SPI cần 1 chân CS riêng biệt.",
+        voltage: "3.3V Active-Low",
+        desc: "SPI Chip Select (active low) to enable the attached SPI device.",
+        warning: "Each SPI device requires a dedicated CS line.",
       },
       {
         pin: 4,
         isSquare: false,
         name: "SCK",
         type: "BUS",
-        voltage: "3.3V (SPI Clock)",
-        desc: "Tuyến xung nhịp đồng bộ SPI Clock do vi điều khiển phát ra (tốc độ có thể đạt từ 1MHz - 20MHz).",
-        warning: "Tuyến xung cao tần, đường mạch cần ngắn và chống nhiễu tốt.",
+        voltage: "3.3V SPI Clock",
+        desc: "Synchronous SPI clock generated by ESP32 (1–20 MHz).",
+        warning: "Keep high-frequency traces short and away from noisy power lines.",
       },
       {
         pin: 5,
@@ -310,17 +301,17 @@ const PORTS_DATA = [
         name: "Actuator3",
         type: "ACTUATOR",
         voltage: "3.3V Logic / PWM",
-        desc: "Đường tín hiệu điều khiển cơ cấu chấp hành 3 (Relay 3, còi hú báo sự cố hoặc ngõ ra cảnh báo).",
-        warning: "Cần nối qua mạch đệm cách ly quang.",
+        desc: "Control output for Actuator Channel 3 (Relay 3 / siren / beacon).",
+        warning: "Use optocoupler isolation for inductive loads.",
       },
       {
         pin: 6,
         isSquare: false,
         name: "MISO",
         type: "BUS",
-        voltage: "3.3V (SPI MISO)",
-        desc: "Tuyến Master In Slave Out - Vi điều khiển nhận dữ liệu từ module SPI gửi về.",
-        warning: "Mức logic 3.3V.",
+        voltage: "3.3V SPI",
+        desc: "SPI Master In Slave Out return line.",
+        warning: "3.3V logic level.",
       },
       {
         pin: 7,
@@ -328,8 +319,8 @@ const PORTS_DATA = [
         name: "GND",
         type: "GND",
         voltage: "0V",
-        desc: "Mass đất chung hệ thống (Common Ground).",
-        warning: "Bắt buộc đấu chung GND để SPI không bị sai lệch dữ liệu.",
+        desc: "Common system ground required for reliable high-speed SPI framing.",
+        warning: "Always tie GND firmly before applying power.",
       },
       {
         pin: 8,
@@ -337,17 +328,17 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Nguồn 5V cấp cho màn hình hoặc module có ổn áp tích hợp.",
-        warning: "Chú ý điện áp logic tương ứng.",
+        desc: "5V supply for displays or modules with onboard 3.3V LDO regulators.",
+        warning: "Verify peripheral logic tolerance before wiring.",
       },
       {
         pin: 9,
         isSquare: false,
         name: "+3V3_Peri",
         type: "POWER",
-        voltage: "+3.3V DC (Regulated)",
-        desc: "Nguồn 3.3V chuẩn cho module LoRa SX1278 (LoRa rất nhạy cảm và bắt buộc dùng nguồn 3.3V sạch).",
-        warning: "Tuyệt đối không cấp nguồn 5V vào module LoRa SX1278 (sẽ hỏng chip RF).",
+        voltage: "+3.3V Regulated",
+        desc: "Clean 3.3V supply required by RF modules such as SX1278 LoRa.",
+        warning: "Never connect 5V to SX1278 / SX1262 RF modules.",
       },
       {
         pin: 10,
@@ -355,84 +346,81 @@ const PORTS_DATA = [
         name: "5V_Peri",
         type: "POWER",
         voltage: "+5.0V DC",
-        desc: "Nguồn 5V phụ trợ nối song song.",
-        warning: "Chung ray nguồn với chân 8.",
+        desc: "Parallel +5V peripheral power pin.",
+        warning: "Shared rail with Pin 8.",
       },
     ],
   },
 ];
 
-// Sensor Wiring Encyclopedia Database
 const SENSOR_WIRING_GUIDES = [
   {
-    sensorName: "SHT30 / SHT31 / BME280 / AHT10",
-    category: "Cảm biến Nhiệt độ - Độ ẩm - Áp suất",
-    recommendedPort: "Port 1 hoặc Port 2",
+    sensorName: "SHT30 / BME280 / AHT10",
+    category: "Temperature, Humidity & Pressure (I2C)",
+    recommendedPort: "Port 1 or Port 2",
     wiring: [
-      { pinName: "VCC", target: "Pin 9 (+3V3_Peri)", note: "Nguồn sạch 3.3V" },
-      { pinName: "GND", target: "Pin 7 (GND)", note: "Mass chung" },
-      { pinName: "SDA", target: "Pin 3 (SDA)", note: "Tuyến I2C Data" },
-      { pinName: "SCL", target: "Pin 5 (SCL)", note: "Tuyến I2C Clock" },
+      { pinName: "VCC", target: "Pin 9 (+3V3_Peri)" },
+      { pinName: "GND", target: "Pin 7 (GND)" },
+      { pinName: "SDA", target: "Pin 3 (SDA)" },
+      { pinName: "SCL", target: "Pin 5 (SCL)" },
     ],
-    notes: "Có thể mắc song song tối đa nhiều cảm biến I2C (mỗi cảm biến phải khác địa chỉ I2C Hex, ví dụ SHT30 là 0x44, BME280 là 0x76).",
+    notes: "Multiple I2C sensors can be daisy-chained using distinct hex addresses (e.g., SHT30 0x44, BME280 0x76).",
   },
   {
-    sensorName: "YF-S201 / Hall Effect Water Flow",
-    category: "Cảm biến Đo Lưu Lượng Nước (Đếm Xung)",
-    recommendedPort: "Port 2 (Khuyên dùng)",
-    wiring: [
-      { pinName: "Dây Đỏ (VCC)", target: "Pin 8 (5V_Peri)", note: "Nguồn 5V cho cảm biến Hall" },
-      { pinName: "Dây Đen (GND)", target: "Pin 7 (GND)", note: "Mass chung" },
-      { pinName: "Dây Vàng (Signal)", target: "Pin 4 (Pulse/GPIO_1)", note: "Kênh đếm xung phần cứng ngắt ngoài" },
-    ],
-    notes: "Tần số xung f = 7.5 * Q (Q tính theo L/phút). Nếu ngõ ra xung là 5V, nên gắn thêm trở phân áp về 3.3V.",
-  },
-  {
-    sensorName: "Tipping Bucket Rain Gauge",
-    category: "Cảm biến Đo Lượng Mưa (Gầu Lật)",
+    sensorName: "YF-S201 Water Flow Sensor",
+    category: "Hall-Effect Pulse Counter",
     recommendedPort: "Port 2",
     wiring: [
-      { pinName: "Dây 1", target: "Pin 6 (Pulse/GPIO_2)", note: "Đếm xung ngắt gầu lật" },
-      { pinName: "Dây 2", target: "Pin 7 (GND)", note: "Mass chung" },
+      { pinName: "Red (VCC)", target: "Pin 8 (5V_Peri)" },
+      { pinName: "Black (GND)", target: "Pin 7 (GND)" },
+      { pinName: "Yellow (Pulse)", target: "Pin 4 (Pulse/GPIO_1)" },
     ],
-    notes: "Mỗi nhịp gầu lật tương ứng với 0.2mm lượng mưa. Phần mềm vi điều khiển tự động lọc dội xung (debounce 50ms).",
+    notes: "Flow rate formula: f = 7.5 × Q (L/min). Use a voltage divider if signal output exceeds 3.3V.",
+  },
+  {
+    sensorName: "Tipping-Bucket Rain Gauge",
+    category: "Precipitation Counter",
+    recommendedPort: "Port 2",
+    wiring: [
+      { pinName: "Lead 1", target: "Pin 6 (Pulse/GPIO_2)" },
+      { pinName: "Lead 2", target: "Pin 7 (GND)" },
+    ],
+    notes: "Each tip equals 0.2 mm rainfall. Firmware applies a 50 ms hardware/software debounce window.",
   },
   {
     sensorName: "PMS7003 / PMS5003 Plantower",
-    category: "Cảm biến Bụi Mịn (PM1.0, PM2.5, PM10)",
-    recommendedPort: "Port 1 (Serial UART)",
+    category: "Particulate Matter (PM1.0 / PM2.5 / PM10)",
+    recommendedPort: "Port 1 (UART2)",
     wiring: [
-      { pinName: "VCC (Pin 1, 2)", target: "Pin 8 (5V_Peri)", note: "Nguồn 5V để quạt hút laser hoạt động" },
-      { pinName: "GND (Pin 3, 4)", target: "Pin 7 (GND)", note: "Mass chung" },
-      { pinName: "TXD (Pin 9)", target: "Pin 2 (RX2)", note: "Cảm biến truyền kết quả UART vào ESP32" },
-      { pinName: "RXD (Pin 7)", target: "Pin 4 (TX2)", note: "ESP32 gửi lệnh chuyển chế độ (tùy chọn)" },
+      { pinName: "VCC (Pin 1, 2)", target: "Pin 8 (5V_Peri)" },
+      { pinName: "GND (Pin 3, 4)", target: "Pin 7 (GND)" },
+      { pinName: "TXD (Pin 9)", target: "Pin 2 (RX2)" },
+      { pinName: "RXD (Pin 7)", target: "Pin 4 (TX2)" },
     ],
-    notes: "Baudrate mặc định 9600 bps. Có thể dùng chân Pin 1 (ActivePower) kích hoạt chế độ ngủ sâu cho quạt bụi.",
+    notes: "Default 9600 bps 8N1. Use Pin 1 (ActivePower) to cut fan draw during sleep intervals.",
   },
   {
     sensorName: "SX1278 / SX1262 LoRa Module",
-    category: "Truyền thông Không Dây Tầm Xa (Long Range)",
-    recommendedPort: "Port 3 (SPI Port)",
+    category: "Long-Range RF Transceiver (SPI)",
+    recommendedPort: "Port 3 (SPI)",
     wiring: [
-      { pinName: "VCC", target: "Pin 9 (+3V3_Peri)", note: "Bắt buộc 3.3V (Cực kỳ nhạy cảm)" },
-      { pinName: "GND", target: "Pin 7 (GND)", note: "Mass chung" },
-      { pinName: "MOSI", target: "Pin 2 (MOSI)", note: "SPI Data Out" },
-      { pinName: "MISO", target: "Pin 6 (MISO)", note: "SPI Data In" },
-      { pinName: "SCK", target: "Pin 4 (SCK)", note: "SPI Clock" },
-      { pinName: "NSS / CS", target: "Pin 3 (CS)", note: "SPI Chip Select" },
+      { pinName: "VCC", target: "Pin 9 (+3V3_Peri)" },
+      { pinName: "GND", target: "Pin 7 (GND)" },
+      { pinName: "MOSI / MISO", target: "Pin 2 / Pin 6" },
+      { pinName: "SCK / NSS", target: "Pin 4 / Pin 3" },
     ],
-    notes: "Module LoRa cho phép truyền tin xuyên vật cản từ 1-5km giữa các trạm Gateway hoặc Node ngoài tầm Wi-Fi Mesh.",
+    notes: "Strictly 3.3V supply. Supports 1–5 km backhaul links outside standard Wi-Fi Mesh coverage.",
   },
   {
-    sensorName: "Relay 12V/24V / Van Điện Từ / Còi Báo",
-    category: "Cơ Cấu Chấp Hành (Actuators)",
-    recommendedPort: "Port 1, 2 hoặc 3 (Tương ứng Actuator 1, 2, 3)",
+    sensorName: "Relay / Solenoid Valve / Alarm",
+    category: "Hardware Actuators",
+    recommendedPort: "Port 1, 2, or 3",
     wiring: [
-      { pinName: "Signal IN", target: "Pin 6 (Port 1) hoặc Pin 2 (Port 2) hoặc Pin 5 (Port 3)", note: "Lệnh đóng ngắt 3.3V" },
-      { pinName: "VCC Logic", target: "Pin 8 (5V_Peri) hoặc Pin 9 (3V3)", note: "Nguồn nuôi mạch đệm" },
-      { pinName: "GND", target: "Pin 7 (GND)", note: "Chung mass điều khiển" },
+      { pinName: "Signal IN", target: "P1:Pin6 / P2:Pin2 / P3:Pin5" },
+      { pinName: "VCC Logic", target: "Pin 8 (5V) or Pin 9 (3.3V)" },
+      { pinName: "GND", target: "Pin 7 (GND)" },
     ],
-    notes: "Bắt buộc sử dụng mạch điều khiển có cách ly quang (Optocoupler) và Diode dập xung ngược để chống treo MCU.",
+    notes: "Always use optocoupler-isolated relay boards with flyback diodes to prevent MCU brownouts.",
   },
 ];
 
@@ -441,15 +429,16 @@ export default function HardwarePinout() {
   const [selectedPinNum, setSelectedPinNum] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const activePort = useMemo(() => {
-    return PORTS_DATA.find((p) => p.id === selectedPortId) || PORTS_DATA[0];
-  }, [selectedPortId]);
+  const activePort = useMemo(
+    () => PORTS_DATA.find((p) => p.id === selectedPortId) || PORTS_DATA[0],
+    [selectedPortId]
+  );
 
-  const activePin = useMemo(() => {
-    return activePort.pins.find((p) => p.pin === selectedPinNum) || activePort.pins[0];
-  }, [activePort, selectedPinNum]);
+  const activePin = useMemo(
+    () => activePort.pins.find((p) => p.pin === selectedPinNum) || activePort.pins[0],
+    [activePort, selectedPinNum]
+  );
 
-  // Check if a pin matches search query
   const isPinMatched = (pinObj) => {
     if (!searchQuery.trim()) return false;
     const q = searchQuery.toLowerCase().trim();
@@ -461,581 +450,361 @@ export default function HardwarePinout() {
     );
   };
 
+  const renderPinRow = (pinNumbers) => (
+    <Box sx={{ display: "flex", justifyContent: "space-around", alignItems: "center", gap: 1 }}>
+      {pinNumbers.map((pNum) => {
+        const pObj = activePort.pins.find((x) => x.pin === pNum);
+        const isSelected = selectedPinNum === pNum;
+        const matched = isPinMatched(pObj);
+        const style = PIN_TYPES[pObj.type] || PIN_TYPES.BUS;
+
+        return (
+          <Tooltip key={pNum} title={`Pin ${pNum}: ${pObj.name} (${pObj.voltage})`} arrow>
+            <ButtonBase
+              component="button"
+              type="button"
+              aria-label={`Select Pin ${pNum} ${pObj.name}`}
+              aria-pressed={isSelected}
+              onClick={() => setSelectedPinNum(pNum)}
+              sx={{
+                width: 56,
+                height: 56,
+                borderRadius: pObj.isSquare ? "8px" : "50%",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: isSelected ? style.border : style.bg,
+                border: isSelected
+                  ? `2px solid ${TOKENS.textPrimary}`
+                  : matched
+                  ? `2px solid ${TOKENS.accent}`
+                  : `1px solid ${style.border}`,
+                transition: "border-color 120ms ease, background-color 120ms ease",
+                "&:hover": { borderColor: TOKENS.textPrimary },
+              }}
+            >
+              <Typography sx={{ color: isSelected ? "#FFFFFF" : style.color, fontSize: "0.6875rem", fontWeight: 700, lineHeight: 1.1, ...monoSx }}>
+                P{pNum}
+              </Typography>
+              <Typography
+                sx={{
+                  color: TOKENS.textPrimary,
+                  fontSize: "0.5625rem",
+                  mt: 0.25,
+                  maxWidth: 48,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {pObj.name}
+              </Typography>
+            </ButtonBase>
+          </Tooltip>
+        );
+      })}
+    </Box>
+  );
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <VuiBox py={2}>
-        {/* Title & Search Header - Clean & Minimalist */}
-        <Card sx={{ ...cardSx, mb: 2.5 }}>
-          <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} md={7}>
-              <VuiTypography variant="h5" color="white" fontWeight="bold" mb={0.5}>
-                Hardware Pinout & Sơ Đồ Chân Cắm
-              </VuiTypography>
-              <VuiTypography variant="caption" color="text">
-                Tra cứu sơ đồ kết nối chân mạch và cẩm nang đấu nối cảm biến cho MSMS Node / Root PCB
-              </VuiTypography>
-            </Grid>
 
-            {/* Clean Quick Search Bar without icon */}
-            <Grid item xs={12} md={5}>
-              <TextField
-                fullWidth
-                size="small"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm nhanh: I2C, UART, 5V, Pulse, Actuator..."
-                sx={{
-                  "& .MuiOutlinedInput-root": {
-                    borderRadius: "10px",
-                    background: "rgba(10, 14, 35, 0.6)",
-                    border: "1px solid rgba(255, 255, 255, 0.12)",
-                    color: "#fff",
-                    "& fieldset": { borderColor: "transparent" },
-                  },
-                }}
-              />
-            </Grid>
+      {/* Search & Quick Filter Bar */}
+      <Box sx={{ ...panelSx, mb: 2.5 }}>
+        <Grid container spacing={2} alignItems="center">
+          <Grid item xs={12} md={7}>
+            <Typography component="h2" sx={sectionTitleSx}>
+              MSMS Node / Root PCB Pinout Reference
+            </Typography>
+            <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mt: 0.25 }}>
+              Interactive 2×5 IDC header pin map, electrical ratings, and sensor wiring guide.
+            </Typography>
           </Grid>
+          <Grid item xs={12} md={5}>
+            <TextField
+              fullWidth
+              size="small"
+              label="Highlight Pin Signal"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search I2C, UART, SPI, 5V, Pulse, Actuator..."
+              sx={filterInputSx}
+            />
+          </Grid>
+        </Grid>
 
-          {/* Quick Filter Tags - Clean Flat Style */}
-          <VuiBox display="flex" flexWrap="wrap" gap={1} mt={1.8}>
-            <VuiTypography variant="caption" color="text" sx={{ display: "flex", alignItems: "center", mr: 0.5 }}>
-              Lọc nhanh:
-            </VuiTypography>
-            {["I2C", "UART", "SPI", "Pulse", "Actuator", "5V", "3.3V", "GND"].map((tag) => (
-              <Chip
-                key={tag}
-                label={tag}
-                size="small"
-                onClick={() => setSearchQuery(tag)}
-                sx={{
-                  backgroundColor: searchQuery.toLowerCase() === tag.toLowerCase() ? "rgba(0, 117, 255, 0.35)" : "rgba(255,255,255,0.06)",
-                  border: searchQuery.toLowerCase() === tag.toLowerCase() ? "1px solid #00d4ff" : "1px solid rgba(255,255,255,0.1)",
-                  color: "#fff",
-                  cursor: "pointer",
-                  fontSize: "11px",
-                  borderRadius: "6px",
-                  boxShadow: "none",
-                }}
-              />
-            ))}
-            {searchQuery && (
-              <Chip
-                label="Xóa lọc"
-                size="small"
-                onDelete={() => setSearchQuery("")}
-                sx={{ backgroundColor: "rgba(239, 68, 68, 0.15)", color: "#f87171", border: "1px solid rgba(239,68,68,0.3)" }}
-              />
-            )}
-          </VuiBox>
-        </Card>
-
-        {/* Port Selection Tabs - Flat & Clean */}
-        <VuiBox display="flex" gap={1.5} mb={2.5} flexWrap="wrap">
-          {PORTS_DATA.map((p) => {
-            const isSelected = p.id === selectedPortId;
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 1.5, alignItems: "center" }}>
+          <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mr: 0.5 }}>Quick filter:</Typography>
+          {["I2C", "UART", "SPI", "Pulse", "Actuator", "5V", "3.3V", "GND"].map((tag) => {
+            const active = searchQuery.toLowerCase() === tag.toLowerCase();
             return (
               <Button
-                key={p.id}
+                key={tag}
+                size="small"
+                onClick={() => setSearchQuery(active ? "" : tag)}
+                sx={{
+                  minWidth: 0,
+                  px: 1.25,
+                  py: 0.25,
+                  minHeight: "26px",
+                  fontSize: "0.75rem",
+                  textTransform: "none",
+                  borderRadius: "6px",
+                  color: active ? TOKENS.accent : TOKENS.textSecondary,
+                  backgroundColor: active ? TOKENS.accentTint : TOKENS.bgWell,
+                  border: `1px solid ${active ? TOKENS.accentBorder : TOKENS.borderSubtle}`,
+                }}
+              >
+                {tag}
+              </Button>
+            );
+          })}
+          {searchQuery && (
+            <Button size="small" onClick={() => setSearchQuery("")} sx={{ fontSize: "0.75rem", color: TOKENS.error, textTransform: "none", minHeight: "26px" }}>
+              Clear
+            </Button>
+          )}
+        </Box>
+      </Box>
+
+      {/* Port Selector Tabs */}
+      <Grid container spacing={1.5} mb={2.5}>
+        {PORTS_DATA.map((p) => {
+          const isSelected = p.id === selectedPortId;
+          return (
+            <Grid item xs={12} md={4} key={p.id}>
+              <ButtonBase
+                component="button"
+                type="button"
                 onClick={() => {
                   setSelectedPortId(p.id);
                   setSelectedPinNum(1);
                 }}
                 sx={{
-                  flex: "1 1 200px",
-                  py: 1.2,
-                  px: 2,
-                  borderRadius: "10px",
-                  background: isSelected ? "rgba(0, 117, 255, 0.2)" : "rgba(15, 21, 55, 0.5)",
-                  border: isSelected ? "1px solid #00d4ff" : "1px solid rgba(255, 255, 255, 0.1)",
-                  color: "#fff",
+                  ...panelSx,
+                  p: "14px 16px",
+                  width: "100%",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "flex-start",
-                  boxShadow: "none",
-                  textTransform: "none",
-                  "&:hover": {
-                    background: "rgba(0, 117, 255, 0.12)",
-                    borderColor: "rgba(0, 212, 255, 0.6)",
-                  },
+                  textAlign: "left",
+                  borderColor: isSelected ? TOKENS.accent : TOKENS.borderDefault,
+                  backgroundColor: isSelected ? TOKENS.bgElevated : TOKENS.bgSurface,
                 }}
               >
-                <VuiBox display="flex" justifyContent="space-between" width="100%" alignItems="center" mb={0.4}>
-                  <VuiTypography variant="button" color="white" fontWeight="bold">
+                <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: 1, mb: 0.5 }}>
+                  <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.textPrimary }}>
                     {p.name}
-                  </VuiTypography>
-                  <Chip
-                    size="small"
-                    label={p.badge}
-                    sx={{
-                      height: 18,
-                      fontSize: "0.68rem",
-                      fontWeight: "bold",
-                      color: isSelected ? "#00d4ff" : "#a0aec0",
-                      background: "rgba(255, 255, 255, 0.06)",
-                      border: "1px solid rgba(255, 255, 255, 0.1)",
-                    }}
-                  />
-                </VuiBox>
-                <VuiTypography variant="caption" color="text" textAlign="left" sx={{ fontSize: "11px" }}>
+                  </Typography>
+                  <Box component="span" sx={statusBadgeSx(isSelected ? "info" : "neutral")}>
+                    {p.badge}
+                  </Box>
+                </Box>
+                <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
                   {p.title}
-                </VuiTypography>
-              </Button>
-            );
-          })}
-        </VuiBox>
+                </Typography>
+              </ButtonBase>
+            </Grid>
+          );
+        })}
+      </Grid>
 
-        {/* Main Pinout Visualizer Grid */}
-        <Grid container spacing={2.5} mb={2.5}>
-          {/* Left Column: Visual IDC Connector (2x5 Grid) */}
-          <Grid item xs={12} lg={6}>
-            <Card sx={{ ...cardSx, height: "100%" }}>
-              <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
-                <VuiBox>
-                  <VuiTypography variant="button" color="white" fontWeight="bold">
-                    {activePort.name} - Header IDC (2x5 Pins)
-                  </VuiTypography>
-                  <VuiTypography variant="caption" color="text" display="block">
-                    Sơ đồ chân nhìn từ mặt trên PCB. Click vào từng chân để xem chi tiết.
-                  </VuiTypography>
-                </VuiBox>
-                <Chip
-                  size="small"
-                  label={activePort.badge}
-                  sx={{
-                    height: 22,
-                    fontSize: "0.72rem",
-                    color: "#00d4ff",
-                    background: "rgba(0, 212, 255, 0.12)",
-                    border: "1px solid rgba(0, 212, 255, 0.3)",
-                  }}
-                />
-              </VuiBox>
+      {/* Pin Visualizer & Pin Inspector */}
+      <Grid container spacing={2.5} mb={2.5} alignItems="stretch">
+        <Grid item xs={12} lg={6}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+            <Box>
+              <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.5 }}>
+                <Box>
+                  <Typography component="h3" sx={sectionTitleSx}>
+                    {activePort.name} — 2×5 IDC Header
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
+                    Top PCB view. Select any pin to inspect electrical details.
+                  </Typography>
+                </Box>
+                <Box component="span" sx={statusBadgeSx("info")}>
+                  Pin 1 = Square Pad
+                </Box>
+              </Box>
 
-              {/* Clean Flat PCB Header Box without neon glow */}
-              <VuiBox
-                sx={{
-                  p: 2.5,
-                  borderRadius: "12px",
-                  background: "rgba(10, 15, 38, 0.9)",
-                  border: "1px solid rgba(255, 255, 255, 0.12)",
-                  my: 1.5,
-                }}
-              >
-                {/* PCB Silk Label */}
-                <VuiBox display="flex" justifyContent="space-between" mb={1.8} px={0.5}>
-                  <VuiTypography variant="caption" sx={{ color: "#38bdf8", fontWeight: "bold", letterSpacing: "0.5px" }}>
-                    PCB SILK: {activePort.name.toUpperCase()} (TOP VIEW)
-                  </VuiTypography>
-                  <VuiTypography variant="caption" sx={{ color: "#94a3b8" }}>
-                    PIN 1: SQUARE PAD [■]
-                  </VuiTypography>
-                </VuiBox>
+              <Box sx={{ ...wellSx, p: 2.5, my: 1.5 }}>
+                <Typography sx={{ ...labelCapsSx, mb: 1.5, ...monoSx }}>
+                  PCB SILK: {activePort.name.toUpperCase()} (TOP VIEW)
+                </Typography>
 
-                {/* 2x5 IDC Pin Header Grid Layout */}
-                <VuiBox display="flex" flexDirection="column" gap={1.8}>
-                  {/* Row 1: Even Pins (2, 4, 6, 8, 10) */}
-                  <VuiBox display="flex" justifyContent="space-around" alignItems="center">
-                    {[2, 4, 6, 8, 10].map((pNum) => {
-                      const pObj = activePort.pins.find((x) => x.pin === pNum);
-                      const isSelected = selectedPinNum === pNum;
-                      const matched = isPinMatched(pObj);
-                      const style = PIN_TYPES[pObj.type] || PIN_TYPES.BUS;
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                  {renderPinRow([2, 4, 6, 8, 10])}
+                  <Box sx={{ height: 1, backgroundColor: TOKENS.borderDefault }} />
+                  {renderPinRow([1, 3, 5, 7, 9])}
+                </Box>
+              </Box>
+            </Box>
 
-                      return (
-                        <Tooltip key={pNum} title={`${pObj.name} (${pObj.voltage})`} arrow>
-                          <VuiBox
-                            onClick={() => setSelectedPinNum(pNum)}
-                            sx={{
-                              width: 54,
-                              height: 54,
-                              borderRadius: "50%",
-                              display: "flex",
-                              flexDirection: "column",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              cursor: "pointer",
-                              background: isSelected ? style.border : style.bg,
-                              border: isSelected
-                                ? "2px solid #ffffff"
-                                : matched
-                                ? "2px solid #38bdf8"
-                                : `1px solid ${style.border}`,
-                              boxShadow: "none",
-                              transition: "all 0.15s ease",
-                              "&:hover": {
-                                borderColor: "#ffffff",
-                              },
-                            }}
-                          >
-                            <VuiTypography
-                              variant="caption"
-                              fontWeight="bold"
-                              sx={{
-                                color: isSelected ? "#ffffff" : style.color,
-                                fontSize: "11px",
-                                lineHeight: 1,
-                              }}
-                            >
-                              P{pNum}
-                            </VuiTypography>
-                            <VuiTypography
-                              variant="caption"
-                              sx={{
-                                color: "#ffffff",
-                                fontSize: "9px",
-                                mt: "2px",
-                                textAlign: "center",
-                                maxWidth: "48px",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {pObj.name}
-                            </VuiTypography>
-                          </VuiBox>
-                        </Tooltip>
-                      );
-                    })}
-                  </VuiBox>
-
-                  {/* Divider line representing IDC Key notch */}
-                  <VuiBox
-                    sx={{
-                      height: "1px",
-                      background: "rgba(255, 255, 255, 0.12)",
-                      my: 0.5,
-                    }}
-                  />
-
-                  {/* Row 2: Odd Pins (1, 3, 5, 7, 9) */}
-                  <VuiBox display="flex" justifyContent="space-around" alignItems="center">
-                    {[1, 3, 5, 7, 9].map((pNum) => {
-                      const pObj = activePort.pins.find((x) => x.pin === pNum);
-                      const isSelected = selectedPinNum === pNum;
-                      const matched = isPinMatched(pObj);
-                      const style = PIN_TYPES[pObj.type] || PIN_TYPES.BUS;
-
-                      return (
-                        <Tooltip key={pNum} title={`${pObj.name} (${pObj.voltage})`} arrow>
-                          <VuiBox
-                            onClick={() => setSelectedPinNum(pNum)}
-                            sx={{
-                              width: 54,
-                              height: 54,
-                              // Square pad for Pin 1 like physical PCB
-                              borderRadius: pObj.isSquare ? "8px" : "50%",
-                              display: "flex",
-                              flexDirection: "column",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              cursor: "pointer",
-                              background: isSelected ? style.border : style.bg,
-                              border: isSelected
-                                ? "2px solid #ffffff"
-                                : matched
-                                ? "2px solid #38bdf8"
-                                : `1px solid ${style.border}`,
-                              boxShadow: "none",
-                              transition: "all 0.15s ease",
-                              "&:hover": {
-                                borderColor: "#ffffff",
-                              },
-                            }}
-                          >
-                            <VuiTypography
-                              variant="caption"
-                              fontWeight="bold"
-                              sx={{
-                                color: isSelected ? "#ffffff" : style.color,
-                                fontSize: "11px",
-                                lineHeight: 1,
-                              }}
-                            >
-                              P{pNum} {pObj.isSquare ? "■" : ""}
-                            </VuiTypography>
-                            <VuiTypography
-                              variant="caption"
-                              sx={{
-                                color: "#ffffff",
-                                fontSize: "9px",
-                                mt: "2px",
-                                textAlign: "center",
-                                maxWidth: "48px",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {pObj.name}
-                            </VuiTypography>
-                          </VuiBox>
-                        </Tooltip>
-                      );
-                    })}
-                  </VuiBox>
-                </VuiBox>
-              </VuiBox>
-
-              {/* Clean Flat Legend */}
-              <VuiBox display="flex" flexWrap="wrap" gap={2} mt={1.5}>
-                {Object.entries(PIN_TYPES).map(([k, v]) => (
-                  <VuiBox key={k} display="flex" alignItems="center" gap={0.8}>
-                    <VuiBox
-                      sx={{
-                        width: 10,
-                        height: 10,
-                        borderRadius: "2px",
-                        backgroundColor: v.color,
-                      }}
-                    />
-                    <VuiTypography variant="caption" sx={{ color: "rgba(255,255,255,0.7)", fontSize: "11px" }}>
-                      {v.label}
-                    </VuiTypography>
-                  </VuiBox>
-                ))}
-              </VuiBox>
-            </Card>
-          </Grid>
-
-          {/* Right Column: Pin Inspector Details - Flat & Clean */}
-          <Grid item xs={12} lg={6}>
-            <Card sx={{ ...cardSx, height: "100%" }}>
-              {/* Header Details */}
-              <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                <VuiBox display="flex" alignItems="center" gap={1.5}>
-                  <VuiBox
-                    sx={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: activePin.isSquare ? "8px" : "50%",
-                      background: PIN_TYPES[activePin.type]?.color || "#38bdf8",
-                      display: "grid",
-                      placeItems: "center",
-                      color: "#060b28",
-                      fontWeight: "bold",
-                      fontSize: "17px",
-                    }}
-                  >
-                    {activePin.pin}
-                  </VuiBox>
-                  <VuiBox>
-                    <VuiTypography variant="h5" color="white" fontWeight="bold">
-                      {activePin.name}
-                    </VuiTypography>
-                    <VuiTypography variant="caption" sx={{ color: PIN_TYPES[activePin.type]?.color, fontWeight: "bold" }}>
-                      {PIN_TYPES[activePin.type]?.label}
-                    </VuiTypography>
-                  </VuiBox>
-                </VuiBox>
-                <Chip
-                  label={activePin.voltage}
-                  size="small"
-                  sx={{
-                    backgroundColor: "rgba(255, 255, 255, 0.08)",
-                    color: "#fff",
-                    fontWeight: "bold",
-                    border: "1px solid rgba(255, 255, 255, 0.15)",
-                  }}
-                />
-              </VuiBox>
-
-              {/* Technical Description Box */}
-              <VuiBox
-                sx={{
-                  p: 2,
-                  borderRadius: "10px",
-                  background: "rgba(0, 0, 0, 0.2)",
-                  border: "1px solid rgba(255, 255, 255, 0.08)",
-                  mb: 1.8,
-                }}
-              >
-                <VuiTypography variant="caption" color="text" display="block" mb={0.4} fontWeight="bold">
-                  CHỨC NĂNG KỸ THUẬT:
-                </VuiTypography>
-                <VuiTypography variant="button" color="white" display="block" sx={{ lineHeight: 1.6, fontSize: "12px" }}>
-                  {activePin.desc}
-                </VuiTypography>
-              </VuiBox>
-
-              {/* Safety & Warning Box - Clean Minimalist Style */}
-              <VuiBox
-                sx={{
-                  p: 1.8,
-                  borderRadius: "10px",
-                  background: "rgba(239, 68, 68, 0.08)",
-                  border: "1px solid rgba(239, 68, 68, 0.25)",
-                  mb: 1.8,
-                }}
-              >
-                <VuiTypography variant="caption" sx={{ color: "#f87171", fontWeight: "bold", display: "block", mb: 0.3 }}>
-                  LƯU Ý ĐẤU DÂY & BẢO VỆ CHỐNG CHÁY MẠCH:
-                </VuiTypography>
-                <VuiTypography variant="caption" sx={{ color: "#fca5a5", display: "block", fontSize: "11.5px" }}>
-                  {activePin.warning}
-                </VuiTypography>
-              </VuiBox>
-
-              {/* Port Summary & Recommended sensors */}
-              <VuiBox mt="auto" pt={1}>
-                <VuiTypography variant="caption" color="text" display="block" mb={0.3}>
-                  ỨNG DỤNG KHUYÊN DÙNG CHO {activePort.name.toUpperCase()}:
-                </VuiTypography>
-                <VuiTypography variant="caption" sx={{ color: "#34d399", fontWeight: "bold" }}>
-                  {activePort.recommended}
-                </VuiTypography>
-              </VuiBox>
-            </Card>
-          </Grid>
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mt: 1 }}>
+              {Object.entries(PIN_TYPES).map(([k, v]) => (
+                <Box key={k} sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+                  <Box sx={{ width: 9, height: 9, borderRadius: "2px", backgroundColor: v.color }} />
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>{v.label}</Typography>
+                </Box>
+              ))}
+            </Box>
+          </Box>
         </Grid>
 
-        {/* Section: Wiring Encyclopedia Guide - Clean Table/List without icon overload */}
-        <Card sx={{ ...cardSx, mb: 2.5 }}>
-          <VuiBox mb={2}>
-            <VuiTypography variant="button" color="white" fontWeight="bold">
-              Cẩm Nang Đấu Dây Cảm Biến Chuẩn (Wiring Encyclopedia)
-            </VuiTypography>
-            <VuiTypography variant="caption" color="text" display="block">
-              Chi tiết các chân nối cho từng dòng cảm biến thực tế trong dự án
-            </VuiTypography>
-          </VuiBox>
-
-          <Grid container spacing={2}>
-            {SENSOR_WIRING_GUIDES.map((guide, idx) => (
-              <Grid item xs={12} md={6} lg={4} key={idx}>
-                <VuiBox
+        <Grid item xs={12} lg={6}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <Box
                   sx={{
-                    p: 2,
-                    borderRadius: "12px",
-                    background: "rgba(10, 15, 38, 0.6)",
-                    border: "1px solid rgba(255, 255, 255, 0.08)",
-                    height: "100%",
-                    display: "flex",
-                    flexDirection: "column",
+                    width: 40,
+                    height: 40,
+                    borderRadius: activePin.isSquare ? "8px" : "50%",
+                    backgroundColor: PIN_TYPES[activePin.type]?.bg,
+                    border: `1.5px solid ${PIN_TYPES[activePin.type]?.color}`,
+                    color: PIN_TYPES[activePin.type]?.color,
+                    display: "grid",
+                    placeItems: "center",
+                    fontWeight: 700,
+                    fontSize: "0.9375rem",
+                    ...monoSx,
                   }}
                 >
-                  <VuiBox mb={1}>
-                    <VuiTypography variant="button" color="white" fontWeight="bold" display="block">
-                      {guide.sensorName}
-                    </VuiTypography>
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "11px" }}>
-                      {guide.category}
-                    </VuiTypography>
-                  </VuiBox>
+                  {activePin.pin}
+                </Box>
+                <Box>
+                  <Typography sx={{ fontSize: "1.0625rem", fontWeight: 600, color: TOKENS.textPrimary, ...monoSx }}>
+                    {activePin.name}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: PIN_TYPES[activePin.type]?.color, fontWeight: 600 }}>
+                    {PIN_TYPES[activePin.type]?.label}
+                  </Typography>
+                </Box>
+              </Box>
+              <Box component="span" sx={statusBadgeSx("neutral")}>
+                {activePin.voltage}
+              </Box>
+            </Box>
 
-                  <Chip
-                    label={`Cổng: ${guide.recommendedPort}`}
-                    size="small"
-                    sx={{
-                      backgroundColor: "rgba(56, 189, 248, 0.12)",
-                      color: "#38bdf8",
-                      fontSize: "10.5px",
-                      mb: 1.5,
-                      alignSelf: "flex-start",
-                      height: 20,
-                    }}
-                  />
+            <Box sx={wellSx}>
+              <Typography sx={{ ...labelCapsSx, mb: 0.5 }}>Technical Function</Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary, lineHeight: 1.55 }}>
+                {activePin.desc}
+              </Typography>
+            </Box>
 
-                  {/* Wiring List */}
-                  <VuiBox display="flex" flexDirection="column" gap={0.8} mb={1.5}>
-                    {guide.wiring.map((w, wIdx) => (
-                      <VuiBox
-                        key={wIdx}
-                        display="flex"
-                        justifyContent="space-between"
-                        alignItems="center"
-                        sx={{
-                          py: 0.4,
-                          px: 1,
-                          borderRadius: "6px",
-                          background: "rgba(255, 255, 255, 0.03)",
-                        }}
-                      >
-                        <VuiTypography variant="caption" sx={{ color: "#fbbf24", fontWeight: "bold" }}>
-                          {w.pinName}
-                        </VuiTypography>
-                        <VuiTypography variant="caption" color="white">
-                          ➔ {w.target}
-                        </VuiTypography>
-                      </VuiBox>
-                    ))}
-                  </VuiBox>
+            <Box sx={{ ...wellSx, backgroundColor: TOKENS.errorTint, borderColor: TOKENS.errorBorder }}>
+              <Typography sx={{ ...labelCapsSx, color: TOKENS.error, mb: 0.5 }}>
+                Wiring &amp; Electrical Safety
+              </Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary, lineHeight: 1.5 }}>
+                {activePin.warning}
+              </Typography>
+            </Box>
 
-                  <VuiTypography variant="caption" sx={{ color: "rgba(255,255,255,0.6)", mt: "auto", fontSize: "11px" }}>
-                    • {guide.notes}
-                  </VuiTypography>
-                </VuiBox>
-              </Grid>
-            ))}
-          </Grid>
-        </Card>
+            <Box sx={{ mt: "auto", pt: 0.5 }}>
+              <Typography sx={labelCapsSx}>Recommended Peripherals ({activePort.name})</Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.success, mt: 0.25 }}>
+                {activePort.recommended}
+              </Typography>
+            </Box>
+          </Box>
+        </Grid>
+      </Grid>
 
-        {/* Section: Jumpers & ActivePower Energy Guide */}
-        <Card sx={{ ...cardSx }}>
-          <VuiBox mb={2}>
-            <VuiTypography variant="button" color="white" fontWeight="bold">
-              Hướng Dẫn Cấu Hình Jumper & Cơ Chế Tiết Kiệm Năng Lượng
-            </VuiTypography>
-            <VuiTypography variant="caption" color="text" display="block">
-              Tối ưu nguồn nuôi và cơ chế ngắt mở ActivePower cho các trạm chạy pin / năng lượng mặt trời
-            </VuiTypography>
-          </VuiBox>
+      {/* Sensor Wiring Reference */}
+      <Box sx={{ ...panelSx, mb: 2.5 }}>
+        <Typography component="h2" sx={sectionTitleSx}>
+          Standard Sensor Wiring Guide
+        </Typography>
+        <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25, mb: 2 }}>
+          Verified pin mappings for supported environmental, particulate, RF, and relay peripherals.
+        </Typography>
 
-          <Grid container spacing={2}>
-            {/* ActivePower Explanation */}
-            <Grid item xs={12} md={6}>
-              <VuiBox
-                sx={{
-                  p: 2,
-                  borderRadius: "10px",
-                  background: "rgba(245, 158, 11, 0.06)",
-                  border: "1px solid rgba(245, 158, 11, 0.2)",
-                  height: "100%",
-                }}
-              >
-                <VuiTypography variant="button" sx={{ color: "#fbbf24", fontWeight: "bold", display: "block", mb: 0.8 }}>
-                  CƠ CHẾ NGUỒN TIẾT KIỆM ACTIVE POWER (PIN 1)
-                </VuiTypography>
-                <VuiTypography variant="caption" color="white" sx={{ lineHeight: 1.6, display: "block", mb: 0.8 }}>
-                  Chân số 1 (ActivePower) trên cả 3 cổng IDC được mắc qua một tầng công tắc điện tử MOSFET điều khiển bởi vi điều khiển.
-                </VuiTypography>
-                <VuiTypography variant="caption" color="text" sx={{ lineHeight: 1.6, display: "block" }}>
-                  • <b>Khi hoạt động đo</b>: MCU kéo tín hiệu ON để cấp nguồn nuôi cảm biến.<br />
-                  • <b>Khi ngủ sâu (Deep Sleep)</b>: MCU kéo tín hiệu OFF để ngắt hoàn toàn dòng tĩnh của cảm biến, đưa dòng tiêu thụ về dưới <b>20µA</b>, giúp trạm hoạt động bền bỉ bằng pin nhiều tháng.
-                </VuiTypography>
-              </VuiBox>
+        <Grid container spacing={2}>
+          {SENSOR_WIRING_GUIDES.map((guide) => (
+            <Grid item xs={12} md={6} lg={4} key={guide.sensorName}>
+              <Box sx={{ ...wellSx, height: "100%", display: "flex", flexDirection: "column", gap: 1.25 }}>
+                <Box>
+                  <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.textPrimary }}>
+                    {guide.sensorName}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
+                    {guide.category}
+                  </Typography>
+                </Box>
+
+                <Box>
+                  <Box component="span" sx={statusBadgeSx("info")}>
+                    {guide.recommendedPort}
+                  </Box>
+                </Box>
+
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                  {guide.wiring.map((w) => (
+                    <Box
+                      key={w.pinName}
+                      sx={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        py: 0.5,
+                        px: 1,
+                        borderRadius: "6px",
+                        backgroundColor: TOKENS.bgSurface,
+                        fontSize: "0.75rem",
+                      }}
+                    >
+                      <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: TOKENS.warning, ...monoSx }}>
+                        {w.pinName}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textPrimary, ...monoSx }}>
+                        {w.target}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Box>
+
+                <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: "auto", lineHeight: 1.45 }}>
+                  {guide.notes}
+                </Typography>
+              </Box>
             </Grid>
+          ))}
+        </Grid>
+      </Box>
 
-            {/* Solder Jumpers Explanation */}
-            <Grid item xs={12} md={6}>
-              <VuiBox
-                sx={{
-                  p: 2,
-                  borderRadius: "10px",
-                  background: "rgba(56, 189, 248, 0.06)",
-                  border: "1px solid rgba(56, 189, 248, 0.2)",
-                  height: "100%",
-                }}
-              >
-                <VuiTypography variant="button" sx={{ color: "#38bdf8", fontWeight: "bold", display: "block", mb: 0.8 }}>
-                  CẤU HÌNH JUMPER HÀN NGUỒN (P1 - P5) TRÊN PCB
-                </VuiTypography>
-                <VuiTypography variant="caption" color="white" sx={{ lineHeight: 1.6, display: "block", mb: 0.8 }}>
-                  Khu vực giữa các cổng IDC trên PCB có các pad hàn jumper nguồn:
-                </VuiTypography>
-                <VuiTypography variant="caption" color="text" sx={{ lineHeight: 1.6, display: "block" }}>
-                  • <b>Jumper P1, P2, P3 (+5V)</b>: Kết nối đường nguồn dương 5V đầu vào vào ray nguồn `5V_Peri` của các port.<br />
-                  • <b>Jumper P4, P5 (GND)</b>: Nối mass chung công suất cao chống nhiễu ground loop.<br />
-                  • <b>Nút bấm BOOT</b>: Dùng đưa vi điều khiển về chế độ nạp Firmware UART qua cổng debug khi nạp bằng cáp USB-TTL.
-                </VuiTypography>
-              </VuiBox>
-            </Grid>
+      {/* ActivePower & PCB Jumpers */}
+      <Box sx={panelSx}>
+        <Typography component="h2" sx={{ ...sectionTitleSx, mb: 1.5 }}>
+          PCB Solder Jumpers &amp; ActivePower Duty Cycling
+        </Typography>
+        <Grid container spacing={2}>
+          <Grid item xs={12} md={6}>
+            <Box sx={{ ...wellSx, height: "100%" }}>
+              <Typography sx={{ ...labelCapsSx, color: TOKENS.warning, mb: 0.75 }}>
+                ActivePower MOSFET Switch (Pin 1)
+              </Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, lineHeight: 1.6 }}>
+                Pin 1 across all three IDC headers is gated by an MCU-controlled MOSFET switch. During active sampling the rail powers attached sensors; during ESP32 Deep Sleep the MCU disconnects Pin 1 to bring quiescent draw below 20 µA for battery and solar deployments.
+              </Typography>
+            </Box>
           </Grid>
-        </Card>
-      </VuiBox>
-      <Footer />
+          <Grid item xs={12} md={6}>
+            <Box sx={{ ...wellSx, height: "100%" }}>
+              <Typography sx={{ ...labelCapsSx, color: TOKENS.accent, mb: 0.75 }}>
+                Power Jumpers (P1–P5) &amp; Boot Header
+              </Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, lineHeight: 1.6 }}>
+                Jumpers P1–P3 bridge the upstream +5V supply onto each port&apos;s 5V_Peri rail. Jumpers P4–P5 tie high-current ground planes together to prevent ground loops. Hold the BOOT button while resetting to enter UART ROM bootloader mode for USB-TTL flashing.
+              </Typography>
+            </Box>
+          </Grid>
+        </Grid>
+      </Box>
     </DashboardLayout>
   );
 }

@@ -48,15 +48,17 @@ static char auto_scan_menu_label[24] = "Auto Scan";
 static char auto_scan_on_label[20] = "Turn ON";
 static char auto_scan_off_label[20] = "Turn OFF";
 static char send_freq_label[24] = "Freq: 1Hz";
-static char stress_test_label[24] = "Stress: OFF";
+static char stress_test_label[24] = "Test: OFF";
 
-static const uint16_t FREQ_PRESETS_HZ[] = {0, 1, 10, 50, 100, 200, 500, 1000};
-static char freq_preset_labels[8][20];
+static const uint16_t FREQ_PRESETS_HZ[] = {0,   1,    10,   50,   100,  200,
+                                           500, 1000, 2000, 5000, 10000};
+static char freq_preset_labels[11][20];
+static char wave_select_labels[3][20];
 
 static void menu_auto_scan_enable_cb(void *ctx);
 static void menu_auto_scan_disable_cb(void *ctx);
 static void menu_select_freq_preset_cb(void *ctx);
-static void menu_toggle_stress_test_cb(void *ctx);
+static void menu_select_stress_wave_cb(void *ctx);
 static void menu_wifi_config_callback(void *ctx);
 static void menu_mesh_node_callback(void *ctx);
 static void menu_information_callback(void *ctx);
@@ -294,6 +296,9 @@ menu_item_t Freq_Select_Items[] = {
     {freq_preset_labels[5], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)200, NULL},
     {freq_preset_labels[6], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)500, NULL},
     {freq_preset_labels[7], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)1000, NULL},
+    {freq_preset_labels[8], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)2000, NULL},
+    {freq_preset_labels[9], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)5000, NULL},
+    {freq_preset_labels[10], MENU_ACTION, menu_select_freq_preset_cb, (void *)(uintptr_t)10000, NULL},
 };
 
 menu_list_t Freq_Select_Menu = {
@@ -304,9 +309,23 @@ menu_list_t Freq_Select_Menu = {
     .port_index = -1,
 };
 
+menu_item_t Wave_Select_Items[] = {
+    {wave_select_labels[0], MENU_ACTION, menu_select_stress_wave_cb, (void *)(uintptr_t)0, NULL},
+    {wave_select_labels[1], MENU_ACTION, menu_select_stress_wave_cb, (void *)(uintptr_t)1, NULL},
+    {wave_select_labels[2], MENU_ACTION, menu_select_stress_wave_cb, (void *)(uintptr_t)2, NULL},
+};
+
+menu_list_t Wave_Select_Menu = {
+    .items = Wave_Select_Items,
+    .object = OBJECT_NONE,
+    .count = ARRAY_SIZE(Wave_Select_Items),
+    .parent = NULL,
+    .port_index = -1,
+};
+
 menu_item_t Application_Items[] = {
     {send_freq_label, MENU_SUBMENU, NULL, NULL, &Freq_Select_Menu},
-    {stress_test_label, MENU_ACTION, menu_toggle_stress_test_cb, NULL, NULL},
+    {stress_test_label, MENU_SUBMENU, NULL, NULL, &Wave_Select_Menu},
 };
 
 menu_list_t Application_Menu = {
@@ -402,6 +421,7 @@ __attribute__((constructor)) static void link_menus(void) {
   Show_Data_Sensor_Menu.parent = &Sensor_Menu;
   Auto_Scan_Menu.parent = &Sensor_Menu;
   Freq_Select_Menu.parent = &Application_Menu;
+  Wave_Select_Menu.parent = &Application_Menu;
   for (int p = 0; p < NUM_PORTS; p++) {
     PortMenus[p].parent = &Sensor_Menu;
     for (int i = 0; i < NUM_INTERFACES; i++) {
@@ -624,11 +644,13 @@ static void update_auto_scan_menu_names(void) {
 
 static void update_sampling_mode_menu_names(void) {
   uint16_t freq_hz = FunctionManager_GetSendFreqHz();
-  bool stress = FunctionManager_IsStressTestEnabled();
+  uint8_t wave = FunctionManager_GetStressWave();
+  const char *wave_short = (wave == 2U) ? "SIN" : (wave == 1U ? "TRI" : "OFF");
+
   snprintf(send_freq_label, sizeof(send_freq_label), "Freq: %uHz",
            (unsigned)freq_hz);
-  snprintf(stress_test_label, sizeof(stress_test_label), "Stress: %s",
-           stress ? "ON" : "OFF");
+  snprintf(stress_test_label, sizeof(stress_test_label), "Test: %s",
+           wave_short);
   Application_Items[0].name = send_freq_label;
   Application_Items[1].name = stress_test_label;
 
@@ -643,6 +665,16 @@ static void update_sampling_mode_menu_names(void) {
     }
     Freq_Select_Items[i].name = freq_preset_labels[i];
   }
+
+  snprintf(wave_select_labels[0], sizeof(wave_select_labels[0]), "OFF %s",
+           (wave == 0U) ? "(v)" : "");
+  snprintf(wave_select_labels[1], sizeof(wave_select_labels[1]), "Triangle %s",
+           (wave == 1U) ? "(v)" : "");
+  snprintf(wave_select_labels[2], sizeof(wave_select_labels[2]), "Sine %s",
+           (wave == 2U) ? "(v)" : "");
+  Wave_Select_Items[0].name = wave_select_labels[0];
+  Wave_Select_Items[1].name = wave_select_labels[1];
+  Wave_Select_Items[2].name = wave_select_labels[2];
 }
 
 static void menu_select_freq_preset_cb(void *ctx) {
@@ -651,10 +683,9 @@ static void menu_select_freq_preset_cb(void *ctx) {
   update_sampling_mode_menu_names();
 }
 
-static void menu_toggle_stress_test_cb(void *ctx) {
-  (void)ctx;
-  bool next = !FunctionManager_IsStressTestEnabled();
-  (void)FunctionManager_SetStressTestEnabled(next);
+static void menu_select_stress_wave_cb(void *ctx) {
+  uint8_t wave = (uint8_t)(uintptr_t)ctx;
+  (void)FunctionManager_SetStressWave(wave);
   update_sampling_mode_menu_names();
 }
 
@@ -907,29 +938,38 @@ void MenuNavigation_Task(void *pvParameter) {
   data->screen.is_menu_active = true;
 
   uint32_t last_interaction_time = xTaskGetTickCount();
+  TickType_t last_label_sync_tick = 0;
 
   while (1) {
+    /* Sample hardware buttons first at strict 10ms cadence with zero blocking */
+    button_type_t btn = ReadButtonStatus();
+
     uint32_t notified_events = 0;
+    bool labels_dirty = false;
     if (xTaskNotifyWait(0, ULONG_MAX, &notified_events, 0) == pdTRUE) {
       if (notified_events & UI_EVENT_PORT_LABELS_CHANGED) {
         update_port_names(data);
+        labels_dirty = true;
       }
     }
-    update_network_menu_names();
-    update_auto_scan_menu_names();
-    update_sampling_mode_menu_names();
-    data->objectInfo.auto_scan_enabled =
-        FunctionManager_IsAutoScanEnabled();
-    for (int p = 0; p < NUM_PORTS; p++) {
-      SensorType_t assigned = SENSOR_NONE;
-      if (FunctionManager_GetAssignedSensor((PortId_t)p, &assigned) != MRS_OK) {
-        assigned = SENSOR_NONE;
+    TickType_t nav_now = xTaskGetTickCount();
+    if (labels_dirty || last_label_sync_tick == 0 ||
+        (nav_now - last_label_sync_tick) >= pdMS_TO_TICKS(250)) {
+      last_label_sync_tick = nav_now;
+      update_network_menu_names();
+      update_auto_scan_menu_names();
+      update_sampling_mode_menu_names();
+      data->objectInfo.auto_scan_enabled =
+          FunctionManager_IsAutoScanEnabled();
+      for (int p = 0; p < NUM_PORTS; p++) {
+        SensorType_t assigned = SENSOR_NONE;
+        if (FunctionManager_GetAssignedSensor((PortId_t)p, &assigned) != MRS_OK) {
+          assigned = SENSOR_NONE;
+        }
+        data->objectInfo.selectedSensorName[p] =
+            FunctionManager_GetSensorName(assigned);
       }
-      data->objectInfo.selectedSensorName[p] =
-          FunctionManager_GetSensorName(assigned);
     }
-
-    button_type_t btn = ReadButtonStatus();
 
     if (btn != BTN_NONE && ScreenManager_IsRootStressActive()) {
       last_interaction_time = xTaskGetTickCount();

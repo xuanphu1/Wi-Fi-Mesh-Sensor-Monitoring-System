@@ -276,6 +276,9 @@ static void tft_screen_task(void *arg) {
             stress_monitor_reset_stats((int)stress_selected_idx);
             screen_stress_reset_cache();
             force_wave_draw = true;
+          } else if (act == STRESS_TOUCH_TIMEBASE) {
+            stress_monitor_toggle_timebase();
+            force_wave_draw = true;
           } else if (act == STRESS_TOUCH_DASH) {
             stress_user_forced_dash = true;
           }

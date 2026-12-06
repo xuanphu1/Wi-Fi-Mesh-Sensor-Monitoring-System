@@ -30,8 +30,10 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
         driver: sqlite3.Database,
       });
 
-      // Enable Write-Ahead Logging for better concurrency
-      await database.exec("PRAGMA journal_mode = WAL;");
+      // Enable Write-Ahead Logging + NORMAL sync for high-throughput non-blocking writes
+      await database.exec(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;"
+      );
 
       await database.exec(`
         CREATE TABLE IF NOT EXISTS Data (
@@ -99,7 +101,8 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           status TEXT DEFAULT 'online',
           last_seen TEXT NOT NULL,
           node_count INTEGER DEFAULT 0,
-          notes TEXT DEFAULT ''
+          notes TEXT DEFAULT '',
+          root_status_json TEXT DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS idx_gateways_status ON Gateways(status, last_seen DESC);
 
@@ -119,6 +122,16 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           latitude REAL DEFAULT NULL,
           longitude REAL DEFAULT NULL,
           notes TEXT DEFAULT '',
+          firmware_ver TEXT DEFAULT '',
+          battery_pct REAL DEFAULT NULL,
+          is_charging INTEGER DEFAULT NULL,
+          runtime_errors TEXT DEFAULT '[]',
+          last_mesh_level INTEGER DEFAULT NULL,
+          last_schema_version INTEGER DEFAULT 1,
+          last_gw_id TEXT DEFAULT 'gw-default',
+          last_mesh_id TEXT DEFAULT 'mesh-default',
+          last_packet_loss REAL DEFAULT NULL,
+          last_seen TEXT DEFAULT '',
           updated_at TEXT NOT NULL
         );
 
@@ -139,6 +152,15 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           sourceIp TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_hr_mac_time ON HighRateBatches(mac, serverTime DESC);
+
+        CREATE TABLE IF NOT EXISTS SensorCatalog (
+          sensor_type INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          read_freq_hz REAL DEFAULT 1.0,
+          fields_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
       `);
 
       // Auto-migrate tables if created with older schema versions
@@ -158,13 +180,18 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           console.log("[db] Auto-migrated: Added 'targetDetail' column to OtaJobs table in SQLite");
         }
 
-        // Migrate Gateways table for latitude and longitude
+        // Migrate Gateways table for latitude, longitude, and root_status_json
         const gwTableInfo = await database.all("PRAGMA table_info(Gateways)");
         const hasLat = gwTableInfo.some((col) => col.name === "latitude");
         if (!hasLat && gwTableInfo.length > 0) {
           await database.run("ALTER TABLE Gateways ADD COLUMN latitude REAL DEFAULT NULL");
           await database.run("ALTER TABLE Gateways ADD COLUMN longitude REAL DEFAULT NULL");
           console.log("[db] Auto-migrated: Added 'latitude' and 'longitude' columns to Gateways table");
+        }
+        const hasRootStatus = gwTableInfo.some((col) => col.name === "root_status_json");
+        if (!hasRootStatus && gwTableInfo.length > 0) {
+          await database.run("ALTER TABLE Gateways ADD COLUMN root_status_json TEXT DEFAULT ''");
+          console.log("[db] Auto-migrated: Added 'root_status_json' column to Gateways table");
         }
 
         // Migrate Data table for Multi-Gateway support (gw_id, mesh_id)
@@ -175,6 +202,29 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           await database.run("ALTER TABLE Data ADD COLUMN mesh_id TEXT DEFAULT 'mesh-default'");
           await database.run("CREATE INDEX IF NOT EXISTS idx_data_gw_mesh ON Data(gw_id, mesh_id, serverTime DESC)");
           console.log("[db] Auto-migrated: Added 'gw_id' and 'mesh_id' columns to Data table");
+        }
+
+        // Migrate NodesMeta table for latest telemetry snapshot fields (ver, b, c, err, meshLevel, gw_id)
+        const nmTableInfo = await database.all("PRAGMA table_info(NodesMeta)");
+        if (nmTableInfo.length > 0) {
+          const nmCols = new Set(nmTableInfo.map((col) => col.name));
+          const migrations = [
+            ["firmware_ver", "TEXT DEFAULT ''"],
+            ["battery_pct", "REAL DEFAULT NULL"],
+            ["is_charging", "INTEGER DEFAULT NULL"],
+            ["runtime_errors", "TEXT DEFAULT '[]'"],
+            ["last_mesh_level", "INTEGER DEFAULT NULL"],
+            ["last_schema_version", "INTEGER DEFAULT 1"],
+            ["last_gw_id", "TEXT DEFAULT 'gw-default'"],
+            ["last_mesh_id", "TEXT DEFAULT 'mesh-default'"],
+            ["last_packet_loss", "REAL DEFAULT NULL"],
+            ["last_seen", "TEXT DEFAULT ''"],
+          ];
+          for (const [colName, colDef] of migrations) {
+            if (!nmCols.has(colName)) {
+              await database.run(`ALTER TABLE NodesMeta ADD COLUMN ${colName} ${colDef}`);
+            }
+          }
         }
 
         // Purge legacy gateway status rows from Data table so they are not treated as mesh nodes
@@ -208,10 +258,40 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     return db;
   }
 
+  function isValidDeviceRtc(isoText) {
+    if (typeof isoText !== "string") return false;
+    const trimmed = isoText.trim();
+    if (!trimmed || trimmed.startsWith("1970") || trimmed.startsWith("2000")) return false;
+    const ms = new Date(trimmed).getTime();
+    return Number.isFinite(ms) && ms >= 1577836800000; // >= 2020-01-01
+  }
+
+  function deriveGwIdFromMac(macStr) {
+    if (typeof macStr !== "string") return "gw-default";
+    const hex = macStr.replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+    if (hex.length >= 6) {
+      return `GW-${hex.slice(-6)}`;
+    }
+    return "gw-default";
+  }
+
+  function normalizeRuntimeErrors(errField) {
+    if (!Array.isArray(errField)) return [];
+    return errField
+      .map((e) => String(e).trim())
+      .filter((e) => /^0x[0-9a-fA-F]{1,4}$/.test(e))
+      .map((e) => {
+        const hex = e.slice(2).toUpperCase();
+        const padded = hex.length <= 2 ? hex.padStart(2, "0") : hex.padStart(4, "0");
+        return `0x${padded}`;
+      });
+  }
+
   function buildMeshRows(pkt, sourceIp, receivedAt) {
     if (!looksLikeMeshUdpJson(pkt)) return [];
     const serverTime = receivedAt.toISOString();
     const deviceTime = pkt && typeof pkt.t === "string" ? pkt.t.trim() : null;
+    const nodeTimeValid = isValidDeviceRtc(deviceTime) ? 1 : 0;
     const meshLevel = Number(pkt.n);
     const schemaVersion = Number(pkt.v);
     const packetLossRaw = pkt.packetloss ?? pkt.packetLoss;
@@ -219,7 +299,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
       packetLossRaw !== undefined && packetLossRaw !== null && packetLossRaw !== ""
         ? Number(packetLossRaw)
         : null;
-    const mac = String(pkt.M || pkt.i || "");
+    const mac = String(pkt.M || pkt.i || "").trim();
     if (!mac || mac === "0.0.0.0") return [];
 
     const gwObj = pkt.gateway || {};
@@ -253,11 +333,36 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           sensorName,
           field,
           value,
-          nodeTimeValid: 0,
+          nodeTimeValid,
           sourceIp,
         });
       });
     });
+
+    const batteryRaw = pkt.b;
+    const batteryPct =
+      batteryRaw !== undefined && batteryRaw !== null && batteryRaw !== ""
+        ? Number(batteryRaw)
+        : NaN;
+    if (Number.isFinite(batteryPct) && batteryPct >= 0 && batteryPct <= 100) {
+      rows.push({
+        mac,
+        gw_id,
+        mesh_id,
+        deviceTime,
+        serverTime,
+        meshLevel,
+        schemaVersion,
+        packetLoss: Number.isFinite(packetLoss) ? packetLoss : null,
+        port: 0,
+        sensorType: -1,
+        sensorName: "System",
+        field: "battery_pct",
+        value: batteryPct,
+        nodeTimeValid,
+        sourceIp,
+      });
+    }
 
     if (Number.isFinite(packetLoss)) {
       rows.push({
@@ -274,7 +379,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
         sensorName: "System",
         field: "packetloss",
         value: packetLoss,
-        nodeTimeValid: 0,
+        nodeTimeValid,
         sourceIp,
       });
     }
@@ -282,51 +387,163 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     return rows;
   }
 
+  async function upsertNodeTelemetrySnapshot(activeDb, pkt, receivedAt) {
+    const mac = String(pkt.M || pkt.i || "").trim();
+    if (!mac || mac === "0.0.0.0") return;
+
+    const nowIso = receivedAt.toISOString();
+    const gwObj = pkt.gateway || {};
+    const gwId = String(pkt.gw_id || pkt.gwId || gwObj.gw_id || gwObj.id || "gw-default");
+    const meshId = String(pkt.mesh_id || pkt.meshId || gwObj.mesh_id || "mesh-default");
+    const meshLevel = Number.isFinite(Number(pkt.n)) ? Number(pkt.n) : null;
+    const schemaVersion = Number.isFinite(Number(pkt.v)) ? Number(pkt.v) : 1;
+    const firmwareVer = typeof pkt.ver === "string" && pkt.ver.trim() ? pkt.ver.trim() : null;
+    const batteryPct =
+      pkt.b !== undefined && pkt.b !== null && Number.isFinite(Number(pkt.b))
+        ? Number(pkt.b)
+        : null;
+    const isCharging =
+      pkt.c !== undefined && pkt.c !== null && Number.isFinite(Number(pkt.c))
+        ? (Number(pkt.c) ? 1 : 0)
+        : null;
+    const runtimeErrors = Array.isArray(pkt.err)
+      ? JSON.stringify(normalizeRuntimeErrors(pkt.err))
+      : null;
+    const packetLossRaw = pkt.packetloss ?? pkt.packetLoss;
+    const packetLoss =
+      packetLossRaw !== undefined && packetLossRaw !== null && packetLossRaw !== "" && Number.isFinite(Number(packetLossRaw))
+        ? Number(packetLossRaw)
+        : null;
+
+    const existing = await activeDb.get("SELECT mac FROM NodesMeta WHERE mac = ?", [mac]);
+    if (existing) {
+      const updates = ["last_seen = ?", "updated_at = ?"];
+      const params = [nowIso, nowIso];
+      if (meshLevel !== null && !pkt._packetLossOnly) {
+        updates.push("last_mesh_level = ?");
+        params.push(meshLevel);
+      }
+      if (schemaVersion !== null) {
+        updates.push("last_schema_version = ?");
+        params.push(schemaVersion);
+      }
+      if (gwId && (!pkt._packetLossOnly || gwId !== "gw-default")) {
+        updates.push("last_gw_id = ?");
+        params.push(gwId);
+      }
+      if (meshId && (!pkt._packetLossOnly || meshId !== "mesh-default")) {
+        updates.push("last_mesh_id = ?");
+        params.push(meshId);
+      }
+      if (firmwareVer !== null) {
+        updates.push("firmware_ver = ?");
+        params.push(firmwareVer);
+      }
+      if (batteryPct !== null) {
+        updates.push("battery_pct = ?");
+        params.push(batteryPct);
+      }
+      if (isCharging !== null) {
+        updates.push("is_charging = ?");
+        params.push(isCharging);
+      }
+      if (runtimeErrors !== null) {
+        updates.push("runtime_errors = ?");
+        params.push(runtimeErrors);
+      }
+      if (packetLoss !== null) {
+        updates.push("last_packet_loss = ?");
+        params.push(packetLoss);
+      }
+      params.push(mac);
+      await activeDb.run(`UPDATE NodesMeta SET ${updates.join(", ")} WHERE mac = ?`, params);
+    } else {
+      await activeDb.run(
+        `INSERT INTO NodesMeta (
+          mac, name, location, latitude, longitude, notes,
+          firmware_ver, battery_pct, is_charging, runtime_errors,
+          last_mesh_level, last_schema_version, last_gw_id, last_mesh_id,
+          last_packet_loss, last_seen, updated_at
+        ) VALUES (?, ?, '', NULL, NULL, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          mac,
+          "",
+          firmwareVer || "",
+          batteryPct,
+          isCharging,
+          runtimeErrors || "[]",
+          meshLevel,
+          schemaVersion,
+          gwId,
+          meshId,
+          packetLoss,
+          nowIso,
+          nowIso,
+        ]
+      );
+    }
+  }
+
   async function persistMeshPacket(pkt, sourceIp, receivedAt = new Date()) {
     const activeDb = await ensureConnected();
-    const rows = buildMeshRows(pkt, sourceIp, receivedAt);
-    if (!rows.length) return 0;
-
-    const placeholders = rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
-    const values = [];
-    rows.forEach((r) => {
-      values.push(
-        r.mac,
-        r.gw_id,
-        r.mesh_id,
-        r.deviceTime,
-        r.serverTime,
-        r.meshLevel,
-        r.schemaVersion,
-        r.packetLoss,
-        r.port,
-        r.sensorType,
-        r.sensorName,
-        r.field,
-        r.value,
-        r.nodeTimeValid,
-        r.sourceIp
-      );
-    });
-
-    const query = `
-      INSERT INTO Data (
-        mac, gw_id, mesh_id, deviceTime, serverTime, meshLevel, 
-        schemaVersion, packetLoss, port, sensorType, sensorName, 
-        field, value, nodeTimeValid, sourceIp
-      ) VALUES ${placeholders}
-    `;
+    if (!looksLikeMeshUdpJson(pkt)) return 0;
 
     try {
-      await activeDb.run(query, values);
+      await upsertNodeTelemetrySnapshot(activeDb, pkt, receivedAt);
+    } catch (e) {
+      console.warn("[sqlite] upsertNodeTelemetrySnapshot warning:", e.message);
+    }
 
-      // Auto-register / update Gateway in Gateways table
+    const rows = buildMeshRows(pkt, sourceIp, receivedAt);
+    if (rows.length > 0) {
+      const placeholders = rows.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+      const values = [];
+      rows.forEach((r) => {
+        values.push(
+          r.mac,
+          r.gw_id,
+          r.mesh_id,
+          r.deviceTime,
+          r.serverTime,
+          r.meshLevel,
+          r.schemaVersion,
+          r.packetLoss,
+          r.port,
+          r.sensorType,
+          r.sensorName,
+          r.field,
+          r.value,
+          r.nodeTimeValid,
+          r.sourceIp
+        );
+      });
+
+      const query = `
+        INSERT INTO Data (
+          mac, gw_id, mesh_id, deviceTime, serverTime, meshLevel, 
+          schemaVersion, packetLoss, port, sensorType, sensorName, 
+          field, value, nodeTimeValid, sourceIp
+        ) VALUES ${placeholders}
+      `;
+
+      try {
+        await activeDb.run(query, values);
+      } catch (err) {
+        console.error("[sqlite] insert failed:", err.message);
+        return 0;
+      }
+    }
+
+    // Auto-register / update Gateway in Gateways table
+    if (!pkt._packetLossOnly) {
       try {
         const gwObj = pkt.gateway || {};
         const gwId = String(pkt.gw_id || pkt.gwId || gwObj.gw_id || gwObj.id || "gw-default");
-        const gwName = String(pkt.gw_name || gwObj.name || gwObj.gw_name || (gwId === "gw-default" ? "Trạm Gateway Chính" : gwId));
-        const location = String(pkt.location || gwObj.location || (gwId === "gw-default" ? "Khu Vực Trung Tâm" : ""));
-        const rootMac = String(pkt.root_mac || gwObj.root_mac || (Number(pkt.n) === 0 ? pkt.M || pkt.i : ""));
+        const gwName = String(pkt.gw_name || gwObj.name || gwObj.gw_name || (gwId === "gw-default" ? "Gateway 1 - Primary Station" : gwId));
+        const location = String(pkt.location || gwObj.location || (gwId === "gw-default" ? "Primary Zone" : ""));
+        const levelNum = Number(pkt.n);
+        const isRootLevel = levelNum === 0 || levelNum === 1;
+        const rootMac = String(pkt.root_mac || gwObj.root_mac || (isRootLevel ? pkt.M || pkt.i : ""));
         const meshId = String(pkt.mesh_id || pkt.meshId || gwObj.mesh_id || "mesh-default");
 
         await upsertGateway({
@@ -342,22 +559,19 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
       } catch (e) {
         // Non-blocking
       }
-
-      return rows.length;
-    } catch (err) {
-      console.error("[sqlite] insert failed:", err.message);
-      return 0;
     }
+
+    return rows.length;
   }
 
   async function persistGatewayStatus(pkt, sourceIp, receivedAt = new Date()) {
     if (!pkt || pkt.type !== "gateway_status") return 0;
     const serverTime = receivedAt.toISOString();
-    const gw_id = String(pkt.gw_id || pkt.gwId || "gw-default");
-    const mesh_id = String(pkt.mesh_id || pkt.meshId || "mesh-default");
-    const gwName = String(pkt.name || pkt.gw_name || (gw_id === "gw-default" ? "Gateway 1 - Trạm Trung Tâm" : gw_id));
-    const location = String(pkt.location || (gw_id === "gw-default" ? "Khu Vực Quản Lý Chính" : ""));
-    const rootMac = String(pkt.mac || pkt.sta_mac || "");
+    const rootMac = String(pkt.mac || pkt.sta_mac || "").trim();
+    const gw_id = String(pkt.gw_id || pkt.gwId || deriveGwIdFromMac(rootMac)).trim() || "gw-default";
+    const mesh_id = String(pkt.mesh_id || pkt.meshId || "mesh-default").trim() || "mesh-default";
+    const gwName = String(pkt.name || pkt.gw_name || (gw_id === "gw-default" ? "Gateway 1 - Primary Station" : gw_id));
+    const location = String(pkt.location || (gw_id === "gw-default" ? "Primary Zone" : ""));
     const staIp = String(pkt.sta_ip || sourceIp || "");
 
     try {
@@ -378,30 +592,74 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     }
   }
 
+  async function persistRootStatus(pkt, sourceIp, receivedAt = new Date()) {
+    if (!pkt || pkt.type !== "root_status") return 0;
+    const activeDb = await ensureConnected();
+    const serverTime = receivedAt.toISOString();
+    const rootMac = String(pkt.mac || pkt.M || "").trim();
+    const gw_id = String(pkt.gw_id || pkt.gwId || "gw-default").trim() || "gw-default";
+    const mesh_id = String(pkt.mesh_id || pkt.meshId || "mesh-default").trim() || "mesh-default";
+
+    const normalized = {
+      type: "root_status",
+      gw_id,
+      mesh_id,
+      mac: rootMac,
+      meshLevel: 1,
+      ver: typeof pkt.ver === "string" && pkt.ver.trim() ? pkt.ver.trim() : "0.0.0",
+      uptime_s: Number.isFinite(Number(pkt.uptime_s)) ? Number(pkt.uptime_s) : null,
+      wifi_channel: Number.isFinite(Number(pkt.wifi_channel)) ? Number(pkt.wifi_channel) : null,
+      connected_nodes: Number.isFinite(Number(pkt.connected_nodes)) ? Number(pkt.connected_nodes) : 0,
+      rx_frames: Number.isFinite(Number(pkt.rx_frames)) ? Number(pkt.rx_frames) : 0,
+      queued_frames: Number.isFinite(Number(pkt.queued_frames)) ? Number(pkt.queued_frames) : 0,
+      dropped_frames: Number.isFinite(Number(pkt.dropped_frames)) ? Number(pkt.dropped_frames) : 0,
+      uart_queue_used: Number.isFinite(Number(pkt.uart_queue_used)) ? Number(pkt.uart_queue_used) : 0,
+      uart_queue_total: Number.isFinite(Number(pkt.uart_queue_total)) ? Number(pkt.uart_queue_total) : 0,
+      free_heap_kb: Number.isFinite(Number(pkt.free_heap_kb)) ? Number(pkt.free_heap_kb) : null,
+      b: pkt.b !== undefined && pkt.b !== null && Number.isFinite(Number(pkt.b)) ? Number(pkt.b) : null,
+      c: pkt.c !== undefined && pkt.c !== null && Number.isFinite(Number(pkt.c)) ? (Number(pkt.c) ? 1 : 0) : null,
+      err: normalizeRuntimeErrors(pkt.err),
+      last_seen: serverTime,
+    };
+
+    try {
+      await upsertGateway({
+        gw_id,
+        name: gw_id === "gw-default" ? "Gateway 1 - Primary Station" : gw_id,
+        location: gw_id === "gw-default" ? "Primary Zone" : "",
+        root_mac: rootMac,
+        mesh_id,
+        ip: sourceIp || "",
+        status: "online",
+        last_seen: serverTime,
+      });
+      await activeDb.run(
+        `UPDATE Gateways SET root_status_json = ?, root_mac = COALESCE(NULLIF(?, ''), root_mac) WHERE gw_id = ?`,
+        [JSON.stringify(normalized), rootMac, gw_id]
+      );
+      return 1;
+    } catch (err) {
+      console.error("[sqlite] persistRootStatus failed:", err.message);
+      return 0;
+    }
+  }
+
   async function upsertGateway({ gw_id, name, location, latitude = null, longitude = null, root_mac, mesh_id, ip, status = "online", last_seen = new Date().toISOString(), notes = "" }) {
     const activeDb = await ensureConnected();
     const id = String(gw_id || "gw-default").trim();
-    const existing = await activeDb.get("SELECT * FROM Gateways WHERE gw_id = ?", [id]);
-    const validIp = (ip && ip !== "127.0.0.1" && ip !== "0.0.0.0") ? ip : (existing?.ip || ip || "");
-    const validMac = (root_mac && root_mac !== "gateway") ? root_mac : (existing?.root_mac || root_mac || "");
-    if (existing) {
-      await activeDb.run(
-        `UPDATE Gateways SET 
-          status = ?, 
-          last_seen = ?, 
-          ip = ?,
-          root_mac = ?,
-          mesh_id = COALESCE(NULLIF(?, ''), mesh_id)
-        WHERE gw_id = ?`,
-        [status, last_seen, validIp, validMac, mesh_id || "", id]
-      );
-    } else {
-      await activeDb.run(
-        `INSERT INTO Gateways (gw_id, name, location, latitude, longitude, root_mac, mesh_id, ip, status, last_seen, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, name || id, location || "", latitude, longitude, validMac, mesh_id || "", validIp, status, last_seen, notes || ""]
-      );
-    }
+    const cleanIp = ip && ip !== "127.0.0.1" && ip !== "0.0.0.0" ? ip : "";
+    const cleanMac = root_mac && root_mac !== "gateway" ? root_mac : "";
+    await activeDb.run(
+      `INSERT INTO Gateways (gw_id, name, location, latitude, longitude, root_mac, mesh_id, ip, status, last_seen, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(gw_id) DO UPDATE SET
+         status = excluded.status,
+         last_seen = excluded.last_seen,
+         ip = COALESCE(NULLIF(excluded.ip, ''), Gateways.ip),
+         root_mac = COALESCE(NULLIF(excluded.root_mac, ''), Gateways.root_mac),
+         mesh_id = COALESCE(NULLIF(excluded.mesh_id, ''), Gateways.mesh_id)`,
+      [id, name || id, location || "", latitude, longitude, cleanMac, mesh_id || "", cleanIp || ip || "", status, last_seen, notes || ""]
+    );
   }
 
   async function getGateways() {
@@ -410,9 +668,24 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     
     for (const gw of gws) {
       gw.mac = gw.root_mac || "";
+      if (gw.root_status_json) {
+        try {
+          gw.root_status = JSON.parse(gw.root_status_json);
+        } catch {
+          gw.root_status = null;
+        }
+      } else {
+        gw.root_status = null;
+      }
+      delete gw.root_status_json;
+
       const countRes = await activeDb.get(
-        "SELECT COUNT(DISTINCT mac) as cnt FROM Data WHERE gw_id = ? AND meshLevel >= 0",
-        [gw.gw_id]
+        `SELECT COUNT(*) as cnt FROM (
+          SELECT DISTINCT mac FROM Data WHERE gw_id = ? AND meshLevel >= 2
+          UNION
+          SELECT DISTINCT mac FROM NodesMeta WHERE last_gw_id = ? AND last_mesh_level >= 2
+        )`,
+        [gw.gw_id, gw.gw_id]
       );
       gw.node_count = countRes ? countRes.cnt : 0;
       
@@ -420,25 +693,6 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
       if (Date.now() - lastSeenMs > 60000) {
         gw.status = "offline";
       }
-    }
-    
-    if (gws.length === 0) {
-      const defaultGw = {
-        gw_id: "gw-default",
-        name: "Gateway 1 - Trạm Trung Tâm",
-        location: "Khu Vực Quản Lý Chính",
-        latitude: null,
-        longitude: null,
-        root_mac: "",
-        mesh_id: "mesh-default",
-        ip: "127.0.0.1",
-        status: "online",
-        last_seen: new Date().toISOString(),
-        node_count: 0,
-        notes: "Cổng Gateway mặc định của hệ thống"
-      };
-      await upsertGateway(defaultGw);
-      return [defaultGw];
     }
     
     return gws;
@@ -450,6 +704,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     if (!id) return 0;
     await activeDb.run("DELETE FROM Gateways WHERE gw_id = ?", [id]);
     await activeDb.run("DELETE FROM Data WHERE gw_id = ?", [id]);
+    await activeDb.run("DELETE FROM NodesMeta WHERE last_gw_id = ?", [id]);
     return 1;
   }
 
@@ -459,6 +714,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     const placeholders = gwIds.map(() => "?").join(",");
     await activeDb.run(`DELETE FROM Gateways WHERE gw_id IN (${placeholders})`, gwIds);
     await activeDb.run(`DELETE FROM Data WHERE gw_id IN (${placeholders})`, gwIds);
+    await activeDb.run(`DELETE FROM NodesMeta WHERE last_gw_id IN (${placeholders})`, gwIds);
     return gwIds.length;
   }
 
@@ -470,6 +726,8 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
       `DELETE FROM Data WHERE mac IN (${placeholders}) OR sourceIp IN (${placeholders})`,
       [...macs, ...macs]
     );
+    await activeDb.run(`DELETE FROM NodesMeta WHERE mac IN (${placeholders})`, macs);
+    await activeDb.run(`DELETE FROM HighRateBatches WHERE mac IN (${placeholders})`, macs);
     console.log(`[db] deleteNodes: deleted ${res?.changes || 0} rows for ${macs.length} nodes:`, macs);
     return res?.changes || macs.length;
   }
@@ -525,55 +783,137 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
 
   async function getNodeSnapshot(gw_id = null) {
     const activeDb = await ensureConnected();
-    let query = `
-      SELECT 
-        d.mac as id,
-        d.mac,
-        d.gw_id,
-        d.mesh_id,
-        MAX(d.serverTime) as lastSeen,
-        d.meshLevel,
-        d.schemaVersion,
-        d.packetLoss,
-        nm.name as node_name,
-        nm.location as node_location,
-        nm.latitude,
-        nm.longitude,
-        nm.notes as node_notes
-      FROM Data d
-      LEFT JOIN NodesMeta nm ON d.mac = nm.mac
-      WHERE (d.meshLevel >= 0 OR d.meshLevel IS NULL) AND (d.sensorName != 'Gateway' OR d.sensorName IS NULL)
-    `;
-    const params = [];
-    if (gw_id && gw_id !== "all") {
-      query += ` AND d.gw_id = ? `;
-      params.push(gw_id);
-    }
-    query += `
-      GROUP BY d.mac
-      ORDER BY d.mac ASC
-    `;
-    const rows = await activeDb.all(query, params);
 
-    return rows.map(r => ({
+    // Latest telemetry per MAC from Data (using MAX(id) to avoid arbitrary GROUP BY values)
+    const latestDataRows = await activeDb.all(`
+      SELECT d.mac, d.gw_id, d.mesh_id, d.serverTime as lastSeen, d.meshLevel, d.schemaVersion, d.packetLoss
+      FROM Data d
+      INNER JOIN (
+        SELECT mac, MAX(id) as maxId
+        FROM Data
+        WHERE (meshLevel >= 0 OR meshLevel IS NULL) AND (sensorName != 'Gateway' OR sensorName IS NULL)
+        GROUP BY mac
+      ) latest ON d.id = latest.maxId
+    `);
+
+    const metaRows = await activeDb.all("SELECT * FROM NodesMeta");
+    const byMac = new Map();
+
+    for (const r of latestDataRows) {
+      byMac.set(r.mac, {
+        id: r.mac,
+        mac: r.mac,
+        gw_id: r.gw_id || "gw-default",
+        mesh_id: r.mesh_id || "mesh-default",
+        lastSeen: r.lastSeen || "",
+        meshLevel: r.meshLevel,
+        schemaVersion: r.schemaVersion,
+        packetLoss: r.packetLoss,
+        firmwareVersion: "",
+        b: null,
+        c: null,
+        runtimeErrors: [],
+        node_name: "",
+        node_location: "",
+        latitude: null,
+        longitude: null,
+        node_notes: "",
+      });
+    }
+
+    for (const nm of metaRows) {
+      const prev = byMac.get(nm.mac) || {
+        id: nm.mac,
+        mac: nm.mac,
+        gw_id: nm.last_gw_id || "gw-default",
+        mesh_id: nm.last_mesh_id || "mesh-default",
+        lastSeen: nm.last_seen || nm.updated_at || "",
+        meshLevel: nm.last_mesh_level,
+        schemaVersion: nm.last_schema_version || 1,
+        packetLoss: nm.last_packet_loss,
+        firmwareVersion: "",
+        b: null,
+        c: null,
+        runtimeErrors: [],
+      };
+
+      let parsedErrors = [];
+      if (nm.runtime_errors) {
+        try {
+          const arr = JSON.parse(nm.runtime_errors);
+          if (Array.isArray(arr)) parsedErrors = arr;
+        } catch {
+          parsedErrors = [];
+        }
+      }
+
+      const prevTs = prev.lastSeen ? new Date(prev.lastSeen).getTime() : 0;
+      const metaTs = nm.last_seen ? new Date(nm.last_seen).getTime() : 0;
+      const bestLastSeen = metaTs >= prevTs && nm.last_seen ? nm.last_seen : prev.lastSeen;
+
+      byMac.set(nm.mac, {
+        ...prev,
+        gw_id: (metaTs >= prevTs && nm.last_gw_id) ? nm.last_gw_id : (prev.gw_id || nm.last_gw_id || "gw-default"),
+        mesh_id: (metaTs >= prevTs && nm.last_mesh_id) ? nm.last_mesh_id : (prev.mesh_id || nm.last_mesh_id || "mesh-default"),
+        lastSeen: bestLastSeen,
+        meshLevel: (metaTs >= prevTs && nm.last_mesh_level != null) ? nm.last_mesh_level : (prev.meshLevel ?? nm.last_mesh_level),
+        schemaVersion: nm.last_schema_version ?? prev.schemaVersion ?? 1,
+        packetLoss: nm.last_packet_loss != null ? nm.last_packet_loss : prev.packetLoss,
+        firmwareVersion: nm.firmware_ver || prev.firmwareVersion || "",
+        b: nm.battery_pct != null ? Number(nm.battery_pct) : null,
+        c: nm.is_charging != null ? Number(nm.is_charging) : null,
+        runtimeErrors: parsedErrors,
+        node_name: nm.name || "",
+        node_location: nm.location || "",
+        latitude: nm.latitude ?? null,
+        longitude: nm.longitude ?? null,
+        node_notes: nm.notes || "",
+      });
+    }
+
+    let result = Array.from(byMac.values()).filter((r) => {
+      const ml = r.meshLevel != null ? Number(r.meshLevel) : null;
+      // Exclude Root Coordinator nodes (level 0 or 1) from Sensor Nodes snapshot;
+      // Root status lives in Gateways.root_status.
+      return ml === null || ml >= 2;
+    });
+    if (gw_id && gw_id !== "all") {
+      result = result.filter((r) => r.gw_id === gw_id);
+    }
+    result.sort((a, b) => a.mac.localeCompare(b.mac));
+
+    return result.map((r) => ({
       ...r,
-      gw_id: r.gw_id || "gw-default",
-      mesh_id: r.mesh_id || "mesh-default",
-      lastSeen: new Date(r.lastSeen)
+      lastSeen: r.lastSeen ? new Date(r.lastSeen) : new Date(0),
     }));
   }
 
-  async function getHistoryMacs(limit = 200) {
+  async function getHistoryMacs(limit = 200, gw_id = null) {
     const activeDb = await ensureConnected();
     const n = Math.max(1, Math.min(Number(limit) || 200, 2000));
-    const rows = await activeDb.all(`
-      SELECT mac, MAX(serverTime) as lastSeen, GROUP_CONCAT(DISTINCT sensorName) as sensors
-      FROM Data
-      WHERE (meshLevel >= 0 OR meshLevel IS NULL) AND (sensorName != 'Gateway' OR sensorName IS NULL)
-      GROUP BY mac
+    const gwFilter = typeof gw_id === "string" ? gw_id.trim() : "";
+    const hasGwFilter = Boolean(gwFilter && gwFilter !== "all");
+
+    let query = `
+      SELECT d.mac, MAX(d.serverTime) as lastSeen, GROUP_CONCAT(DISTINCT d.sensorName) as sensors
+      FROM Data d
+      LEFT JOIN NodesMeta nm ON d.mac = nm.mac
+      WHERE COALESCE(nm.last_mesh_level, d.meshLevel, 2) >= 2
+        AND (d.sensorName != 'Gateway' OR d.sensorName IS NULL)
+    `;
+    const params = [];
+    if (hasGwFilter) {
+      query += ` AND COALESCE(NULLIF(nm.last_gw_id, ''), d.gw_id, 'gw-default') = ? `;
+      params.push(gwFilter);
+    }
+    query += `
+      GROUP BY d.mac
       ORDER BY lastSeen DESC
       LIMIT ?
-    `, [n]);
+    `;
+    params.push(n);
+
+    const rows = await activeDb.all(query, params);
 
     return rows.map(r => ({
       mac: r.mac,
@@ -698,7 +1038,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
 
     while (offset < total) {
       const chunkQuery = query + ` LIMIT ${limit} OFFSET ${offset}`;
-      const rows = await db.all(chunkQuery, params);
+      const rows = await activeDb.all(chunkQuery, params);
       
       if (rows.length === 0) break;
 
@@ -863,34 +1203,136 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     return await activeDb.all("SELECT * FROM OtaJobs ORDER BY startedAt DESC LIMIT ?", [max]);
   }
 
-  async function persistHighRateBatch(batch, sourceIp, receivedAt = new Date()) {
-    if (!batch || !batch.mac || !Array.isArray(batch.samples) || batch.samples.length === 0) {
-      return;
+  const HIGH_RATE_FLUSH_INTERVAL_MS = 500;
+  const HIGH_RATE_FLUSH_BATCH_SIZE = 25;
+  const HIGH_RATE_QUEUE_MAX = 5000;
+  const highRateQueue = [];
+  let highRateFlushTimer = null;
+  let highRateFlushPromise = null;
+
+  async function flushHighRateBatches() {
+    if (highRateFlushTimer) {
+      clearTimeout(highRateFlushTimer);
+      highRateFlushTimer = null;
     }
-    const activeDb = await ensureConnected();
-    await activeDb.run(
-      `INSERT INTO HighRateBatches
-       (mac, seq, t0Ms, serverTime, rateHz, port, scale, sampleCount, minVal, maxVal, avgVal, samplesJson, sourceIp)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        batch.mac,
-        Number(batch.seq) || 0,
-        Number(batch.t0Ms) || 0,
-        receivedAt.toISOString(),
-        Number(batch.rateHz) || 1000,
-        Number(batch.port) || 0,
-        Number(batch.scale) || 1,
-        batch.samples.length,
-        Number.isFinite(batch.min) ? batch.min : null,
-        Number.isFinite(batch.max) ? batch.max : null,
-        Number.isFinite(batch.avg) ? batch.avg : null,
-        JSON.stringify(batch.samples),
-        sourceIp || "",
-      ]
-    );
+    if (highRateFlushPromise) {
+      return highRateFlushPromise;
+    }
+    if (highRateQueue.length === 0) {
+      return 0;
+    }
+
+    highRateFlushPromise = (async () => {
+      let totalFlushed = 0;
+      const activeDb = await ensureConnected();
+      while (highRateQueue.length > 0) {
+        const chunk = highRateQueue.splice(0, 200);
+        let stmt = null;
+        try {
+          await activeDb.exec("BEGIN IMMEDIATE;");
+          stmt = await activeDb.prepare(
+            `INSERT INTO HighRateBatches
+             (mac, seq, t0Ms, serverTime, rateHz, port, scale, sampleCount, minVal, maxVal, avgVal, samplesJson, sourceIp)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const row of chunk) {
+            await stmt.run(
+              row.mac,
+              row.seq,
+              row.t0Ms,
+              row.serverTime,
+              row.rateHz,
+              row.port,
+              row.scale,
+              row.sampleCount,
+              row.minVal,
+              row.maxVal,
+              row.avgVal,
+              row.samplesJson,
+              row.sourceIp
+            );
+          }
+          await stmt.finalize();
+          stmt = null;
+          await activeDb.exec("COMMIT;");
+          totalFlushed += chunk.length;
+        } catch (err) {
+          if (stmt) {
+            try {
+              await stmt.finalize();
+            } catch {}
+          }
+          try {
+            await activeDb.exec("ROLLBACK;");
+          } catch {}
+          throw err;
+        }
+      }
+      return totalFlushed;
+    })();
+
+    try {
+      return await highRateFlushPromise;
+    } finally {
+      highRateFlushPromise = null;
+      if (highRateQueue.length > 0 && !highRateFlushTimer) {
+        highRateFlushTimer = setTimeout(() => {
+          highRateFlushTimer = null;
+          flushHighRateBatches().catch((e) =>
+            console.error("[db] flushHighRateBatches failed:", e.message)
+          );
+        }, HIGH_RATE_FLUSH_INTERVAL_MS);
+        if (typeof highRateFlushTimer.unref === "function") {
+          highRateFlushTimer.unref();
+        }
+      }
+    }
+  }
+
+  function persistHighRateBatch(batch, sourceIp, receivedAt = new Date()) {
+    if (!batch || !batch.mac || !Array.isArray(batch.samples) || batch.samples.length === 0) {
+      return Promise.resolve();
+    }
+    if (highRateQueue.length >= HIGH_RATE_QUEUE_MAX) {
+      highRateQueue.shift();
+    }
+    highRateQueue.push({
+      mac: batch.mac,
+      seq: Number(batch.seq) || 0,
+      t0Ms: Number(batch.t0Ms) || 0,
+      serverTime: receivedAt.toISOString(),
+      rateHz: Number(batch.rateHz) || 1000,
+      port: Number(batch.port) || 0,
+      scale: Number(batch.scale) || 1,
+      sampleCount: batch.samples.length,
+      minVal: Number.isFinite(batch.min) ? batch.min : null,
+      maxVal: Number.isFinite(batch.max) ? batch.max : null,
+      avgVal: Number.isFinite(batch.avg) ? batch.avg : null,
+      samplesJson: JSON.stringify(batch.samples),
+      sourceIp: sourceIp || "",
+    });
+
+    if (highRateQueue.length >= HIGH_RATE_FLUSH_BATCH_SIZE) {
+      return flushHighRateBatches().catch((e) =>
+        console.error("[db] flushHighRateBatches failed:", e.message)
+      );
+    }
+    if (!highRateFlushTimer) {
+      highRateFlushTimer = setTimeout(() => {
+        highRateFlushTimer = null;
+        flushHighRateBatches().catch((e) =>
+          console.error("[db] flushHighRateBatches failed:", e.message)
+        );
+      }, HIGH_RATE_FLUSH_INTERVAL_MS);
+      if (typeof highRateFlushTimer.unref === "function") {
+        highRateFlushTimer.unref();
+      }
+    }
+    return Promise.resolve();
   }
 
   async function getHighRateBatches(mac = null, limit = 50) {
+    await flushHighRateBatches();
     const activeDb = await ensureConnected();
     const max = Math.max(1, Math.min(Number(limit) || 50, 500));
     if (mac) {
@@ -905,12 +1347,83 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     );
   }
 
+  async function upsertSensorSchema(schema) {
+    const activeDb = await ensureConnected();
+    const sensorType = Number(schema?.sensor_type);
+    if (!Number.isInteger(sensorType) || sensorType < 0) {
+      throw new Error("Invalid sensor_type");
+    }
+    const displayName = String(schema.display_name || schema.name || `Sensor #${sensorType}`).trim();
+    const name = String(schema.name || `SENSOR_${displayName.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`).trim();
+    const readFreqHz =
+      Number.isFinite(Number(schema.read_freq_hz)) && Number(schema.read_freq_hz) > 0
+        ? Number(schema.read_freq_hz)
+        : 1.0;
+    const fields = Array.isArray(schema.fields)
+      ? schema.fields.map((f, idx) => ({
+          key: String(f?.key || `v${idx}`).trim() || `v${idx}`,
+          label: String(f?.label || f?.key || `Value ${idx}`).trim() || `Value ${idx}`,
+          unit: String(f?.unit ?? "").trim(),
+        }))
+      : [];
+    const updatedAt = new Date().toISOString();
+
+    await activeDb.run(
+      `INSERT INTO SensorCatalog (sensor_type, name, display_name, read_freq_hz, fields_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(sensor_type) DO UPDATE SET
+         name = excluded.name,
+         display_name = excluded.display_name,
+         read_freq_hz = excluded.read_freq_hz,
+         fields_json = excluded.fields_json,
+         updated_at = excluded.updated_at`,
+      [sensorType, name, displayName, readFreqHz, JSON.stringify(fields), updatedAt]
+    );
+
+    return {
+      sensor_type: sensorType,
+      name,
+      display_name: displayName,
+      read_freq_hz: readFreqHz,
+      fields,
+      updated_at: updatedAt,
+    };
+  }
+
+  async function getSensorCatalog() {
+    const activeDb = await ensureConnected();
+    const rows = await activeDb.all(
+      "SELECT sensor_type, name, display_name, read_freq_hz, fields_json, updated_at FROM SensorCatalog ORDER BY sensor_type ASC"
+    );
+    return rows.map((row) => {
+      let fields = [];
+      try {
+        const parsed = JSON.parse(row.fields_json || "[]");
+        if (Array.isArray(parsed)) fields = parsed;
+      } catch {
+        fields = [];
+      }
+      return {
+        sensor_type: Number(row.sensor_type),
+        name: row.name,
+        display_name: row.display_name,
+        read_freq_hz: Number.isFinite(Number(row.read_freq_hz)) ? Number(row.read_freq_hz) : 1.0,
+        fields,
+        updated_at: row.updated_at || "",
+      };
+    });
+  }
+
   return {
     connect,
     persistMeshPacket,
     persistGatewayStatus,
+    persistRootStatus,
     persistHighRateBatch,
+    flushHighRateBatches,
     getHighRateBatches,
+    upsertSensorSchema,
+    getSensorCatalog,
     getNodeSnapshot,
     getHistoryMacs,
     getHistorySeries,

@@ -74,6 +74,8 @@ const ERROR_DEFINITIONS = Object.freeze([
   { symbol: "MRS_ERR_DS3231_WRITE_FAILED", code: 0x5033, description: "DS3231 write failed" },
   { symbol: "MRS_ERR_LEDRGB_INIT_FAILED", code: 0x5041, description: "LED RGB initialization failed" },
   { symbol: "MRS_ERR_LEDRGB_RMT_FAILED", code: 0x5042, description: "RMT peripheral failed" },
+  { symbol: "MRS_ERR_SDCARD_INIT_FAILED", code: 0x5051, description: "SD Card initialization failed" },
+  { symbol: "MRS_ERR_SDCARD_WRITE_FAILED", code: 0x5052, description: "SD Card write failed" },
 
   // UTILS
   { symbol: "MRS_ERR_UTILS_INVALID_OPERATION", code: 0x6001, description: "Invalid operation" },

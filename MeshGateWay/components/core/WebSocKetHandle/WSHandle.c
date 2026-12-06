@@ -13,6 +13,7 @@
 #include "WifiManager.h"
 #include "UartToNode.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -158,7 +159,7 @@ void WebSocket_Handler(void *pvParameter) {
 
   TickType_t last_wifi_tick = xTaskGetTickCount();
   TickType_t last_gateway_tick = xTaskGetTickCount();
-  TickType_t last_time_sync_tick = 0;
+  int64_t last_time_sync_us = 0;
   TickType_t last_ota_progress_tick = 0;
   uint8_t last_ota_percent_sent = 255;
   bool last_ota_running_sent = false;
@@ -175,16 +176,44 @@ void WebSocket_Handler(void *pvParameter) {
       }
     }
 
-    uart_node_rx_item_t uart_rx;
+    /* Static buffers (singleton task) to avoid 908B+ stack pressure and coalesce backlogged MSBIN frames */
+    static uart_node_rx_item_t s_uart_rx;
+    static uart_node_rx_item_t s_peek_rx;
+    enum { WS_BIN_BUNDLE_MAX = 3500 };
+    static uint8_t s_bin_bundle[WS_BIN_BUNDLE_MAX];
 
     if (!fota_is_running() && ctx && ctx->uart && ctx->uart->uplink_queue) {
       TickType_t qwait = pdMS_TO_TICKS(100);
-      if (xQueueReceive(ctx->uart->uplink_queue, &uart_rx, qwait) == pdTRUE) {
+      if (xQueueReceive(ctx->uart->uplink_queue, &s_uart_rx, qwait) == pdTRUE) {
+        int bundles_sent = 0;
         do {
           if (is_wifi_connected()) {
-            ws_send_uart_rx_item(&uart_rx);
+            if (s_uart_rx.is_binary && s_uart_rx.len <= WS_BIN_BUNDLE_MAX) {
+              /* Coalesce up to 4 already-queued MSBIN frames into 1 TLS/WS write (0ms extra latency when idle) */
+              size_t bundle_len = s_uart_rx.len;
+              memcpy(s_bin_bundle, s_uart_rx.data, bundle_len);
+              while (xQueuePeek(ctx->uart->uplink_queue, &s_peek_rx, 0) == pdTRUE) {
+                if (!s_peek_rx.is_binary ||
+                    (bundle_len + s_peek_rx.len) > WS_BIN_BUNDLE_MAX) {
+                  break;
+                }
+                if (xQueueReceive(ctx->uart->uplink_queue, &s_peek_rx, 0) != pdTRUE) {
+                  break;
+                }
+                memcpy(s_bin_bundle + bundle_len, s_peek_rx.data, s_peek_rx.len);
+                bundle_len += s_peek_rx.len;
+              }
+              (void)ws_send_bin_locked(s_bin_bundle, bundle_len,
+                                       pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+            } else {
+              ws_send_uart_rx_item(&s_uart_rx);
+            }
           }
-        } while (xQueueReceive(ctx->uart->uplink_queue, &uart_rx, 0) == pdTRUE);
+          bundles_sent++;
+          if (bundles_sent >= 4) {
+            break; /* Yield to periodic status/reconnect checks */
+          }
+        } while (xQueueReceive(ctx->uart->uplink_queue, &s_uart_rx, 0) == pdTRUE);
       }
     } else {
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -247,12 +276,15 @@ void WebSocket_Handler(void *pvParameter) {
     // Kiểm tra timeout 10s cho Node/Root OTA nếu không nhận được phản hồi tiến trình
     ws_ota_check_node_timeout();
 
-    // Định kỳ gửi lại yêu cầu đồng bộ thời gian (30s nếu chưa sync, 1h nếu đã sync)
-    uint32_t sync_interval_ms = websocket_is_time_synced() ? (3600 * 1000) : 30000;
-    if ((xTaskGetTickCount() - last_time_sync_tick) >= pdMS_TO_TICKS(sync_interval_ms)) {
-      last_time_sync_tick = xTaskGetTickCount();
+    // Định kỳ gửi lại yêu cầu đồng bộ thời gian (30s nếu chưa sync, 24h nếu đã sync)
+    const int64_t now_us = esp_timer_get_time();
+    const int64_t sync_interval_us =
+        websocket_is_time_synced() ? (24LL * 3600LL * 1000000LL)
+                                   : (30LL * 1000000LL);
+    if (last_time_sync_us == 0 || (now_us - last_time_sync_us) >= sync_interval_us) {
       if (!fota_is_running() && ws_internal_client != NULL &&
           esp_websocket_client_is_connected(ws_internal_client) && is_wifi_connected()) {
+        last_time_sync_us = now_us;
         ws_send_time_sync_request();
       }
     }

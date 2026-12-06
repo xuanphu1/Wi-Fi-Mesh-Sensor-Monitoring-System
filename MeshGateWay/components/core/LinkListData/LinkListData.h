@@ -26,6 +26,7 @@ typedef struct {
 
 void link_list_data_init(void);
 void link_list_data_ingest_uart_chunk(const uint8_t *data, size_t len);
+void link_list_data_ingest_msbin_v2(const uint8_t *frame, size_t len);
 uint32_t link_list_data_get_version(void);
 size_t link_list_data_get_count(void);
 bool link_list_data_build_dropdown_options(char *buf, size_t buf_size);

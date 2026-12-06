@@ -33,13 +33,17 @@ static const char *sensor_type_name(int type) {
     case 0:
         return "BME280";
     case 1:
-        return "SHT30";
+        return "MH-Z14A";
     case 2:
-        return "SCD41";
-    case 3:
         return "PMS7003";
-    case 13:
-        return "SHT40";
+    case 3:
+        return "DHT22";
+    case 4:
+        return "AHT10";
+    case 5:
+        return "DHT11";
+    case 6:
+        return "HTU21D";
     default:
         return NULL;
     }
@@ -55,7 +59,7 @@ static void fill_sensor_name(int type, char *buf, size_t buf_size) {
 }
 
 static const char *json_get_id(cJSON *root) {
-    static const char *keys[] = {"mac", "MAC", "m", "id", "i"};
+    static const char *keys[] = {"M", "mac", "MAC", "m", "id", "i"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         cJSON *item = cJSON_GetObjectItem(root, keys[i]);
         if (cJSON_IsString(item) && item->valuestring && item->valuestring[0]) {
@@ -163,6 +167,73 @@ static void ingest_line(const char *line) {
         }
     }
 
+    xSemaphoreGive(s_mutex);
+}
+
+void link_list_data_ingest_msbin_v2(const uint8_t *frame, size_t len) {
+    if (frame == NULL || len < 30U || frame[0] != 0xAAU || frame[1] != 0x55U) {
+        return;
+    }
+    uint16_t payload_len = (uint16_t)frame[2] | ((uint16_t)frame[3] << 8);
+    if ((size_t)payload_len + 6U != len || payload_len < 24U) {
+        return;
+    }
+    const uint8_t *p = frame + 4;
+    if (p[0] != 2U) {
+        return;
+    }
+
+    link_list_node_snapshot_t next = {0};
+    snprintf(next.id, sizeof(next.id), "%02X:%02X:%02X:%02X:%02X:%02X",
+             p[4], p[5], p[6], p[7], p[8], p[9]);
+
+    uint8_t err_count = p[13];
+    uint8_t port_count = p[22];
+    size_t off = 24U + (size_t)err_count * 2U;
+    uint8_t stored = 0;
+
+    for (uint8_t i = 0; i < port_count && off + 3U <= (size_t)payload_len; i++) {
+        uint8_t port_id = p[off];
+        uint8_t sensor_type = p[off + 1U];
+        uint8_t field_count = p[off + 2U];
+        off += 3U;
+        size_t vals_bytes = (size_t)field_count * 4U;
+        if (off + vals_bytes > (size_t)payload_len) {
+            break;
+        }
+        off += vals_bytes;
+
+        if (stored < LINK_LIST_NODE_PORT_MAX) {
+            next.ports[stored].port = (int)port_id;
+            next.ports[stored].type = (int)sensor_type;
+            fill_sensor_name((int)sensor_type, next.ports[stored].name,
+                             sizeof(next.ports[stored].name));
+            stored++;
+        }
+    }
+    next.sensor_count = stored;
+
+    ensure_init();
+    if (s_mutex == NULL ||
+        xSemaphoreTake(s_mutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+        return;
+    }
+
+    link_node_t *node = find_node_locked(next.id);
+    bool is_new_node = false;
+    if (node == NULL) {
+        node = alloc_node_locked();
+        is_new_node = node != NULL;
+    }
+    if (node != NULL) {
+        node->data = next;
+        if (s_selected_id[0] == '\0') {
+            snprintf(s_selected_id, sizeof(s_selected_id), "%s", next.id);
+        }
+        if (is_new_node) {
+            s_version++;
+        }
+    }
     xSemaphoreGive(s_mutex);
 }
 

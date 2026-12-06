@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
-
-// @mui material components
-import Card from "@mui/material/Card";
 import Grid from "@mui/material/Grid";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
 import Button from "@mui/material/Button";
 import Switch from "@mui/material/Switch";
@@ -10,128 +9,84 @@ import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import LinearProgress from "@mui/material/LinearProgress";
 import MenuItem from "@mui/material/MenuItem";
-import Chip from "@mui/material/Chip";
+import ReactApexChart from "react-apexcharts";
+import { IoSaveOutline, IoRefreshOutline, IoOpenOutline, IoLanguageOutline } from "react-icons/io5";
 
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
-
-// Vision UI Dashboard React example components
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Footer from "examples/Footer";
-
-// ApexCharts
-import ReactApexChart from "react-apexcharts";
-
-// Realtime Hook
 import { useDashboardRealtime } from "hooks/useDashboardRealtime";
-
-// Icons
+import { useLanguage } from "context/language";
 import {
-  IoSaveOutline,
-  IoReloadOutline,
-  IoTimeOutline,
-  IoHardwareChipOutline,
-  IoServerOutline,
-  IoDocumentTextOutline,
-  IoReloadCircleOutline,
-  IoColorWandOutline,
-  IoDownloadOutline,
-  IoScanCircleOutline,
-  IoMailOutline,
-  IoSettingsOutline,
-  IoCheckmarkCircle,
-  IoPulseOutline,
-  IoStatsChartOutline,
-  IoGlobeOutline
-} from "react-icons/io5";
+  TOKENS,
+  panelSx,
+  wellSx,
+  monoSx,
+  tabularSx,
+  statusBadgeSx,
+  sectionTitleSx,
+  labelCapsSx,
+  filterInputSx,
+  selectMenuProps,
+  primaryBtnSx,
+  secondaryBtnSx,
+} from "assets/theme/surfaceStyles";
 
-// Glassmorphism card styling
-const glassCardSx = {
-  padding: "24px",
-  background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-  border: "1px solid rgba(255, 255, 255, 0.10)",
-  boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-  borderRadius: "16px",
-  backdropFilter: "blur(18px)",
-};
+const PREFS_STORAGE_KEY = "msms_console_preferences_v1";
 
-// Custom Input styling for the translucent inputs with large, clear font
-const solidInputSx = {
-  "& .MuiOutlinedInput-root": {
-    borderRadius: "14px !important",
-    background: "linear-gradient(127deg, rgba(6, 11, 40, 0.35) 0%, rgba(10, 14, 35, 0.25) 100%) !important",
-    backdropFilter: "blur(18px)",
-    color: "#ffffff !important",
-    height: "50px",
-    border: "1px solid rgba(255, 255, 255, 0.14) !important",
-    boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-    "& fieldset": { borderColor: "transparent !important" },
-    "&:hover fieldset": { borderColor: "transparent !important" },
-    "&.Mui-focused": { borderColor: "#0075ff !important", border: "1.5px solid #0075ff !important" },
-  },
-  "& .MuiInputBase-input": {
-    color: "#ffffff !important",
-    padding: "0 16px !important",
-    fontSize: "16.5px !important",
-    fontWeight: "700 !important",
-    letterSpacing: "0.3px",
-  },
-  "& .MuiSelect-select": {
-    fontSize: "16px !important",
-    fontWeight: "700 !important",
-    display: "flex",
-    alignItems: "center",
-  },
-  "& .MuiSelect-icon": {
-    color: "rgba(255, 255, 255, 0.85) !important",
-    fontSize: "24px",
-  },
-};
-
-const actionBoxSx = {
-  p: 2.5,
-  border: "1px solid rgba(255, 255, 255, 0.05)",
-  borderRadius: "14px",
-  background: "rgba(255, 255, 255, 0.02)",
-  height: "100%",
-  display: "flex",
-  flexDirection: "column",
-  justifyContent: "space-between",
-  transition: "all 0.3s",
-  "&:hover": {
-    background: "rgba(255, 255, 255, 0.05)",
-    border: "1px solid rgba(255, 255, 255, 0.12)",
+const DEFAULT_PREFS = {
+  systemTimeout: 60,
+  refreshMs: 1000,
+  emailEnabled: true,
+  severityFilters: { info: true, warning: true, critical: true },
+  sensorThresholds: {
+    0: { temp: 35, hum: 80, press: 1013 },
+    1: { co2: 800 },
+    2: { pm1: 35, pm25: 35, pm10: 50 },
+    3: { temp: 35, hum: 80 },
+    4: { temp: 35, hum: 80 },
   },
 };
 
 const SENSOR_METRICS = {
-  0: [ // SENSOR_BME280
-    { key: "temp", label: "Temperature Threshold (°C)" },
-    { key: "hum", label: "Humidity Threshold (%)" },
-    { key: "press", label: "Pressure Threshold (hPa)" },
+  0: [
+    { key: "temp", en: "Temperature Threshold (°C)", vi: "Ngưỡng nhiệt độ (°C)" },
+    { key: "hum", en: "Humidity Threshold (%)", vi: "Ngưỡng độ ẩm (%)" },
+    { key: "press", en: "Pressure Threshold (hPa)", vi: "Ngưỡng áp suất (hPa)" },
   ],
-  1: [ // SENSOR_MHZ14A
-    { key: "co2", label: "CO₂ Threshold (ppm)" },
+  1: [{ key: "co2", en: "CO2 Threshold (ppm)", vi: "Ngưỡng CO2 (ppm)" }],
+  2: [
+    { key: "pm1", en: "PM1.0 Threshold (µg/m³)", vi: "Ngưỡng PM1.0 (µg/m³)" },
+    { key: "pm25", en: "PM2.5 Threshold (µg/m³)", vi: "Ngưỡng PM2.5 (µg/m³)" },
+    { key: "pm10", en: "PM10 Threshold (µg/m³)", vi: "Ngưỡng PM10 (µg/m³)" },
   ],
-  2: [ // SENSOR_PMS7003
-    { key: "pm1", label: "PM1.0 Threshold (µg/m³)" },
-    { key: "pm25", label: "PM2.5 Threshold (µg/m³)" },
-    { key: "pm10", label: "PM10 Threshold (µg/m³)" },
+  3: [
+    { key: "temp", en: "Temperature Threshold (°C)", vi: "Ngưỡng nhiệt độ (°C)" },
+    { key: "hum", en: "Humidity Threshold (%)", vi: "Ngưỡng độ ẩm (%)" },
   ],
-  3: [ // SENSOR_DHT22
-    { key: "temp", label: "Temperature Threshold (°C)" },
-    { key: "hum", label: "Humidity Threshold (%)" },
-  ],
-  4: [ // SENSOR_AHT10
-    { key: "temp", label: "Temperature Threshold (°C)" },
-    { key: "hum", label: "Humidity Threshold (%)" },
+  4: [
+    { key: "temp", en: "Temperature Threshold (°C)", vi: "Ngưỡng nhiệt độ (°C)" },
+    { key: "hum", en: "Humidity Threshold (%)", vi: "Ngưỡng độ ẩm (%)" },
   ],
 };
 
+function loadSavedPrefs() {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      severityFilters: { ...DEFAULT_PREFS.severityFilters, ...(parsed.severityFilters || {}) },
+      sensorThresholds: { ...DEFAULT_PREFS.sensorThresholds, ...(parsed.sensorThresholds || {}) },
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
 function formatUptime(secs) {
-  if (!secs || isNaN(secs)) return "0s";
+  if (!secs || Number.isNaN(secs)) return "0s";
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);
@@ -144,24 +99,18 @@ function formatUptime(secs) {
 
 function SystemSettings() {
   const { serverMetrics, serverMetricsSeries } = useDashboardRealtime();
+  const { lang, setLang, tr } = useLanguage();
   const [initialHwInfo, setInitialHwInfo] = useState(null);
 
-  // Settings State
-  const [systemTimeout, setSystemTimeout] = useState(60);
-  const [refreshMs, setRefreshMs] = useState(1000);
+  const initialPrefs = useMemo(() => loadSavedPrefs(), []);
+  const [systemTimeout, setSystemTimeout] = useState(initialPrefs.systemTimeout);
+  const [refreshMs, setRefreshMs] = useState(initialPrefs.refreshMs);
   const [selectedSensor, setSelectedSensor] = useState(1);
-  const [sensorThresholds, setSensorThresholds] = useState({
-    0: { temp: 35, hum: 80, press: 1013 },
-    1: { co2: 800 },
-    2: { pm1: 35, pm25: 35, pm10: 50 },
-    3: { temp: 35, hum: 80 },
-    4: { temp: 35, hum: 80 },
-  });
+  const [sensorThresholds, setSensorThresholds] = useState(initialPrefs.sensorThresholds);
+  const [emailEnabled, setEmailEnabled] = useState(initialPrefs.emailEnabled);
+  const [severityFilters, setSeverityFilters] = useState(initialPrefs.severityFilters);
+  const [savedNotice, setSavedNotice] = useState("");
 
-  const [savedSuccess, setSavedSuccess] = useState(false);
-  const [emailEnabled, setEmailEnabled] = useState(true);
-
-  // Fetch initial host hardware info once on mount
   useEffect(() => {
     fetch("/api/system/info")
       .then((res) => (res.ok ? res.json() : null))
@@ -172,746 +121,487 @@ function SystemSettings() {
   }, []);
 
   const handleSaveSettings = () => {
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    try {
+      window.localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({ systemTimeout, refreshMs, emailEnabled, severityFilters, sensorThresholds })
+      );
+      setSavedNotice(tr("Saved to local console preferences.", "Đã lưu cấu hình vào trình duyệt."));
+      setTimeout(() => setSavedNotice(""), 3500);
+    } catch {
+      setSavedNotice(
+        tr(
+          "Unable to persist preferences to browser storage.",
+          "Không thể lưu cấu hình vào bộ nhớ trình duyệt."
+        )
+      );
+    }
   };
 
   const handleResetSettings = () => {
-    setSystemTimeout(60);
-    setRefreshMs(1000);
-    setSelectedSensor(1);
-    setSensorThresholds({
-      0: { temp: 35, hum: 80, press: 1013 },
-      1: { co2: 800 },
-      2: { pm1: 35, pm25: 35, pm10: 50 },
-      3: { temp: 35, hum: 80 },
-      4: { temp: 35, hum: 80 },
-    });
-    setSavedSuccess(false);
+    setSystemTimeout(DEFAULT_PREFS.systemTimeout);
+    setRefreshMs(DEFAULT_PREFS.refreshMs);
+    setSensorThresholds(DEFAULT_PREFS.sensorThresholds);
+    setEmailEnabled(DEFAULT_PREFS.emailEnabled);
+    setSeverityFilters(DEFAULT_PREFS.severityFilters);
+    try {
+      window.localStorage.removeItem(PREFS_STORAGE_KEY);
+    } catch {}
+    setSavedNotice(tr("Restored default preferences.", "Đã khôi phục cài đặt mặc định."));
+    setTimeout(() => setSavedNotice(""), 3000);
   };
 
-  // Resolve active hardware and metrics
   const hw = serverMetrics?.hardware || initialHwInfo?.hardware || {};
   const currentMetrics = serverMetrics || initialHwInfo?.metrics || null;
 
-  // Real-time chart data
   const chartData = useMemo(() => {
     if (!serverMetricsSeries || serverMetricsSeries.length === 0) {
       const now = Date.now();
-      const initialCpu = currentMetrics ? currentMetrics.cpuLoadPercent : 15;
-      const initialRam = currentMetrics ? currentMetrics.ramUsedPercent : 45;
       return [
-        { name: "CPU Load (%)", data: [{ x: now, y: initialCpu }] },
-        { name: "RAM Used (%)", data: [{ x: now, y: initialRam }] },
+        { name: "CPU Load (%)", data: [{ x: now, y: currentMetrics ? Number(currentMetrics.cpuLoadPercent || 0) : 0 }] },
+        { name: "RAM Used (%)", data: [{ x: now, y: currentMetrics ? Number(currentMetrics.ramUsedPercent || 0) : 0 }] },
       ];
     }
     return [
       {
         name: "CPU Load (%)",
-        data: serverMetricsSeries.map((s) => ({
-          x: s.t,
-          y: Number((s.cpu || 0).toFixed(1)),
-        })),
+        data: serverMetricsSeries.map((s) => ({ x: s.t, y: Number((s.cpu || 0).toFixed(1)) })),
       },
       {
         name: "RAM Used (%)",
-        data: serverMetricsSeries.map((s) => ({
-          x: s.t,
-          y: Number((s.ram || 0).toFixed(1)),
-        })),
+        data: serverMetricsSeries.map((s) => ({ x: s.t, y: Number((s.ram || 0).toFixed(1)) })),
       },
     ];
   }, [serverMetricsSeries, currentMetrics]);
 
-  const chartOptions = useMemo(() => ({
-    chart: {
-      toolbar: { show: false },
-      animations: {
-        enabled: true,
-        easing: "linear",
-        dynamicAnimation: { speed: 800 },
+  const chartOptions = useMemo(
+    () => ({
+      chart: {
+        toolbar: { show: false },
+        animations: { enabled: false },
+        background: "transparent",
+        fontFamily: TOKENS.fontSans,
+        foreColor: TOKENS.textSecondary,
+        dropShadow: { enabled: false },
       },
-      background: "transparent",
-      fontFamily: "Plus Jakarta Display, Roboto, Helvetica, Arial, sans-serif",
-    },
-    tooltip: {
-      theme: "dark",
-      x: {
-        format: "HH:mm:ss",
+      theme: { mode: "dark" },
+      tooltip: {
+        theme: "dark",
+        x: { format: "HH:mm:ss" },
+        y: { formatter: (val) => `${val}%` },
       },
-      y: {
-        formatter: (val) => `${val}%`,
+      dataLabels: { enabled: false },
+      stroke: { curve: "straight", width: 2 },
+      xaxis: {
+        type: "datetime",
+        labels: {
+          style: { colors: TOKENS.textMuted, fontSize: "11px", fontFamily: TOKENS.fontMono },
+          formatter: (val) =>
+            val ? new Date(val).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "",
+        },
+        axisBorder: { color: TOKENS.borderDefault },
+        axisTicks: { color: TOKENS.borderDefault },
       },
-    },
-    dataLabels: { enabled: false },
-    stroke: { curve: "smooth", width: 2.5 },
-    xaxis: {
-      type: "datetime",
-      labels: {
-        style: { colors: "#c8cfca", fontSize: "11.5px" },
-        formatter: (val) => {
-          if (!val) return "";
-          const d = new Date(val);
-          return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+      yaxis: {
+        min: 0,
+        max: 100,
+        tickAmount: 4,
+        labels: {
+          style: { colors: TOKENS.textMuted, fontSize: "11px", fontFamily: TOKENS.fontMono },
+          formatter: (val) => `${Math.round(val)}%`,
         },
       },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-    },
-    yaxis: {
-      min: 0,
-      max: 100,
-      tickAmount: 4,
-      labels: {
-        style: { colors: "#c8cfca", fontSize: "11.5px" },
-        formatter: (val) => `${Math.round(val)}%`,
+      legend: {
+        show: true,
+        position: "top",
+        horizontalAlign: "right",
+        labels: { colors: TOKENS.textSecondary },
+        fontSize: "12px",
       },
-    },
-    legend: {
-      show: true,
-      position: "top",
-      horizontalAlign: "right",
-      labels: { colors: "#ffffff" },
-      markers: { radius: 6 },
-      fontSize: "13px",
-    },
-    grid: {
-      strokeDashArray: 4,
-      borderColor: "rgba(255, 255, 255, 0.08)",
-    },
-    fill: {
-      type: "gradient",
-      gradient: {
-        shade: "dark",
-        type: "vertical",
-        shadeIntensity: 0,
-        opacityFrom: 0.55,
-        opacityTo: 0.05,
-        stops: [0, 100],
-      },
-    },
-    colors: ["#0075FF", "#8A2CFF"],
-  }), []);
+      grid: { strokeDashArray: 3, borderColor: TOKENS.borderSubtle },
+      fill: { type: "solid", opacity: 0.1 },
+      colors: [TOKENS.accent, TOKENS.success],
+    }),
+    []
+  );
 
-  const cpuPercent = currentMetrics ? Math.round(currentMetrics.cpuLoadPercent) : 0;
-  const ramPercent = currentMetrics ? Math.round(currentMetrics.ramUsedPercent) : 0;
-  const ramUsedGb = currentMetrics ? (currentMetrics.ramUsedMb / 1024).toFixed(1) : "0";
-  const ramTotalGb = currentMetrics ? (currentMetrics.ramTotalMb / 1024).toFixed(1) : "0";
+  const cpuPercent = currentMetrics ? Math.round(currentMetrics.cpuLoadPercent || 0) : 0;
+  const ramPercent = currentMetrics ? Math.round(currentMetrics.ramUsedPercent || 0) : 0;
+  const ramUsedGb = currentMetrics ? ((currentMetrics.ramUsedMb || 0) / 1024).toFixed(1) : "0.0";
+  const ramTotalGb = currentMetrics ? ((currentMetrics.ramTotalMb || 0) / 1024).toFixed(1) : "0.0";
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <VuiBox py={3}>
 
-        {/* Row 1: Side-by-Side System Settings & Server Monitor */}
-        <Grid container spacing={3} mb={3} alignItems="stretch">
-          
-          {/* LEFT: System Settings Card */}
-          <Grid item xs={12} lg={5} xl={5} sx={{ display: "flex" }}>
-            <Card sx={{ ...glassCardSx, width: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-              <VuiBox>
-                {/* Header */}
-                <VuiBox display="flex" alignItems="center" gap={1.5} mb={1}>
-                  <VuiBox
-                    sx={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: "12px",
-                      background: "rgba(0, 117, 255, 0.15)",
-                      border: "1px solid rgba(0, 117, 255, 0.35)",
-                      color: "#0075ff",
-                      display: "grid",
-                      placeItems: "center",
-                    }}
-                  >
-                    <IoSettingsOutline size="22px" />
-                  </VuiBox>
-                  <VuiBox>
-                    <VuiTypography variant="h5" color="white" fontWeight="bold" sx={{ fontSize: "20px" }}>
-                      System Settings
-                    </VuiTypography>
-                    <VuiTypography variant="caption" color="text" display="block" sx={{ fontSize: "13px" }}>
-                      Tune system timeouts & sensor alert thresholds
-                    </VuiTypography>
-                  </VuiBox>
-                </VuiBox>
-
-                {/* Main Inputs with Large Clear Fonts */}
-                <VuiBox mt={3}>
-                  <Grid container spacing={2.5}>
-                    <Grid item xs={12} sm={6}>
-                      <VuiTypography
-                        variant="button"
-                        color="white"
-                        fontWeight="bold"
-                        display="block"
-                        mb={1}
-                        sx={{ fontSize: "14.5px", letterSpacing: "0.2px" }}
-                      >
-                        System Timeout (s)
-                      </VuiTypography>
-                      <TextField
-                        fullWidth
-                        type="number"
-                        value={systemTimeout}
-                        onChange={(e) => setSystemTimeout(Number(e.target.value))}
-                        sx={solidInputSx}
-                      />
-                    </Grid>
-                    <Grid item xs={12} sm={6}>
-                      <VuiTypography
-                        variant="button"
-                        color="white"
-                        fontWeight="bold"
-                        display="block"
-                        mb={1}
-                        sx={{ fontSize: "14.5px", letterSpacing: "0.2px" }}
-                      >
-                        Web Refresh (ms)
-                      </VuiTypography>
-                      <TextField
-                        fullWidth
-                        type="number"
-                        value={refreshMs}
-                        onChange={(e) => setRefreshMs(Number(e.target.value))}
-                        sx={solidInputSx}
-                      />
-                    </Grid>
-
-                    {/* Sensor Threshold Header */}
-                    <Grid item xs={12} mt={1.5}>
-                      <VuiBox
-                        pt={2}
-                        borderTop="1px solid rgba(255, 255, 255, 0.08)"
-                        display="flex"
-                        alignItems="center"
-                        justifyContent="space-between"
-                      >
-                        <VuiTypography variant="h6" color="white" fontWeight="bold" sx={{ fontSize: "16.5px" }}>
-                          Sensor Alert Thresholds
-                        </VuiTypography>
-                        <VuiTypography variant="caption" color="text" sx={{ fontSize: "13px" }}>
-                          Per-node alerts
-                        </VuiTypography>
-                      </VuiBox>
-                    </Grid>
-
-                    <Grid item xs={12}>
-                      <VuiTypography
-                        variant="button"
-                        color="white"
-                        fontWeight="bold"
-                        display="block"
-                        mb={1}
-                        sx={{ fontSize: "14.5px", letterSpacing: "0.2px" }}
-                      >
-                        Select Sensor
-                      </VuiTypography>
-                      <TextField
-                        select
-                        fullWidth
-                        value={selectedSensor}
-                        onChange={(e) => setSelectedSensor(Number(e.target.value))}
-                        sx={solidInputSx}
-                        SelectProps={{
-                          MenuProps: {
-                            sx: {
-                              "& .MuiPaper-root": {
-                                background: "#0f1535",
-                                color: "white",
-                                border: "1px solid rgba(255, 255, 255, 0.15)",
-                                borderRadius: "12px",
-                              },
-                              "& .MuiMenuItem-root": {
-                                fontSize: "15.5px",
-                                fontWeight: "600",
-                                py: 1.2,
-                                "&:hover": { background: "rgba(0, 117, 255, 0.2)" },
-                                "&.Mui-selected": { background: "rgba(0, 117, 255, 0.35) !important" },
-                              },
-                            },
-                          },
-                        }}
-                      >
-                        <MenuItem value={0}>🌿 SENSOR_BME280 (Temp / Hum / Press)</MenuItem>
-                        <MenuItem value={1}>💨 SENSOR_MHZ14A (CO₂ ppm)</MenuItem>
-                        <MenuItem value={2}>🌪️ SENSOR_PMS7003 (Dust PM1 / PM2.5 / PM10)</MenuItem>
-                        <MenuItem value={3}>🌡️ SENSOR_DHT22 (Temp / Hum)</MenuItem>
-                        <MenuItem value={4}>💧 SENSOR_AHT10 (Temp / Hum)</MenuItem>
-                      </TextField>
-                    </Grid>
-
-                    {SENSOR_METRICS[selectedSensor].map((metric) => (
-                      <Grid item xs={12} sm={SENSOR_METRICS[selectedSensor].length > 1 ? 6 : 12} key={metric.key}>
-                        <VuiTypography
-                          variant="button"
-                          color="white"
-                          fontWeight="bold"
-                          display="block"
-                          mb={1}
-                          sx={{ fontSize: "14.5px", letterSpacing: "0.2px" }}
-                        >
-                          {metric.label}
-                        </VuiTypography>
-                        <TextField
-                          fullWidth
-                          type="number"
-                          value={sensorThresholds[selectedSensor][metric.key]}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setSensorThresholds((prev) => ({
-                              ...prev,
-                              [selectedSensor]: {
-                                ...prev[selectedSensor],
-                                [metric.key]: val,
-                              },
-                            }));
-                          }}
-                          sx={solidInputSx}
-                        />
-                      </Grid>
-                    ))}
-                  </Grid>
-                </VuiBox>
-              </VuiBox>
-
-              {/* Action Buttons & Feedback */}
-              <VuiBox mt={3.5} pt={2} borderTop="1px solid rgba(255, 255, 255, 0.08)">
-                {savedSuccess && (
-                  <VuiBox display="flex" alignItems="center" gap={1} mb={2}>
-                    <IoCheckmarkCircle size="20px" color="#01f7a7" />
-                    <VuiTypography variant="button" color="success" fontWeight="bold" sx={{ fontSize: "14px" }}>
-                      Settings saved successfully!
-                    </VuiTypography>
-                  </VuiBox>
+      <Grid container spacing={2.5} mb={2.5} alignItems="stretch">
+        {/* LEFT: Console Preferences & Thresholds */}
+        <Grid item xs={12} lg={5}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 2.5 }}>
+            <Box>
+              <Typography component="h2" sx={sectionTitleSx}>
+                {tr("Console Preferences & Thresholds", "Tùy chọn Giao diện & Ngưỡng cảnh báo")}
+              </Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25, mb: 2 }}>
+                {tr(
+                  "Stored locally in this browser for language, alert filtering, and UI refresh preferences.",
+                  "Lưu cục bộ trên trình duyệt cho ngôn ngữ hiển thị, lọc cảnh báo và chu kỳ làm mới UI."
                 )}
-                <VuiBox display="flex" gap={1.5} flexWrap="wrap">
-                  <Button
-                    variant="contained"
-                    onClick={handleSaveSettings}
-                    sx={{
-                      background: "linear-gradient(135deg, #0075FF 0%, #00B2FE 100%)",
-                      "&:hover": { background: "linear-gradient(135deg, #0060d4 0%, #0099db 100%)" },
-                      px: 3,
-                      height: 44,
-                      borderRadius: "10px",
-                      fontWeight: "bold",
-                      fontSize: "14.5px",
-                      textTransform: "none",
-                      boxShadow: "0 4px 14px rgba(0, 117, 255, 0.4)",
-                    }}
-                  >
-                    <IoSaveOutline style={{ marginRight: 8 }} size="18px" /> Save Changes
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    onClick={handleResetSettings}
-                    sx={{
-                      borderColor: "rgba(255,255,255,0.25)",
-                      color: "#fff",
-                      px: 2.5,
-                      height: 44,
-                      borderRadius: "10px",
-                      fontSize: "14.5px",
-                      textTransform: "none",
-                      "&:hover": { borderColor: "rgba(255,255,255,0.5)", background: "rgba(255,255,255,0.06)" },
-                    }}
-                  >
-                    <IoReloadOutline style={{ marginRight: 8 }} size="18px" /> Reset
-                  </Button>
-                </VuiBox>
-              </VuiBox>
-            </Card>
-          </Grid>
+              </Typography>
 
-          {/* RIGHT: Host Server Info, Specs & Real-time Resource Charts */}
-          <Grid item xs={12} lg={7} xl={7} sx={{ display: "flex" }}>
-            <Card sx={{ ...glassCardSx, width: "100%", display: "flex", flexDirection: "column" }}>
-              {/* Header */}
-              <VuiBox display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={2.5}>
-                <VuiBox display="flex" alignItems="center" gap={1.5}>
-                  <VuiBox
-                    sx={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: "12px",
-                      background: "rgba(1, 247, 167, 0.15)",
-                      border: "1px solid rgba(1, 247, 167, 0.35)",
-                      color: "#01f7a7",
-                      display: "grid",
-                      placeItems: "center",
-                    }}
-                  >
-                    <IoServerOutline size="22px" />
-                  </VuiBox>
-                  <VuiBox>
-                    <VuiTypography variant="h5" color="white" fontWeight="bold" sx={{ fontSize: "20px" }}>
-                      Host Server & Performance
-                    </VuiTypography>
-                    <VuiTypography variant="caption" color="text" display="block" sx={{ fontSize: "13px" }}>
-                      {hw.hostname || "MSMS-SERVER"} • {hw.osPlatform || "Windows"} ({hw.osArch || "x64"})
-                    </VuiTypography>
-                  </VuiBox>
-                </VuiBox>
+              {/* Language Switcher */}
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 1.25,
+                  p: "12px 14px",
+                  mb: 2,
+                  borderRadius: "8px",
+                  backgroundColor: TOKENS.bgWell,
+                  border: `1px solid ${TOKENS.borderSubtle}`,
+                }}
+              >
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <IoLanguageOutline size={17} color={TOKENS.accent} />
+                  <Box>
+                    <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textPrimary }}>
+                      {tr("Interface Language", "Ngôn ngữ giao diện")}
+                    </Typography>
+                    <Typography sx={{ fontSize: "0.72rem", color: TOKENS.textMuted }}>
+                      {tr(
+                        "Applies immediately · Technical terms preserved",
+                        "Áp dụng tức thì · Giữ nguyên thuật ngữ chuyên ngành"
+                      )}
+                    </Typography>
+                  </Box>
+                </Box>
 
-                <VuiBox display="flex" alignItems="center" gap={1}>
-                  <Chip
-                    icon={<IoPulseOutline style={{ color: "#01f7a7" }} />}
-                    label="ONLINE"
-                    size="small"
-                    sx={{
-                      background: "rgba(1, 247, 167, 0.12)",
-                      border: "1px solid rgba(1, 247, 167, 0.35)",
-                      color: "#01f7a7",
-                      fontWeight: "bold",
-                      fontSize: "12px",
-                      height: 28,
-                    }}
-                  />
-                  <Chip
-                    label={`Port ${hw.port || 9090}`}
-                    size="small"
-                    sx={{
-                      background: "rgba(255, 255, 255, 0.06)",
-                      border: "1px solid rgba(255, 255, 255, 0.15)",
-                      color: "rgba(255, 255, 255, 0.9)",
-                      fontSize: "12px",
-                      height: 28,
-                    }}
-                  />
-                </VuiBox>
-              </VuiBox>
-
-              {/* Resource Metrics Mini Cards */}
-              <Grid container spacing={2} mb={2.5}>
-                {/* CPU Card */}
-                <Grid item xs={6} sm={3}>
-                  <VuiBox
-                    p={2}
-                    borderRadius="12px"
-                    border="1px solid rgba(0, 117, 255, 0.3)"
-                    background="linear-gradient(135deg, rgba(0, 117, 255, 0.15) 0%, rgba(0, 117, 255, 0.05) 100%)"
-                  >
-                    <VuiTypography variant="button" color="text" display="block" mb={0.5} sx={{ fontSize: "13px", fontWeight: "600" }}>
-                      CPU Usage
-                    </VuiTypography>
-                    <VuiTypography variant="h4" color="white" fontWeight="bold" sx={{ fontSize: "24px" }}>
-                      {cpuPercent}%
-                    </VuiTypography>
-                    <VuiBox mt={1}>
-                      <LinearProgress
-                        variant="determinate"
-                        value={cpuPercent}
+                <Box
+                  role="group"
+                  aria-label={tr("Interface Language", "Ngôn ngữ giao diện")}
+                  sx={{
+                    display: "inline-flex",
+                    p: "2px",
+                    borderRadius: "8px",
+                    backgroundColor: TOKENS.bgSurface,
+                    border: `1px solid ${TOKENS.borderDefault}`,
+                  }}
+                >
+                  {[
+                    { code: "en", label: "English" },
+                    { code: "vi", label: "Tiếng Việt" },
+                  ].map((opt) => {
+                    const active = lang === opt.code;
+                    return (
+                      <Button
+                        key={opt.code}
+                        size="small"
+                        onClick={() => setLang(opt.code)}
                         sx={{
-                          height: 5,
-                          borderRadius: 2,
-                          background: "rgba(255,255,255,0.1)",
-                          "& .MuiLinearProgress-bar": {
-                            background: cpuPercent > 80 ? "#ff285c" : cpuPercent > 60 ? "#ffb547" : "#0075ff",
+                          minWidth: 84,
+                          px: 1.5,
+                          py: 0.45,
+                          minHeight: "28px",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          textTransform: "none",
+                          borderRadius: "6px",
+                          backgroundColor: active ? TOKENS.accentTint : "transparent",
+                          color: active ? TOKENS.accent : TOKENS.textSecondary,
+                          border: `1px solid ${active ? TOKENS.accentBorder : "transparent"}`,
+                          "&:hover": {
+                            color: TOKENS.textPrimary,
+                            backgroundColor: active ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
                           },
                         }}
-                      />
-                    </VuiBox>
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "11px", mt: 0.75, display: "block" }}>
-                      {hw.cpuCores || 8} Cores active
-                    </VuiTypography>
-                  </VuiBox>
-                </Grid>
+                      >
+                        {opt.label}
+                      </Button>
+                    );
+                  })}
+                </Box>
+              </Box>
 
-                {/* RAM Card */}
-                <Grid item xs={6} sm={3}>
-                  <VuiBox
-                    p={2}
-                    borderRadius="12px"
-                    border="1px solid rgba(138, 44, 255, 0.3)"
-                    background="linear-gradient(135deg, rgba(138, 44, 255, 0.15) 0%, rgba(138, 44, 255, 0.05) 100%)"
-                  >
-                    <VuiTypography variant="button" color="text" display="block" mb={0.5} sx={{ fontSize: "13px", fontWeight: "600" }}>
-                      RAM Usage
-                    </VuiTypography>
-                    <VuiTypography variant="h4" color="white" fontWeight="bold" sx={{ fontSize: "24px" }}>
-                      {ramPercent}%
-                    </VuiTypography>
-                    <VuiBox mt={1}>
-                      <LinearProgress
-                        variant="determinate"
-                        value={ramPercent}
-                        sx={{
-                          height: 5,
-                          borderRadius: 2,
-                          background: "rgba(255,255,255,0.1)",
-                          "& .MuiLinearProgress-bar": { background: "linear-gradient(90deg, #8a2cff 0%, #d946ef 100%)" },
-                        }}
-                      />
-                    </VuiBox>
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "11px", mt: 0.75, display: "block" }}>
-                      {ramUsedGb} / {ramTotalGb} GB
-                    </VuiTypography>
-                  </VuiBox>
-                </Grid>
-
-                {/* System Uptime */}
-                <Grid item xs={6} sm={3}>
-                  <VuiBox
-                    p={2}
-                    borderRadius="12px"
-                    border="1px solid rgba(1, 247, 167, 0.3)"
-                    background="linear-gradient(135deg, rgba(1, 247, 167, 0.15) 0%, rgba(1, 247, 167, 0.05) 100%)"
-                  >
-                    <VuiTypography variant="button" color="text" display="block" mb={0.5} sx={{ fontSize: "13px", fontWeight: "600" }}>
-                      System Uptime
-                    </VuiTypography>
-                    <VuiTypography variant="h6" color="white" fontWeight="bold" display="block" sx={{ fontSize: "16.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {formatUptime(currentMetrics?.uptimeS)}
-                    </VuiTypography>
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "11px", mt: 1.2, display: "block" }}>
-                      Node: {formatUptime(currentMetrics?.nodeUptimeS)}
-                    </VuiTypography>
-                  </VuiBox>
-                </Grid>
-
-                {/* Node & Architecture */}
-                <Grid item xs={6} sm={3}>
-                  <VuiBox
-                    p={2}
-                    borderRadius="12px"
-                    border="1px solid rgba(255, 255, 255, 0.15)"
-                    background="linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.02) 100%)"
-                  >
-                    <VuiTypography variant="button" color="text" display="block" mb={0.5} sx={{ fontSize: "13px", fontWeight: "600" }}>
-                      Environment
-                    </VuiTypography>
-                    <VuiTypography variant="h6" color="white" fontWeight="bold" display="block" sx={{ fontSize: "16px" }}>
-                      Node {hw.nodeVersion || "v20+"}
-                    </VuiTypography>
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "11px", mt: 1.2, display: "block" }}>
-                      Clients: {currentMetrics?.connectedClients ?? 1} connected
-                    </VuiTypography>
-                  </VuiBox>
-                </Grid>
-              </Grid>
-
-              {/* Hardware Spec Ribbon */}
-              <VuiBox
-                p={1.75}
-                mb={2}
-                borderRadius="10px"
-                background="rgba(0, 0, 0, 0.25)"
-                border="1px solid rgba(255, 255, 255, 0.08)"
-                display="flex"
-                alignItems="center"
-                justifyContent="space-between"
-                flexWrap="wrap"
-                gap={1}
-              >
-                <VuiBox display="flex" alignItems="center" gap={1.2}>
-                  <IoHardwareChipOutline size="20px" color="#0075ff" />
-                  <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ fontSize: "14.5px" }}>
-                    {hw.cpuBrand || "Generic CPU"}
-                  </VuiTypography>
-                  {hw.cpuSpeed && (
-                    <VuiTypography variant="caption" color="text" sx={{ fontSize: "13px" }}>
-                      @{hw.cpuSpeed}
-                    </VuiTypography>
-                  )}
-                </VuiBox>
-                <VuiTypography variant="caption" color="text" sx={{ fontSize: "13px" }}>
-                  OS: {hw.osDistro || hw.osPlatform || "Windows"} {hw.osRelease || ""}
-                </VuiTypography>
-              </VuiBox>
-
-              {/* Real-time ApexChart Area */}
-              <VuiBox flexGrow={1} sx={{ minHeight: "210px" }}>
-                <VuiBox display="flex" alignItems="center" justifyContent="space-between" mb={1}>
-                  <VuiBox display="flex" alignItems="center" gap={1}>
-                    <IoStatsChartOutline size="18px" color="#0075ff" />
-                    <VuiTypography variant="h6" color="white" fontWeight="bold" sx={{ fontSize: "16px" }}>
-                      Live CPU & RAM Load Chart
-                    </VuiTypography>
-                  </VuiBox>
-                  <VuiTypography variant="caption" color="text" sx={{ fontSize: "12px" }}>
-                    Updated every 3s
-                  </VuiTypography>
-                </VuiBox>
-                <VuiBox sx={{ height: "190px" }}>
-                  <ReactApexChart
-                    options={chartOptions}
-                    series={chartData}
-                    type="area"
-                    height="100%"
+              <Grid container spacing={1.5}>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="number"
+                    label={tr("Node Stale Timeout (s)", "Timeout mất tín hiệu Node (s)")}
+                    value={systemTimeout}
+                    onChange={(e) => setSystemTimeout(Number(e.target.value))}
+                    sx={filterInputSx}
                   />
-                </VuiBox>
-              </VuiBox>
-            </Card>
-          </Grid>
-
-        </Grid>
-
-        {/* Row 2: System Actions & Notification Preferences */}
-        <Grid container spacing={3} mb={3}>
-          
-          {/* System Actions */}
-          <Grid item xs={12} lg={6}>
-            <Card sx={glassCardSx}>
-              <VuiTypography variant="h6" color="white" fontWeight="bold" mb={2.5} sx={{ fontSize: "18px" }}>
-                System Maintenance
-              </VuiTypography>
-
-              <Grid container spacing={2}>
-                <Grid item xs={12} sm={6}>
-                  <VuiBox sx={actionBoxSx}>
-                    <VuiBox>
-                      <VuiBox display="flex" alignItems="center" gap={1.2} mb={1.5}>
-                        <IoReloadCircleOutline size="24px" color="#0075ff" />
-                        <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ fontSize: "15px" }}>
-                          Restart Server
-                        </VuiTypography>
-                      </VuiBox>
-                      <VuiTypography variant="caption" color="text" display="block" mb={2} sx={{ fontSize: "12.5px" }}>
-                        Restart the backend websocket server safely.
-                      </VuiTypography>
-                    </VuiBox>
-                    <Button variant="outlined" color="info" size="small" sx={{ borderColor: "rgba(0,117,255,0.5)", width: "100px", borderRadius: "8px", fontSize: "13px" }}>
-                      Restart
-                    </Button>
-                  </VuiBox>
                 </Grid>
-                
                 <Grid item xs={12} sm={6}>
-                  <VuiBox sx={actionBoxSx}>
-                    <VuiBox>
-                      <VuiBox display="flex" alignItems="center" gap={1.2} mb={1.5}>
-                        <IoColorWandOutline size="24px" color="#01f7a7" />
-                        <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ fontSize: "15px" }}>
-                          Clear Cache
-                        </VuiTypography>
-                      </VuiBox>
-                      <VuiTypography variant="caption" color="text" display="block" mb={2} sx={{ fontSize: "12.5px" }}>
-                        Clear temporary SQLite cache and logs.
-                      </VuiTypography>
-                    </VuiBox>
-                    <Button variant="outlined" color="info" size="small" sx={{ borderColor: "rgba(1,247,167,0.5)", color: "#01f7a7", width: "100px", borderRadius: "8px", fontSize: "13px" }}>
-                      Clear
-                    </Button>
-                  </VuiBox>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="number"
+                    label={tr("UI Refresh Interval (ms)", "Chu kỳ làm mới UI (ms)")}
+                    value={refreshMs}
+                    onChange={(e) => setRefreshMs(Number(e.target.value))}
+                    sx={filterInputSx}
+                  />
                 </Grid>
 
-                <Grid item xs={12} sm={6}>
-                  <VuiBox sx={actionBoxSx}>
-                    <VuiBox>
-                      <VuiBox display="flex" alignItems="center" gap={1.2} mb={1.5}>
-                        <IoDownloadOutline size="24px" color="#8a2cff" />
-                        <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ fontSize: "15px" }}>
-                          Backup Database
-                        </VuiTypography>
-                      </VuiBox>
-                      <VuiTypography variant="caption" color="text" display="block" mb={2} sx={{ fontSize: "12.5px" }}>
-                        Download SQLite database & OTA configs.
-                      </VuiTypography>
-                    </VuiBox>
-                    <Button variant="outlined" color="info" size="small" sx={{ borderColor: "rgba(138,44,255,0.5)", color: "#8a2cff", width: "100px", borderRadius: "8px", fontSize: "13px" }}>
-                      Backup
-                    </Button>
-                  </VuiBox>
-                </Grid>
-
-                <Grid item xs={12} sm={6}>
-                  <VuiBox sx={actionBoxSx}>
-                    <VuiBox>
-                      <VuiBox display="flex" alignItems="center" gap={1.2} mb={1.5}>
-                        <IoScanCircleOutline size="24px" color="#ff285c" />
-                        <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ fontSize: "15px" }}>
-                          Factory Reset
-                        </VuiTypography>
-                      </VuiBox>
-                      <VuiTypography variant="caption" color="text" display="block" mb={2} sx={{ fontSize: "12.5px" }}>
-                        Reset all node thresholds to initial defaults.
-                      </VuiTypography>
-                    </VuiBox>
-                    <Button variant="outlined" color="error" size="small" sx={{ borderColor: "rgba(255,40,92,0.5)", color: "#ff285c", width: "100px", borderRadius: "8px", fontSize: "13px" }}>
-                      Reset
-                    </Button>
-                  </VuiBox>
-                </Grid>
-              </Grid>
-            </Card>
-          </Grid>
-
-          {/* Notification Preferences */}
-          <Grid item xs={12} lg={6}>
-            <Card sx={{ ...glassCardSx, height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-              <VuiBox>
-                <VuiTypography variant="h6" color="white" fontWeight="bold" mb={2.5} sx={{ fontSize: "18px" }}>
-                  Notification Preferences
-                </VuiTypography>
-
-                <VuiBox display="flex" gap={2} mb={3}>
-                  <VuiBox
-                    sx={{
-                      width: 46,
-                      height: 46,
-                      borderRadius: "12px",
-                      background: "rgba(138,44,255,0.15)",
-                      color: "#8a2cff",
-                      display: "grid",
-                      placeItems: "center",
-                      flexShrink: 0,
-                    }}
+                <Grid item xs={12} mt={1}>
+                  <Typography sx={{ ...labelCapsSx, mb: 1.25 }}>
+                    {tr("Sensor Alert Thresholds", "Ngưỡng cảnh báo cảm biến")}
+                  </Typography>
+                  <TextField
+                    select
+                    fullWidth
+                    size="small"
+                    label={tr("Sensor Model", "Loại cảm biến")}
+                    value={selectedSensor}
+                    onChange={(e) => setSelectedSensor(Number(e.target.value))}
+                    SelectProps={{ MenuProps: selectMenuProps }}
+                    sx={filterInputSx}
                   >
-                    <IoMailOutline size="24px" />
-                  </VuiBox>
-                  <VuiBox width="100%">
-                    <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={0.5}>
-                      <VuiTypography variant="h6" color="white" fontWeight="bold" sx={{ fontSize: "16px" }}>
-                        Email & Webhook Alerts
-                      </VuiTypography>
-                      <Switch checked={emailEnabled} onChange={() => setEmailEnabled(!emailEnabled)} color="primary" />
-                    </VuiBox>
-                    <VuiTypography variant="caption" color="text" display="block" mb={2} sx={{ fontSize: "13px" }}>
-                      Receive instant notifications when node sensors exceed configured thresholds or nodes go offline.
-                    </VuiTypography>
+                    <MenuItem value={0}>
+                      {tr("SENSOR_BME280 (Temp / Humidity / Pressure)", "SENSOR_BME280 (Nhiệt độ / Độ ẩm / Áp suất)")}
+                    </MenuItem>
+                    <MenuItem value={1}>SENSOR_MHZ14A (CO2 ppm)</MenuItem>
+                    <MenuItem value={2}>SENSOR_PMS7003 (PM1 / PM2.5 / PM10)</MenuItem>
+                    <MenuItem value={3}>
+                      {tr("SENSOR_DHT22 (Temp / Humidity)", "SENSOR_DHT22 (Nhiệt độ / Độ ẩm)")}
+                    </MenuItem>
+                    <MenuItem value={4}>
+                      {tr("SENSOR_AHT10 (Temp / Humidity)", "SENSOR_AHT10 (Nhiệt độ / Độ ẩm)")}
+                    </MenuItem>
+                  </TextField>
+                </Grid>
 
-                    <VuiBox display="flex" alignItems="center" gap={2} flexWrap="wrap">
-                      <VuiTypography variant="button" color="text" sx={{ fontSize: "13.5px", fontWeight: "600" }}>
-                        Severity Filters:
-                      </VuiTypography>
-                      <FormControlLabel
-                        control={<Checkbox defaultChecked sx={{ color: "rgba(255,255,255,0.3)", "&.Mui-checked": { color: "#0075ff" } }} />}
-                        label={<VuiTypography variant="button" color="white" sx={{ fontSize: "14px" }}>Info</VuiTypography>}
-                      />
-                      <FormControlLabel
-                        control={<Checkbox defaultChecked sx={{ color: "rgba(255,255,255,0.3)", "&.Mui-checked": { color: "#ffb547" } }} />}
-                        label={<VuiTypography variant="button" color="white" sx={{ fontSize: "14px" }}>Warning</VuiTypography>}
-                      />
-                      <FormControlLabel
-                        control={<Checkbox defaultChecked sx={{ color: "rgba(255,255,255,0.3)", "&.Mui-checked": { color: "#ff285c" } }} />}
-                        label={<VuiTypography variant="button" color="white" sx={{ fontSize: "14px" }}>Critical</VuiTypography>}
-                      />
-                    </VuiBox>
-                  </VuiBox>
-                </VuiBox>
-              </VuiBox>
+                {SENSOR_METRICS[selectedSensor].map((metric) => (
+                  <Grid item xs={12} sm={SENSOR_METRICS[selectedSensor].length > 1 ? 6 : 12} key={metric.key}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="number"
+                      label={tr(metric.en, metric.vi)}
+                      value={sensorThresholds[selectedSensor]?.[metric.key] ?? ""}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setSensorThresholds((prev) => ({
+                          ...prev,
+                          [selectedSensor]: { ...prev[selectedSensor], [metric.key]: val },
+                        }));
+                      }}
+                      sx={filterInputSx}
+                    />
+                  </Grid>
+                ))}
+              </Grid>
+            </Box>
 
-              <VuiBox display="flex" gap={2} pt={2} borderTop="1px solid rgba(255,255,255,0.08)">
-                <Button
-                  component="a"
-                  href="http://meshgateway.local"
-                  target="_blank"
-                  rel="noreferrer"
-                  variant="outlined"
-                  color="info"
-                  sx={{ borderColor: "rgba(0,117,255,0.5)", color: "#0075ff", px: 2.5, borderRadius: "8px", textTransform: "none", fontSize: "14px" }}
-                >
-                  <IoGlobeOutline style={{ marginRight: 8 }} size="18px" /> Open Gateway Web Portal
+            <Box sx={{ pt: 2, borderTop: `1px solid ${TOKENS.borderSubtle}` }}>
+              {savedNotice && (
+                <Typography sx={{ fontSize: "0.75rem", color: TOKENS.success, mb: 1.5, fontWeight: 500 }}>
+                  {savedNotice}
+                </Typography>
+              )}
+              <Box sx={{ display: "flex", gap: 1.25, flexWrap: "wrap" }}>
+                <Button variant="contained" onClick={handleSaveSettings} startIcon={<IoSaveOutline size={15} />} sx={primaryBtnSx}>
+                  {tr("Save Local Preferences", "Lưu cài đặt")}
                 </Button>
-              </VuiBox>
-            </Card>
-          </Grid>
-
+                <Button onClick={handleResetSettings} startIcon={<IoRefreshOutline size={15} />} sx={secondaryBtnSx}>
+                  {tr("Reset Defaults", "Khôi phục mặc định")}
+                </Button>
+              </Box>
+            </Box>
+          </Box>
         </Grid>
 
-      </VuiBox>
-      <Footer />
+        {/* RIGHT: Host Server Metrics */}
+        <Grid item xs={12} lg={7}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", gap: 2 }}>
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
+              <Box>
+                <Typography component="h2" sx={sectionTitleSx}>
+                  {tr("Host Server Telemetry", "Thông số Host Server")}
+                </Typography>
+                <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25, ...monoSx }}>
+                  {hw.hostname || "MSMS-SERVER"} · {hw.osPlatform || "Windows"} ({hw.osArch || "x64"}) · Port {hw.port || 9090}
+                </Typography>
+              </Box>
+              <Box component="span" sx={statusBadgeSx("success")}>
+                Online
+              </Box>
+            </Box>
+
+            <Grid container spacing={1.5}>
+              <Grid item xs={6} sm={3}>
+                <Box sx={wellSx}>
+                  <Typography sx={labelCapsSx}>CPU Load</Typography>
+                  <Typography sx={{ fontSize: "1.25rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.5, ...monoSx }}>
+                    {cpuPercent}%
+                  </Typography>
+                  <LinearProgress
+                    variant="determinate"
+                    value={cpuPercent}
+                    sx={{
+                      mt: 0.75,
+                      height: 5,
+                      borderRadius: 2,
+                      backgroundColor: TOKENS.borderSubtle,
+                      "& .MuiLinearProgress-bar": {
+                        backgroundColor: cpuPercent > 80 ? TOKENS.error : cpuPercent > 60 ? TOKENS.warning : TOKENS.accent,
+                      },
+                    }}
+                  />
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.5 }}>
+                    {hw.cpuCores || "—"} cores
+                  </Typography>
+                </Box>
+              </Grid>
+
+              <Grid item xs={6} sm={3}>
+                <Box sx={wellSx}>
+                  <Typography sx={labelCapsSx}>RAM Used</Typography>
+                  <Typography sx={{ fontSize: "1.25rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.5, ...monoSx }}>
+                    {ramPercent}%
+                  </Typography>
+                  <LinearProgress
+                    variant="determinate"
+                    value={ramPercent}
+                    sx={{
+                      mt: 0.75,
+                      height: 5,
+                      borderRadius: 2,
+                      backgroundColor: TOKENS.borderSubtle,
+                      "& .MuiLinearProgress-bar": { backgroundColor: TOKENS.success },
+                    }}
+                  />
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.5, ...monoSx }}>
+                    {ramUsedGb}/{ramTotalGb} GB
+                  </Typography>
+                </Box>
+              </Grid>
+
+              <Grid item xs={6} sm={3}>
+                <Box sx={wellSx}>
+                  <Typography sx={labelCapsSx}>Host Uptime</Typography>
+                  <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.75, ...monoSx }} noWrap>
+                    {formatUptime(currentMetrics?.uptimeS)}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.75, ...monoSx }} noWrap>
+                    Node: {formatUptime(currentMetrics?.nodeUptimeS)}
+                  </Typography>
+                </Box>
+              </Grid>
+
+              <Grid item xs={6} sm={3}>
+                <Box sx={wellSx}>
+                  <Typography sx={labelCapsSx}>Runtime</Typography>
+                  <Typography sx={{ fontSize: "0.9375rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.75, ...monoSx }}>
+                    Node {hw.nodeVersion || "v20+"}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.75, ...tabularSx }}>
+                    {currentMetrics?.connectedClients ?? 1} WS client(s)
+                  </Typography>
+                </Box>
+              </Grid>
+            </Grid>
+
+            <Box sx={{ ...wellSx, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 1 }}>
+              <Typography sx={{ fontSize: "0.8125rem", fontWeight: 500, color: TOKENS.textPrimary }}>
+                {hw.cpuBrand || "Host CPU"} {hw.cpuSpeed ? `@ ${hw.cpuSpeed}` : ""}
+              </Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
+                OS: {hw.osDistro || hw.osPlatform || "Windows"} {hw.osRelease || ""}
+              </Typography>
+            </Box>
+
+            <Box sx={{ flex: 1, minHeight: 210 }}>
+              <Typography sx={{ ...labelCapsSx, mb: 0.5 }}>
+                {tr("CPU & RAM Utilization", "Biểu đồ tải CPU & RAM")}
+              </Typography>
+              <Box sx={{ height: 195 }}>
+                <ReactApexChart options={chartOptions} series={chartData} type="area" height="100%" />
+              </Box>
+            </Box>
+          </Box>
+        </Grid>
+      </Grid>
+
+      {/* Row 2: Alert Preferences & Gateway Portal */}
+      <Grid container spacing={2.5}>
+        <Grid item xs={12} lg={6}>
+          <Box sx={panelSx}>
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
+              <Typography component="h2" sx={sectionTitleSx}>
+                {tr("Alert Notification Filters", "Bộ lọc thông báo cảnh báo")}
+              </Typography>
+              <Switch
+                checked={emailEnabled}
+                onChange={(e) => setEmailEnabled(e.target.checked)}
+                inputProps={{ "aria-label": tr("Enable alert notifications", "Bật thông báo cảnh báo") }}
+              />
+            </Box>
+            <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mb: 1.5 }}>
+              {tr(
+                "Select which severity levels surface in the console notification preferences.",
+                "Chọn các mức độ nghiêm trọng sẽ hiển thị trong thông báo của hệ thống."
+              )}
+            </Typography>
+            <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
+              {[
+                { key: "info", label: tr("Info", "Thông tin (Info)") },
+                { key: "warning", label: tr("Warning", "Cảnh báo (Warning)") },
+                { key: "critical", label: tr("Critical", "Nghiêm trọng (Critical)") },
+              ].map((sev) => (
+                <FormControlLabel
+                  key={sev.key}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={Boolean(severityFilters[sev.key])}
+                      onChange={(e) =>
+                        setSeverityFilters((prev) => ({ ...prev, [sev.key]: e.target.checked }))
+                      }
+                      sx={{ color: TOKENS.textMuted, "&.Mui-checked": { color: TOKENS.accent } }}
+                    />
+                  }
+                  label={<Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary }}>{sev.label}</Typography>}
+                />
+              ))}
+            </Box>
+          </Box>
+        </Grid>
+
+        <Grid item xs={12} lg={6}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 2 }}>
+            <Box>
+              <Typography component="h2" sx={sectionTitleSx}>
+                {tr("Gateway Web Portal & Host Administration", "Cổng Web Gateway & Quản trị Host")}
+              </Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mt: 0.5 }}>
+                {tr(
+                  "Access the local ESP32 Gateway HTTP portal directly on the LAN. Server daemon restarts and SQLite file backups are managed via the host CLI.",
+                  "Truy cập trực tiếp cổng HTTP nội bộ của ESP32 Gateway trong mạng LAN. Việc khởi động lại Server và sao lưu SQLite được quản lý qua CLI trên máy chủ."
+                )}
+              </Typography>
+            </Box>
+            <Box>
+              <Button
+                component="a"
+                href="http://meshgateway.local"
+                target="_blank"
+                rel="noreferrer"
+                endIcon={<IoOpenOutline size={14} />}
+                sx={secondaryBtnSx}
+              >
+                {tr("Open http://meshgateway.local", "Mở http://meshgateway.local")}
+              </Button>
+            </Box>
+          </Box>
+        </Grid>
+      </Grid>
     </DashboardLayout>
   );
 }

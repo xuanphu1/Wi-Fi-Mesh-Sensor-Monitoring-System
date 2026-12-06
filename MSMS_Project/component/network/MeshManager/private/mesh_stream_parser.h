@@ -13,6 +13,9 @@ typedef struct {
   uint8_t buffer[MESH_TELEMETRY_FRAME_SIZE];
   size_t length;
   bool discarding_oversized_frame;
+  /* Dual-mode MSBIN v1 binary framing state */
+  bool in_binary_frame;
+  size_t binary_expected_len;
 } mesh_stream_parser_t;
 
 void mesh_stream_parser_init(mesh_stream_parser_t *parser);

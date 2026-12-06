@@ -1,39 +1,23 @@
-/** 
-
-=========================================================
-* Vision UI  React - v1.0.0
-=========================================================
-
-* Product Page: https://www.creative-tim.com/product/vision-ui-pro-react
-* Copyright 2021 Creative Tim (https://www.creative-tim.com/)
-
-* Design and Coded by Simmmple & Creative Tim
-
-=========================================================
-
-* The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Visionware.
-
-*/
-
 /**
- * The base colors for the Vision UI Dashboard  Material.
- * You can add new color using this file.
- * You can customized the colors for the entire Vision UI Dashboard  Material using thie file.
+ * MSMS Dark Industrial Console — Base Color Tokens
  */
 
 export default {
-  // Vision UI Colors
   background: {
-    default: "#f8f9fa",
+    default: "#0B0F17",
+    paper: "#131A27",
   },
 
   sidenav: {
-    button: "rgba(255, 255, 255, 0.05)",
+    button: "rgba(255, 255, 255, 0.04)",
   },
 
   text: {
-    main: "#a0aec0",
-    focus: "#ffffff",
+    primary: "#F1F5F9",
+    secondary: "#94A3B8",
+    disabled: "#64748B",
+    main: "#94A3B8",
+    focus: "#F1F5F9",
   },
 
   transparent: {
@@ -41,400 +25,243 @@ export default {
   },
 
   white: {
-    main: "#ffffff",
-    focus: "#ffffff",
+    main: "#F1F5F9",
+    focus: "#FFFFFF",
   },
 
   brand: {
-    main: "#0075ff",
-    focus: "#0075ff",
+    main: "#38BDF8",
+    focus: "#0EA5E9",
   },
 
   black: {
-    light: "#141414",
-    main: "#000000",
+    light: "#131A27",
+    main: "#0B0F17",
     focus: "#000000",
   },
 
   primary: {
-    main: "#4318ff",
-    focus: "#9f7aea",
+    main: "#38BDF8",
+    focus: "#0EA5E9",
   },
 
   secondary: {
-    main: "#0f1535",
-    focus: "#131538",
+    main: "#1A2334",
+    focus: "#243047",
   },
 
   lightblue: {
-    main: "#4299e1",
-    focus: "#4299e1",
+    main: "#38BDF8",
+    focus: "#0EA5E9",
   },
 
   orange: {
-    main: "#f6ad55",
-    focus: "#f6ad55",
+    main: "#F59E0B",
+    focus: "#D97706",
   },
 
   grey: {
-    100: "#edf2f7",
-    200: "#e2e8f0",
-    300: "#cbd5e0",
-    400: "#a0aec0",
-    500: "#718096",
-    600: "#4a5568",
-    700: "#2d3748",
-    800: "#1a202a",
-    900: "#171923",
+    100: "#F1F5F9",
+    200: "#E2E8F0",
+    300: "#CBD5E1",
+    400: "#94A3B8",
+    500: "#7B8CA6",
+    600: "#475569",
+    700: "#2D3B54",
+    800: "#1A2334",
+    900: "#0F141F",
   },
 
   borderCol: {
-    main: "#56577a",
-    red: "#e31a1a",
-    navbar: "rgba(226, 232, 240, 0.3)",
+    main: "#222D40",
+    red: "#EF4444",
+    navbar: "#1E293B",
   },
 
-  // Other colors
   info: {
-    main: "#0075ff",
-    focus: "#3993fe",
+    main: "#38BDF8",
+    focus: "#0EA5E9",
     charts: {
-      100: "#2d8cfc",
-      200: "#2370cc",
-      300: "#2370cc",
-      400: "#0f4a91",
-      500: "#073a78",
-      600: "#012654",
+      100: "#38BDF8",
+      200: "#0EA5E9",
+      300: "#0284C7",
+      400: "#0369A1",
+      500: "#075985",
+      600: "#0C4A6E",
     },
   },
 
   success: {
-    main: "#01b574",
-    focus: "#35d28a",
+    main: "#22C55E",
+    focus: "#16A34A",
   },
 
   warning: {
-    main: "#ffb547",
-    focus: "#ffcd75",
+    main: "#F59E0B",
+    focus: "#D97706",
   },
 
   error: {
-    main: "#e31a1a",
-    focus: "#ee5d50",
+    main: "#EF4444",
+    focus: "#DC2626",
   },
 
   light: {
-    main: "#e9ecef",
-    focus: "#ebeff4",
+    main: "#CBD5E1",
+    focus: "#F1F5F9",
   },
 
   dark: {
-    main: "#344767",
-    focus: "#121241",
-    body: "#030c1d",
+    main: "#131A27",
+    focus: "#1A2334",
+    body: "#0B0F17",
   },
 
   gradients: {
     navbar: {
-      deg: "123.64deg",
-      main: "rgba(255, 255, 255, 0) -22.38%",
-      state: "rgba(255, 255, 255, 0.039) 70.38%",
+      deg: "180deg",
+      main: "#0F141F 0%",
+      state: "#0F141F 100%",
     },
-
     sidenav: {
-      deg: "127.09",
-      main: "rgba(6, 11, 40, 0.94) 19.41%",
-      state: "rgba(10, 14, 35, 0.49) 76.65%",
+      deg: "180deg",
+      main: "#0F141F 0%",
+      state: "#0F141F 100%",
     },
-
     borderLight: {
-      angle: "94.43% 69.43% at 50% 50%",
-      main: "#ffffff 0%",
-      state: "rgba(255, 255, 255, 0) 100%",
+      angle: "90deg",
+      main: "#222D40 0%",
+      state: "#222D40 100%",
     },
-
     borderDark: {
-      angle: "69.43% 69.43% at 50% 50%",
-      main: "#ffffff 0%",
-      state: "rgba(255, 255, 255, 0) 100%",
+      angle: "90deg",
+      main: "#1E293B 0%",
+      state: "#1E293B 100%",
     },
-
     cover: {
-      deg: "159.02",
-      main: "#0f123b 14.25%",
-      state: "#090d2e 56.45%",
-      stateSecondary: "#020515 86.14%",
+      deg: "180deg",
+      main: "#0B0F17 0%",
+      state: "#0F141F 50%",
+      stateSecondary: "#0B0F17 100%",
     },
-
     cardDark: {
-      deg: "126.97",
-      main: "rgba(6, 11, 40, 0.32) 28.26%",
-      state: "rgba(10, 14, 35, 0.20) 91.2%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     cardLight: {
-      deg: "127.09",
-      main: "rgba(6, 11, 40, 0.32) 19.41%",
-      state: "rgba(10, 14, 35, 0.20) 76.65%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     card: {
-      deg: "127.09",
-      main: "rgba(6, 11, 40, 0.32) 19.41%",
-      state: "rgba(10, 14, 35, 0.20) 76.65%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     menu: {
-      deg: "126.97",
-      main: "#05153f 28.26%",
-      state: "#072561 91.2%",
+      deg: "180deg",
+      main: "#1A2334 0%",
+      state: "#1A2334 100%",
     },
-
     cardContent: {
-      deg: "126.97",
-      main: "rgb(6, 11, 40) 28.26%",
-      state: "rgb(10, 14, 35) 91.2%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     box: {
-      deg: "126.97",
-      main: "rgba(6, 11, 40, 0.74) 28.26%",
-      state: "rgba(10, 14, 35, 0.71) 91.2%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     bill: {
-      deg: "127.09",
-      main: "rgba(24, 29, 60, 0.94) 19.41%",
-      state: "rgba(10, 14, 35, 0.49) 76.65%",
+      deg: "180deg",
+      main: "#131A27 0%",
+      state: "#131A27 100%",
     },
-
     primary: {
-      deg: "97.89",
-      main: "#4318ff",
-      state: "#9f7aea",
+      deg: "180deg",
+      main: "#38BDF8",
+      state: "#0EA5E9",
     },
-
     secondary: {
-      main: "#627594",
-      state: "#a8b8d8",
+      main: "#1A2334",
+      state: "#243047",
     },
-
     logo: {
-      deg: "97.89",
-      main: "#ffffff 70.67%",
-      state: "rgba(117, 122, 140, 0) 108.55%",
+      deg: "90deg",
+      main: "#F1F5F9 0%",
+      state: "#F1F5F9 100%",
     },
-
     info: {
-      main: "#0075ff",
-      state: "#21d4fd",
+      main: "#38BDF8",
+      state: "#0EA5E9",
     },
-
     success: {
-      main: "#01B574",
-      state: "#c9fbd5",
+      main: "#22C55E",
+      state: "#16A34A",
     },
-
     warning: {
-      main: "#f53939",
-      state: "#fbcf33",
+      main: "#F59E0B",
+      state: "#D97706",
     },
-
     error: {
-      main: "#f53c2b",
-      state: "#f53c2b",
+      main: "#EF4444",
+      state: "#DC2626",
     },
-
     light: {
-      main: "#ced4da",
-      state: "#ebeff4",
+      main: "#94A3B8",
+      state: "#CBD5E1",
     },
-
     dark: {
-      main: "#141727",
-      state: "#3a416f",
+      main: "#131A27",
+      state: "#1A2334",
     },
   },
 
   socialMediaColors: {
-    facebook: {
-      main: "#3b5998",
-      dark: "#344e86",
-    },
-
-    twitter: {
-      main: "#55acee",
-      dark: "#3ea1ec",
-    },
-
-    instagram: {
-      main: "#125688",
-      dark: "#0e456d",
-    },
-
-    linkedin: {
-      main: "#0077b5",
-      dark: "#00669c",
-    },
-
-    pinterest: {
-      main: "#cc2127",
-      dark: "#b21d22",
-    },
-
-    youtube: {
-      main: "#e52d27",
-      dark: "#d41f1a",
-    },
-
-    vimeo: {
-      main: "#1ab7ea",
-      dark: "#13a3d2",
-    },
-
-    slack: {
-      main: "#3aaf85",
-      dark: "#329874",
-    },
-
-    dribbble: {
-      main: "#ea4c89",
-      dark: "#e73177",
-    },
-
-    github: {
-      main: "#24292e",
-      dark: "#171a1d",
-    },
-
-    reddit: {
-      main: "#ff4500",
-      dark: "#e03d00",
-    },
-
-    tumblr: {
-      main: "#35465c",
-      dark: "#2a3749",
-    },
+    github: { main: "#24292e", dark: "#171a1d" },
   },
 
   alertColors: {
-    primary: {
-      main: "#7928ca",
-      state: "#d6006c",
-      border: "#efb6e2",
-    },
-
-    secondary: {
-      main: "#627594",
-      state: "#8ca1cb",
-      border: "#dadee6",
-    },
-
-    info: {
-      main: "#2152ff",
-      state: "#02c6f3",
-      border: "#b9ecf8",
-    },
-
-    success: {
-      main: "#17ad37",
-      state: "#84dc14",
-      border: "#daf3b9",
-    },
-
-    warning: {
-      main: "#f53939",
-      state: "#fac60b",
-      border: "#fef1c2",
-    },
-
-    error: {
-      main: "#ea0606",
-      state: "#ff3d59",
-      border: "#f9b4b4",
-    },
-
-    light: {
-      main: "#ced4da",
-      state: "#d1dae6",
-      border: "#f8f9fa",
-    },
-
-    dark: {
-      main: "#141727",
-      state: "#2c3154",
-      border: "#c2c8d1",
-    },
+    primary: { main: "#38BDF8", state: "#0EA5E9", border: "rgba(56, 189, 248, 0.32)" },
+    secondary: { main: "#1A2334", state: "#243047", border: "#2D3B54" },
+    info: { main: "#38BDF8", state: "#0EA5E9", border: "rgba(56, 189, 248, 0.32)" },
+    success: { main: "#22C55E", state: "#16A34A", border: "rgba(34, 197, 94, 0.30)" },
+    warning: { main: "#F59E0B", state: "#D97706", border: "rgba(245, 158, 11, 0.30)" },
+    error: { main: "#EF4444", state: "#DC2626", border: "rgba(239, 68, 68, 0.30)" },
+    light: { main: "#94A3B8", state: "#CBD5E1", border: "#2D3B54" },
+    dark: { main: "#131A27", state: "#1A2334", border: "#222D40" },
   },
 
   badgeColors: {
-    primary: {
-      basic: "#805ad5",
-      background: "#f883dd",
-      text: "#a3017e",
-    },
-
-    secondary: {
-      basic: "#5974a2",
-      background: "#e4e8ed",
-      text: "#5974a2",
-    },
-
-    info: {
-      basic: "#4299e1",
-      background: "#abe9f7",
-      text: "#08a1c4",
-    },
-
-    success: {
-      basic: "#01b574",
-      background: "#c9fbd5",
-      text: "#01b574",
-    },
-
-    warning: {
-      basic: "#ffb547",
-      background: "#fef5d3",
-      text: "#fbc400",
-    },
-
-    error: {
-      basic: "#e31a1a",
-      background: "#fc9797",
-      text: "#bd0000",
-    },
-
-    light: {
-      basic: "#ffffff",
-      background: "#ffffff",
-      text: "#c7d3de",
-    },
-
-    dark: {
-      basic: "#1E244B",
-      background: "#1E244B",
-      text: "#fff",
-    },
+    primary: { basic: "#38BDF8", background: "rgba(56, 189, 248, 0.12)", text: "#38BDF8" },
+    secondary: { basic: "#94A3B8", background: "rgba(148, 163, 184, 0.12)", text: "#94A3B8" },
+    info: { basic: "#38BDF8", background: "rgba(56, 189, 248, 0.12)", text: "#38BDF8" },
+    success: { basic: "#22C55E", background: "rgba(34, 197, 94, 0.12)", text: "#22C55E" },
+    warning: { basic: "#F59E0B", background: "rgba(245, 158, 11, 0.12)", text: "#F59E0B" },
+    error: { basic: "#EF4444", background: "rgba(239, 68, 68, 0.12)", text: "#EF4444" },
+    light: { basic: "#F1F5F9", background: "rgba(241, 245, 249, 0.10)", text: "#F1F5F9" },
+    dark: { basic: "#1A2334", background: "#1A2334", text: "#F1F5F9" },
   },
 
   inputColors: {
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    borderColor: { main: "rgba(255, 255, 255, 0.12)", focus: "rgba(0, 117, 255, 0.6)" },
-    boxShadow: "rgba(0, 117, 255, 0.25)",
-    error: "#fd5c70",
-    success: "#66d432",
+    backgroundColor: "#0D121C",
+    borderColor: { main: "#263348", focus: "#38BDF8" },
+    boxShadow: "rgba(56, 189, 248, 0.25)",
+    error: "#EF4444",
+    success: "#22C55E",
   },
 
   sliderColors: {
-    thumb: { borderColor: "#d9d9d9" },
+    thumb: { borderColor: "#38BDF8" },
   },
 
   circleSliderColors: {
-    background: "#d3d3d3",
+    background: "#1E293B",
   },
 
   tabs: {
-    indicator: { boxShadow: "#ddd" },
+    indicator: { boxShadow: "none" },
   },
 };

@@ -1,5 +1,7 @@
 #include "ScreenManager.h"
 #include "ssd1306.h"
+#include "i2cdev.h"
+#include "PinManager.h"
 #include "FunctionManager.h"
 #include "DataManager.h"
 #include "MeshManager.h"
@@ -26,6 +28,20 @@ static SemaphoreHandle_t oled_mutex = NULL;
 static volatile bool s_screen_suspended = false;
 static volatile screen_lifecycle_state_t s_screen_state = SCREEN_STATE_UNINITIALIZED;
 static volatile int s_active_screen_users = 0;
+
+/* Serialize ONLY the actual SSD1306 I2C GRAM flush against i2cdev sensors (HTU21D, DS3231, IP5306).
+ * Strict lock order: oled_mutex -> i2cdev port lock (never reversed), so zero deadlock is possible. */
+static esp_err_t oled_refresh_gram_i2c_safe(ssd1306_handle_t dev) {
+  if (dev == NULL) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (i2cdev_lock_port(PIN_I2C_PORT_NUM, 500) != ESP_OK) {
+    return ESP_ERR_TIMEOUT;
+  }
+  esp_err_t ret = ssd1306_refresh_gram(dev);
+  (void)i2cdev_unlock_port(PIN_I2C_PORT_NUM);
+  return ret;
+}
 
 screen_lifecycle_state_t ScreenManager_GetState(void) {
   return s_screen_state;
@@ -155,7 +171,9 @@ system_err_t ScreenManager_Init(void) {
   s_screen_suspended = false;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  oled = ssd1306_create(I2C_NUM_0, SSD1306_I2C_ADDRESS);
+  (void)i2cdev_lock_port(PIN_I2C_PORT_NUM, 500);
+  oled = ssd1306_create(PIN_I2C_PORT_NUM, SSD1306_I2C_ADDRESS);
+  (void)i2cdev_unlock_port(PIN_I2C_PORT_NUM);
 #pragma GCC diagnostic pop
   if (oled == NULL) {
     ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenManager_Init: failed to create SSD1306 handle");
@@ -242,7 +260,7 @@ static void initUIState(void) {
   ssd1306_draw_string(oled, 16, 52, (const uint8_t *)"Designed by MrKoi", 12,
                       1);
   ssd1306_draw_string(oled, 54, 37, (const uint8_t *)"MRS", 16, 1);
-  ssd1306_refresh_gram(oled);
+  oled_refresh_gram_i2c_safe(oled);
 }
 
 bool g_menu_is_animating = false;
@@ -440,7 +458,7 @@ static system_err_t Draw_Menu_Frame(menu_list_t *menu, int8_t *selected,
   int box_x = (menu->items[*selected].image_item_preview.image != NULL) ? 46 : 6;
   int box_w = 128 - box_x; 
   invert_round_rect(oled, box_x, box_y, box_w, box_h);
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -547,7 +565,7 @@ void ScreenDashboard(DataManager_t *data) {
   }
   my_draw_small_string(oled, 86, 46, speed_str);
 
-  ssd1306_refresh_gram(oled);
+  oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -596,7 +614,7 @@ void ScreenSensors(DataManager_t *data) {
       ssd1306_draw_line(oled, 0, y_offset + 14, 127, y_offset + 14);
   }
 
-  ssd1306_refresh_gram(oled);
+  oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -642,7 +660,7 @@ void ScreenPerformance(DataManager_t *data) {
     ssd1306_draw_line(oled, x, y, x, y);
   }
 
-  ssd1306_refresh_gram(oled);
+  oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -744,7 +762,7 @@ void ScreenMeshTopology(DataManager_t *data) {
     my_draw_small_string(oled, 0, 56, buf);
   }
 
-  ssd1306_refresh_gram(oled);
+  oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -779,7 +797,7 @@ void MenuRender_Task(void *pvParameters) {
       Draw_Menu_Frame(data->screen.current, &data->screen.selected,
                       &data->objectInfo);
     }
-    vTaskDelay(pdMS_TO_TICKS(10)); // 20 FPS
+    vTaskDelay(pdMS_TO_TICKS(33)); // ~30 FPS cap to leave I2C headroom for 10 Hz sensors
   }
 }
 
@@ -816,7 +834,7 @@ system_err_t ScreenWifiConnecting(DataManager_t *data) {
     ssd1306_clear_screen(oled, 0);
     ssd1306_draw_string(oled, 0, 0, (uint8_t *)display_buffer, 12, 1);
 
-    esp_err_t ret = ssd1306_refresh_gram(oled);
+    esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
     if (ret != ESP_OK) {
       ESP_LOGE(TAG_SCREEN_MANAGER,
                "ScreenWifiConnecting: refresh_gram failed: %s",
@@ -869,7 +887,7 @@ system_err_t ScreenShowMeshInformation(DataManager_t *data) {
     ssd1306_clear_screen(oled, 0);
     ssd1306_draw_string(oled, 0, 0, (uint8_t *)display_buffer, 12, 1);
 
-    esp_err_t ret = ssd1306_refresh_gram(oled);
+    esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
     if (ret != ESP_OK) {
       ESP_LOGE(TAG_SCREEN_MANAGER,
                "ScreenWifiConnecting: refresh_gram failed: %s",
@@ -924,7 +942,7 @@ system_err_t ScreenShowMessage(Message_t message) {
   ssd1306_clear_screen(oled, 0);
   ssd1306_draw_string(oled, 0, 0, (uint8_t *)MessageText[message], 12, 1);
 
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (ret != ESP_OK) {
     ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenShowMessage: refresh_gram failed: %s",
              esp_err_to_name(ret));
@@ -961,7 +979,7 @@ system_err_t ScreenShowInformation(const char **lines, size_t n_lines) {
                           1);
     }
   }
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -1067,7 +1085,7 @@ system_err_t ScreenShowDataSensor(const char *const *field_names,
       ssd1306_draw_string(oled, unit_x, cursor_y + 32, (uint8_t *)unit, 12, 1);
     }
 
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (ret != ESP_OK) {
     ESP_LOGE(TAG_SCREEN_MANAGER,
              "ScreenShowDataSensor: refresh_gram failed: %s",
@@ -1176,7 +1194,7 @@ system_err_t ScreenMeshRoot(DataManager_t *data) {
       my_draw_small_string(oled, 0, 40, line3);
       my_draw_small_string(oled, 0, 54, line4);
 
-      esp_err_t ret = ssd1306_refresh_gram(oled);
+      esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
       if (oled_mutex != NULL) {
         xSemaphoreGive(oled_mutex);
       }
@@ -1220,7 +1238,7 @@ system_err_t ScreenMeshRoot(DataManager_t *data) {
   ssd1306_draw_string(oled, 0, 38, (uint8_t *)queue_line, 12, 1);
   ssd1306_draw_string(oled, 0, 52, (uint8_t *)stats_line, 12, 1);
 
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }
@@ -1296,7 +1314,7 @@ system_err_t ScreenShowOtaProgress(const char *status, uint8_t percent,
   }
   ssd1306_draw_string(oled, 6, 48, (const uint8_t *)pct_buf, 12, 1);
 
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
 
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
@@ -1354,7 +1372,7 @@ system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
            (unsigned)step_hz);
   my_draw_small_string(oled, 0, 56, hint_buf);
 
-  esp_err_t ret = ssd1306_refresh_gram(oled);
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
   if (oled_mutex != NULL) {
     xSemaphoreGive(oled_mutex);
   }

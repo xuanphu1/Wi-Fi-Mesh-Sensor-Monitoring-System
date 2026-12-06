@@ -16,12 +16,13 @@ typedef struct
     QueueHandle_t uplink_queue;
 } dm_uart_t;
 
-/** Payload một dòng UART hoàn chỉnh kèm '\n' (đủ chứa frame tối đa 512B + '\n'). */
-#define UART_NODE_RX_DATA_MAX 520
+/** Payload một frame UART hoàn chỉnh (JSON kèm '\n' hoặc MSBIN v1 binary tối đa 836B). */
+#define UART_NODE_RX_DATA_MAX 900
 #define UART_NODE_RX_QUEUE_DEPTH 32
 
 typedef struct {
     size_t len;
+    bool is_binary;
     uint8_t data[UART_NODE_RX_DATA_MAX];
 } uart_node_rx_item_t;
 

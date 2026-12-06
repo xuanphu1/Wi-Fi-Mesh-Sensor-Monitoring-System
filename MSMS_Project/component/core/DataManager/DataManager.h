@@ -181,10 +181,10 @@ typedef enum {
   MESH_ROLE_NODE,
 } mesh_role_t;
 
-/** Kích thước tối đa của một frame JSON telemetry. */
-#define MESH_TELEMETRY_FRAME_SIZE 512
+/** Kích thước tối đa của một frame telemetry (JSON hoặc MSBIN v1 binary). */
+#define MESH_TELEMETRY_FRAME_SIZE 900
 /** Độ sâu queue telemetry nội bộ từ mesh root tới UART gateway. */
-#define MESH_GATEWAY_QUEUE_DEPTH 32
+#define MESH_GATEWAY_QUEUE_DEPTH 24
 /** Chu kỳ heartbeat "No node" khi queue rỗng (root, ms). */
 #define MESH_ROOT_UART_NO_NODE_MS 1000
 /** Phiên bản schema JSON telemetry do MeshManager tạo. */

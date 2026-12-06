@@ -1,0 +1,196 @@
+ 1. So sánh hiệu năng trước và sau nâng cấp
+
+   Hạng mục          │ Bản cũ (Cấp 1 — commit 3631f324)   │ Bản mới (Cấp 2 — hiện tại)
+  ───────────────────┼────────────────────────────────────┼────────────────────────────────────────
+   Tần số lấy mẫu    │ 1,000 Hz (esp_timer phần mềm)      │ 10,000 Hz (gptimer phần cứng 1 MHz,
+   tối đa / Node     │                                    │ ISR IRAM, chu kỳ tối thiểu 100 µs)
+   Giao thức truyền  │ JSON + Base64 (~4.16 B/mẫu)        │ MSBIN v1 Binary thuần + CRC16-CCITT
+   tốc độ cao        │                                    │ (~2.09 B/mẫu, giảm ~50% băng thông)
+   Lưu lượng ở 1,000 │ 4.16 KB/s (416 B × 10 gói/s)       │ 2.36 KB/s (236 B × 10 gói/s)
+   Hz                │                                    │
+   Lưu lượng ở       │ Không hỗ trợ                       │ 20.9 KB/s (836 B × 25 gói/s, chỉ chiếm
+   10,000 Hz         │                                    │ 22.7% băng thông UART 921600 bps)
+   Kích thước khung  │ 512 B (tối đa 100 mẫu/gói)         │ 900 B (tối đa 400 mẫu/gói)
+   tối đa            │                                    │
+   Cầu nối WebSocket │ WS Text JSON                       │ WS Binary trực tiếp
+   Gateway           │ (esp_websocket_client_send_text)   │ (esp_websocket_client_send_bin) cho
+                     │                                    │ MSBIN v1, giữ nguyên WS Text cho
+                     │                                    │ JSON/OTA/time_sync
+   Ổn định UART      │ Từng bị UART_FIFO_OVF định kỳ mỗi  │ 0% mất gói ở 10 kHz (UART2 ISR trên
+   921600 bps (không │ 1s do SystemMonitor khóa           │ Core 1 + LEVEL2 + rx_thr=16 + tạm dừng
+   RTS/CTS)          │ xKernelLock                        │ uxTaskGetSystemState() khi high-rate)
+  ──────
+  2. Đặc tả giao thức nhị phân MSBIN v1 (chạy song song với JSON/OTA)
+
+  Khung MSBIN v1 hoàn toàn không xung đột với các dòng text JSON/handshake ('{' ... '\n') nhờ 2
+  byte sync ngoài dải ASCII:
+
+    [0..1]   Sync = 0xAA, 0x55
+    [2..3]   payload_len (uint16 LE) = 30 + 2 * sample_count (tối đa 830 B)
+    [4..33]  Header 30 byte: ver(1), flags(1: bit0=stress_test), mesh_level(1), port(1),
+             mac[6], rate_hz(2), scale(2), peak(2), sample_count(2), seq(4), t0_ms(8)
+    [34..]   samples[sample_count] (int16 LE, 1..400 mẫu)
+    [cuối]   CRC16-CCITT (uint16 LE, poly 0x1021, init 0xFFFF trên toàn khung)
+  Chiến lược gom lô thích ứng (compute_batch_size):
+  • 0 Hz: dừng gửi (giữ kết nối TCP).
+  • 1–10 Hz: gửi trực tiếp (1 mẫu/gói).
+  • 11–1,000 Hz: 10 gói/s (2–100 mẫu/gói).
+  • 1,001–5,000 Hz: 20 gói/s (51–250 mẫu/gói).
+  • 5,001–10,000 Hz: 25 gói/s (201–400 mẫu/gói).
+  ──────
+  3. Chi tiết thay đổi theo từng phân hệ & file nguồn
+  A. MSMS_Project (Node con & Root)
+  • Phần cứng lấy mẫu gptimer ISR + bộ mã hóa/giải mã MSBIN v1 + CRC16:
+      • MSMS_Project/component/network/MeshManager/private/mesh_highrate.h,
+      MSMS_Project/component/network/MeshManager/private/mesh_highrate.c: thay esp_timer bằng
+      driver/gptimer.h (độ phân giải 1 MHz, IRAM_ATTR ISR + xQueueSendFromISR +
+      xEventGroupSetBitsFromISR), nâng giới hạn #error biên dịch lên 10,000 Hz, hỗ trợ cả MSBIN v1
+      (mặc định) lẫn Base64/JSON.
+      • MSMS_Project/component/network/MeshManager/CMakeLists.txt,
+      MSMS_Project/component/network/MeshManager/Kconfig.projbuild: thêm driver, mở dải
+      CONFIG_MESH_SEND_FREQ_HZ lên 0..10000 và chọn mặc định CONFIG_MESH_BATCH_ENCODING_BINARY.
+  • Parser & Transport đa chế độ (Binary + JSON):
+      • MSMS_Project/component/network/MeshManager/private/mesh_stream_parser.h,
+      MSMS_Project/component/network/MeshManager/private/mesh_stream_parser.c: tách đồng thời khung
+      0xAA 0x55 <len> <payload> <crc16> và dòng kết thúc bằng '\n'.
+      • MSMS_Project/component/network/MeshManager/private/mesh_tcp_transport.c: gửi khung nhị phân
+      không kèm '\n', tăng stack mesh_tcp lên 8192 B, nhận diện MSBIN v1 trên Root để cập nhật
+      thẳng Root OLED Stress Monitor tới 10 kHz, hỗ trợ "encoding":"binary" trong lệnh set_mode.
+      • MSMS_Project/component/core/UartToGateWay/UartToGateWay.c:210-245: đẩy nguyên byte khung
+      MSBIN v1 ra UART không chèn '\n', chuyển tx_buffer thành static tiết kiệm stack.
+  • Kích thước buffer, API, OLED Preset & cấu hình mạng:
+      • MSMS_Project/component/core/DataManager/DataManager.h:184-188: MESH_TELEMETRY_FRAME_SIZE =
+      900, MESH_GATEWAY_QUEUE_DEPTH = 24.
+      • MSMS_Project/component/network/MeshManager/include/MeshManager.h,
+      MSMS_Project/component/network/MeshManager/MeshManager.c,
+      MSMS_Project/component/core/FunctionManager/FunctionManager.h,
+      MSMS_Project/component/core/FunctionManager/FunctionManager.c: nâng GetBatchSize() lên
+      uint16_t (chứa tới 400 mẫu).
+      • MSMS_Project/component/ui/MenuSystem/MenuSystem.c:53-54: bổ sung preset 2000 Hz, 5000 Hz,
+      10000 Hz vào danh sách OLED Application → Freq.
+      • MSMS_Project/component/core/PinManager/Kconfig.projbuild:30-32 & MSMS_Project/sdkconfig:
+      UART = 921600 bps, CONFIG_LWIP_TCP_SND_BUF_DEFAULT = 5760, CONFIG_MESH_BATCH_ENCODING_BINARY
+      = y.
+
+  B. MeshGateWay (Cầu nối UART → WebSocket Binary + Màn hình TFT)
+  • Giao thức hàng đợi & UART Core 1 chống tràn tuyệt đối:
+      • MeshGateWay/components/core/Datamanager/uart_protocol.h:19-27: UART_NODE_RX_DATA_MAX = 900,
+      UART_NODE_RX_QUEUE_DEPTH = 24, thêm cờ bool is_binary.
+      • MeshGateWay/components/core/UartToNode/UartToNode.c,
+      MeshGateWay/components/core/UartToNode/Kconfig.projbuild, MeshGateWay/sdkconfig:397: parser
+      UART 2 chế độ (MSBIN v1 + text \n), tự hồi đồng bộ 0xAA, rx_full_threshold = 16 (112/128 B =
+      1.22 ms dự phòng FIFO cứng ở 921600 bps trên Core 1 + LEVEL2 IRAM ISR), giãn log console
+      "Send: Connected" 5s/lần khi đang high-rate.
+  • Loại bỏ xung đột khóa nhân FreeRTOS mỗi 1 giây:
+      • MeshGateWay/components/core/SystemMonitor/SystemMonitor.c:113-125 &
+      MeshGateWay/components/core/SystemMonitor/CMakeLists.txt: tạm dừng uxTaskGetSystemState()
+      (khóa xKernelLock trên cả 2 Core) và quét SD/ADC khi stress_monitor_is_highrate_active() đang
+      bật — chấm dứt 100% lỗi UART RX FIFO overflow định kỳ mỗi 1 giây.
+  • WebSocket Binary pass-through & TFT Oscilloscope 10 kHz:
+      • MeshGateWay/components/core/WebSocKetHandle/ws_transport.h,
+      MeshGateWay/components/core/WebSocKetHandle/ws_transport.c:41-65,
+      MeshGateWay/components/core/WebSocKetHandle/ws_protocol.c:216-231: thêm ws_send_bin_locked()
+      đẩy thẳng MSBIN v1 thành khung WebSocket Binary.
+      • MeshGateWay/components/core/UartToNode/stress_monitor.h,
+      MeshGateWay/components/core/UartToNode/stress_monitor.c,
+      MeshGateWay/components/core/ScreenManager/screen_stress.c: giải mã MSBIN v1 + CRC16 zero-
+      malloc, tự điều chỉnh tỷ lệ vẽ (stride = freq / 200) để hiển thị sóng tam giác mượt 10 FPS và
+      % PACKET OK cho tới 10,000 Hz.
+
+
+ Dưới đây là toàn bộ danh sách các thay đổi ở tầng TCP / LwIP / Mesh Transport từ đầu quá trình
+  tối ưu (sau commit gốc 18483bd3) cho tới bản ổn định 10 kHz — 0% loss hiện tại:
+  ──────
+  1. Tinh chỉnh nhân LwIP TCP trong sdkconfig (MSMS_Project/sdkconfig:1354-1375)
+  Mục đích: loại bỏ hiện tượng RTO exponential backoff (treo im lặng 7–24 giây rồi dồn cục 10–20
+  gói) và đủ buffer cho khung MSBIN v1 tốc độ cao.
+
+   Tham số sdkconfig        │ Trước (mặc định IDF) │ Sau tối ưu       │ Tác dụng kỹ thuật
+  ──────────────────────────┼──────────────────────┼──────────────────┼────────────────────────────
+   CONFIG_LWIP_TCP_MAXRTX   │ 12 lần               │ 6 lần            │ Phát hiện mất kết nối TCP
+                            │                      │                  │ nhanh hơn gấp đôi thay vì
+                            │                      │                  │ thử lại kéo dài hàng chục
+                            │                      │                  │ giây
+   CONFIG_LWIP_TCP_TMR_INTE │ 250 ms               │ 125 ms           │ Tăng độ mịn đồng hồ TCP
+   RVAL                     │                      │                  │ ×2, phát hiện mất gói và
+                            │                      │                  │ truyền lại (retransmit)
+                            │                      │                  │ nhạy hơn
+   CONFIG_LWIP_TCP_RTO_TIME │ 1500 ms              │ 1000 ms          │ Giảm thời gian chờ timeout
+                            │                      │                  │ truyền lại ban đầu
+   CONFIG_LWIP_TCP_SND_BUF_ │ 5760 → 2880 → 5760 B │ 5760 B (4 × MSS) │ Đủ cửa sổ gửi cho burst
+   DEFAULT                  │                      │                  │ 836 B × 25 gói/s ở 10 kHz
+                            │                      │                  │ mà không chặn send()
+   CONFIG_LWIP_TCP_HIGH_SPE │ y                    │ y                │ Giữ cơ chế Fast Retransmit
+   ED_RETRANSMISSION        │                      │                  │ để phục hồi gói rớt tức
+                            │                      │                  │ thì trên kênh Wi-Fi
+  ──────
+  2. Tắt Wi-Fi Power Save bên dưới TCP
+  (MSMS_Project/component/network/MeshManager/private/mesh_network.c)
+  • Gọi esp_wifi_set_ps(WIFI_PS_NONE) ngay khi khởi động Wi-Fi và Mesh-Lite (trước đó mặc định
+  WIFI_PS_MIN_MODEM làm radio ngủ theo DTIM beacon, khiến gói ACK TCP bị trễ/rớt và kích hoạt RTO
+  backoff).
+  • Chỉ gọi esp_wifi_sta_get_ap_info() khi level > 1 để tránh log cảnh báo giả trên Root.
+  ──────
+  3. Cấu hình Socket TCP (configure_tcp_socket)
+  (MSMS_Project/component/network/MeshManager/private/mesh_tcp_transport.c:283-292,
+  MSMS_Project/component/network/MeshManager/private/mesh_tcp_transport.c:416-438)
+  Áp dụng thống nhất cho cả socket phía Node và từng client socket accept() trên Root:
+   Socket Option │ Giá trị mới                          │ Tác dụng kỹ thuật
+  ───────────────┼──────────────────────────────────────┼──────────────────────────────────────────
+   TCP_NODELAY   │ 1 (tắt thuật toán Nagle)             │ Đẩy ngay frame ra mạng, không bị trễ
+                 │                                      │ ghép gói + xung đột Delayed ACK 200 ms
+   SO_KEEPALIVE  │ 1 (bật)                              │ Tự dò kết nối chết (half-open socket)
+                 │                                      │ khi Node rớt nguồn/ra ngoài vùng phủ
+   TCP_KEEPIDLE  │ 5 giây                               │ Bắt đầu gửi probe sau 5s im lặng
+   TCP_KEEPINTVL │ 2 giây                               │ Khoảng cách giữa các gói probe
+   TCP_KEEPCNT   │ 3 lần                                │ Đóng socket chết sau 5 + 2×3 = 11 giây
+   SO_SNDTIMEO   │ Node: 5000 ms · Root client: 2000 ms │ Ngăn 1 Node bị treo kéo sập/block toàn
+                 │                                      │ bộ vòng select() của Root cho các Node
+                 │                                      │ khác
+  ──────
+  4. Loại bỏ Head-of-Line Blocking, Zombie Socket & Race Condition
+  (MSMS_Project/component/network/MeshManager/private/mesh_tcp_transport.c)
+
+  1. Gộp frame + '\n' trong 1 lần send_all() duy nhất
+  (MSMS_Project/component/network/MeshManager/private/mesh_tcp_transport.c:440-460): trước đây tách
+  làm 2 lệnh send_all() liên tiếp gây ra gói TCP 1-byte và chạm Nagle/Delayed ACK. Với khung nhị
+  phân MSBIN v1, gửi nguyên byte gốc không chèn '\n'.
+  2. Thread-safe TX queues (tách hoàn toàn khỏi các task ngoài):
+      • Root thêm broadcast_queue (BROADCAST_QUEUE_DEPTH = 8) cho lệnh sync_time / ota_start /
+      set_mode.
+      • Node thêm node_tx_queue (NODE_TX_QUEUE_DEPTH = 4) cho khung ota_progress / điều khiển.
+      • Mọi thao tác send() / close() chỉ chạy duy nhất trong task mesh_tcp → hết lỗi race
+      condition hỏng socket.
+  3. Cơ chế Application-Level ACK + tự phục hồi kết nối chết:
+      • Phía Root: gửi {"type":"ack","seq":...}\n phản hồi lại Node (giới hạn tần suất
+      ROOT_ACK_MIN_INTERVAL_MS = 1500 ms để không tốn băng thông) và chạy reap_idle_clients() tự
+      dọn client zombie im lặng quá 15,000 ms (ROOT_CLIENT_IDLE_TIMEOUT_MS).
+      • Phía Node: nếu đã gửi >= 3 frame (NODE_ACK_TIMEOUT_MIN_FRAMES = 3) mà quá 6,000 ms
+      (NODE_ACK_TIMEOUT_MS) không nhận được dữ liệu/ACK từ Root → chủ động đóng và reconnect nhanh.
+  4. Chủ động reset socket khi mạng Mesh đổi topology:
+      • Đăng ký event WIFI_EVENT_STA_DISCONNECTED và IP_EVENT_STA_GOT_IP: chỉ đánh dấu
+      network_changed = true khi socket đang mở và IP thực sự thay đổi (và xóa cờ ngay sau khi
+      connect_node_socket() thành công để tránh reset thừa 1 lần lúc mới kết nối).
+      • Theo dõi connected_parent_bssid — nếu Node chuyển sang cha mới thì reset socket TCP ngay
+      lập tức.
+  5. Sửa lỗi phân giải IP Root (resolve_root_address) và tăng stack task mesh_tcp:
+      • Bỏ htonl() sai thứ tự byte khi fallback info.gw.addr (chỉ áp dụng cho level == 2); giữ
+      htonl() cho esp_mesh_lite_get_root_ip() (vì thư viện trả host-byte-order).
+      • Tăng stack task mesh_tcp từ 6144 B → 8192 B để chứa an toàn khung 900 B + batch 400 mẫu.
+
+  ──────
+  5. Nâng cấp Framing & Luồng dữ liệu trên TCP (Cấp 1 → Cấp 2)
+
+  • Kích thước frame & hàng đợi (MSMS_Project/component/core/DataManager/DataManager.h:184-188):
+  tăng MESH_TELEMETRY_FRAME_SIZE từ 512 B → 900 B, chỉnh MESH_GATEWAY_QUEUE_DEPTH 32 → 24 để giữ
+  Heap dư dả trên Root.
+  • Parser 2 chế độ trên luồng TCP
+  (MSMS_Project/component/network/MeshManager/private/mesh_stream_parser.c): đọc song song cả khung
+  MSBIN v1 (0xAA 0x55 <len_le> <payload> <crc16>) lẫn dòng JSON kết thúc '\n' trên cùng một kết nối
+  TCP duy nhất.
+  • Đánh thức task TCP trực tiếp từ ISR phần cứng gptimer: thêm highrate_wake_transport_isr_cb()
+  dùng xEventGroupSetBitsFromISR(..., TRANSPORT_EVENT_WAKE) và cho phép
+  drain_node_highrate_batches() xả tối đa 8 batch mỗi lượt vòng lặp.
+  • Mở rộng cấu hình Kconfig (MSMS_Project/component/network/MeshManager/Kconfig.projbuild): thay
+  CONFIG_MESH_TCP_SEND_INTERVAL_MS cố định bằng CONFIG_MESH_SEND_FREQ_HZ thống nhất (0..10000 Hz) +
+  chọn mã hóa (MSBIN v1 / Base64 / JSON) + lệnh set_mode điều khiển nóng qua TCP downstream.

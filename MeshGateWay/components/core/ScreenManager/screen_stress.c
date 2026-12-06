@@ -134,10 +134,11 @@ void screen_stress_render_update(size_t selected_idx, size_t active_count,
   char buf[48];
   uint16_t ok_col = pct_to_color(snap.ok_pct_x10);
 
-  /* Header node counter */
-  snprintf(buf, sizeof(buf), "NODE %u/%u (L%u)",
+  /* Header node counter + waveform badge (TRI / SIN) */
+  const char *wtag = (snap.wave_type == 2U) ? "SIN" : "TRI";
+  snprintf(buf, sizeof(buf), "NODE %u/%u L%u [%s]",
            (unsigned)(selected_idx + 1U), (unsigned)active_count,
-           (unsigned)snap.mesh_level);
+           (unsigned)snap.mesh_level, wtag);
   draw_text_cached_box(6, 17, 166, 8, c_hdr_node, sizeof(c_hdr_node), buf,
                        ok_col, TFT_CARD_BG, 1);
 
@@ -146,7 +147,7 @@ void screen_stress_render_update(size_t selected_idx, size_t active_count,
   draw_text_cached_box(8, 36, 224, 8, c_mac_line, sizeof(c_mac_line), buf,
                        TFT_WHITE, TFT_BG_MAIN, 1);
 
-  snprintf(buf, sizeof(buf), "%4uHz Act:%4uHz B:x%-3u",
+  snprintf(buf, sizeof(buf), "%5uHz Act:%5uHz x%-3u",
            (unsigned)snap.target_hz, (unsigned)snap.actual_hz,
            (unsigned)snap.batch_size);
   draw_text_cached_box(8, 47, 224, 8, c_freq_line, sizeof(c_freq_line), buf,
@@ -175,10 +176,13 @@ void screen_stress_render_update(size_t selected_idx, size_t active_count,
     tft_draw_waveform_box(SCOPE_PLOT_X, SCOPE_PLOT_Y, SCOPE_PLOT_W,
                           SCOPE_PLOT_H, snap.wave, snap.wave_count,
                           SCOPE_BG_COLOR, SCOPE_GRID_COLOR, TFT_CYAN, TFT_RED);
-    /* Overlay tiny scale indicator at top-left of scope */
+    /* Overlay scale & tappable TIME/DIV badge (1.2s / 12s) inside scope */
     snprintf(buf, sizeof(buf), "0..%u", (unsigned)snap.peak);
     tft_draw_string(SCOPE_PLOT_X + 2, SCOPE_PLOT_Y + 2, buf, TFT_TEXT_MUTED,
                     SCOPE_BG_COLOR, 1);
+    snprintf(buf, sizeof(buf), "[%s]", stress_monitor_get_timebase_label());
+    tft_draw_string(SCOPE_PLOT_X + SCOPE_PLOT_W - 50, SCOPE_PLOT_Y + 2, buf,
+                    TFT_YELLOW, SCOPE_BG_COLOR, 1);
   }
 
   /* Detailed Counters Card */
@@ -236,6 +240,10 @@ void screen_stress_render_update(size_t selected_idx, size_t active_count,
 stress_touch_action_t screen_stress_hit_test(int16_t tx, int16_t ty) {
   if (ty >= 0 && ty <= 32 && tx >= (BTN_DASH_X - 6) && tx <= TFT_WIDTH) {
     return STRESS_TOUCH_DASH;
+  }
+  if (ty >= SCOPE_BOX_Y && ty <= (SCOPE_BOX_Y + SCOPE_BOX_H) &&
+      tx >= SCOPE_BOX_X && tx <= (SCOPE_BOX_X + SCOPE_BOX_W)) {
+    return STRESS_TOUCH_TIMEBASE;
   }
   if (ty >= (BTN_ROW_Y - 6) && ty <= TFT_HEIGHT) {
     if (tx >= 0 && tx < (BTN_NEXT_X - 2)) {

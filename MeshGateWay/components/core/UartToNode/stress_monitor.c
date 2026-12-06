@@ -5,6 +5,7 @@
 #include "freertos/semphr.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,7 +13,8 @@ typedef struct {
   bool in_use;
   char mac[18];
   uint8_t mesh_level;
-  uint8_t batch_size;
+  uint8_t wave_type; /* 1 = Triangle, 2 = Sine */
+  uint16_t batch_size;
   uint16_t target_hz;
   uint16_t actual_hz;
   uint16_t peak;
@@ -32,17 +34,50 @@ typedef struct {
   uint32_t rate_win_samples;
   int64_t last_seen_us;
 
-  /* Waveform circular buffer: 220 columns, bit7=glitch, bits0..6=amplitude 0..127 */
+  /* Waveform circular buffer: 220 columns = fixed 2.0s timebase (110 px/s) */
   uint8_t wave_ring[STRESS_WAVE_POINTS];
   uint16_t wave_head;
   uint16_t wave_count;
-  uint8_t decimate_acc;
+  uint32_t timebase_acc;
   bool pending_glitch;
 } stress_node_slot_t;
 
+/* Oscilloscope TIME/DIV presets (220 px wide):
+ *  - Mode 0: 183 px/s => 1.20s window (10kHz=12 waves, 5kHz=6 waves, 1kHz=1.2 waves)
+ *  - Mode 1:  18 px/s => 12.2s window (1kHz=12 waves, 500Hz=6 waves, 100Hz=1.2 waves)
+ */
+#define STRESS_SCOPE_PX_FAST 183U
+#define STRESS_SCOPE_PX_SLOW 18U
+
 static stress_node_slot_t s_nodes[STRESS_MAX_NODES];
 static uint32_t s_uart_ovf_count = 0;
+static volatile int64_t s_last_highrate_us = 0;
+static volatile uint8_t s_timebase_mode = 0; /* 0 = 1.2s, 1 = 12s */
 static SemaphoreHandle_t s_stress_mutex = NULL;
+
+uint16_t stress_monitor_crc16(const uint8_t *data, size_t len) {
+  uint16_t crc = 0xFFFFU;
+  for (size_t i = 0; i < len; i++) {
+    crc ^= (uint16_t)data[i] << 8;
+    for (int b = 0; b < 8; b++) {
+      if (crc & 0x8000U) {
+        crc = (uint16_t)((crc << 1) ^ 0x1021U);
+      } else {
+        crc <<= 1;
+      }
+    }
+  }
+  return crc;
+}
+
+static inline uint16_t sm_read_u16_le(const uint8_t *p) {
+  return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static inline uint32_t sm_read_u32_le(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+         ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
 
 static int8_t b64_val(unsigned char c) {
   if (c >= 'A' && c <= 'Z') return (int8_t)(c - 'A');
@@ -177,7 +212,7 @@ static void reset_slot_counters_locked(stress_node_slot_t *slot,
   slot->rate_win_samples = 0;
   slot->wave_head = 0;
   slot->wave_count = 0;
-  slot->decimate_acc = 0;
+  slot->timebase_acc = 0;
   slot->pending_glitch = false;
 }
 
@@ -248,71 +283,28 @@ void stress_monitor_record_uart_overflow(void) {
   }
 }
 
-void stress_monitor_ingest_burst_line(const char *line, size_t len) {
-  if (line == NULL || len < 20) {
-    return;
-  }
-  /* Only track Stress Test bursts ("st":1) */
-  if (strstr(line, "\"st\":1") == NULL) {
-    return;
-  }
-
+static void ingest_decoded_samples(const char *mac, uint8_t mesh_level,
+                                   uint8_t wave_type, uint16_t freq_hz,
+                                   uint16_t peak, uint32_t seq_u32,
+                                   const int16_t *samples,
+                                   size_t sample_count) {
   if (s_stress_mutex == NULL) {
     stress_monitor_init();
     if (s_stress_mutex == NULL) {
       return;
     }
   }
-
-  char mac[18] = {0};
-  if (!extract_str_field(line, "\"M\":\"", mac, sizeof(mac))) {
-    return;
+  if (freq_hz > 10000U) {
+    freq_hz = 10000U;
   }
-
-  uint32_t fs_u32 = 0;
-  uint32_t seq_u32 = 0;
-  uint32_t level_u32 = 0;
-  uint32_t peak_u32 = 0;
-  uint32_t cnt_u32 = 0;
-
-  (void)extract_u32_field(line, "\"fs\":", &fs_u32);
-  (void)extract_u32_field(line, "\"seq\":", &seq_u32);
-  (void)extract_u32_field(line, "\"n\":", &level_u32);
-  (void)extract_u32_field(line, "\"pk\":", &peak_u32);
-  (void)extract_u32_field(line, "\"cnt\":", &cnt_u32);
-
-  /* Decode samples into small stack buffer (max 100 samples = 200 bytes) */
-  int16_t samples[100];
-  size_t sample_count = 0;
-
-  const char *b64_key = strstr(line, "\"b64\":\"");
-  if (b64_key != NULL) {
-    const char *b64_start = b64_key + 7;
-    const char *b64_end = strchr(b64_start, '"');
-    if (b64_end != NULL && b64_end > b64_start) {
-      sample_count = decode_b64_i16(b64_start, (size_t)(b64_end - b64_start),
-                                    samples, 100);
-    }
-  } else {
-    const char *arr_key = strstr(line, "\"d\":[");
-    if (arr_key != NULL) {
-      sample_count = decode_json_i16_array(arr_key + 5, samples, 100);
-    }
+  if (wave_type != 2U) {
+    wave_type = 1U;
   }
-
-  if (sample_count == 0 && cnt_u32 > 0) {
-    sample_count = (cnt_u32 > 100U) ? 100U : (size_t)cnt_u32;
-    memset(samples, 0, sample_count * sizeof(int16_t));
-  }
-
-  uint16_t freq_hz = (fs_u32 > 1000U) ? 1000U : (uint16_t)fs_u32;
-  uint16_t peak = (uint16_t)peak_u32;
   if (peak == 0) {
-    peak = (freq_hz / 2U >= 2U) ? (uint16_t)(freq_hz / 2U) : 2U;
+    peak = (wave_type == 2U) ? 1000U : 500U;
   }
 
   int64_t now_us = esp_timer_get_time();
-
   if (xSemaphoreTake(s_stress_mutex, pdMS_TO_TICKS(10)) != pdTRUE) {
     return;
   }
@@ -320,18 +312,18 @@ void stress_monitor_ingest_burst_line(const char *line, size_t len) {
   prune_expired_locked(now_us);
   stress_node_slot_t *slot = find_or_alloc_slot_locked(mac, now_us);
 
-  if (freq_hz > 0 && slot->target_hz != 0 && slot->target_hz != freq_hz) {
+  if ((freq_hz > 0 && slot->target_hz != 0 && slot->target_hz != freq_hz) ||
+      (slot->wave_type != 0 && slot->wave_type != wave_type)) {
     reset_slot_counters_locked(slot, freq_hz, now_us);
   } else if (slot->has_seq && seq_u32 == 1U && slot->last_seq > 1U) {
-    /* Node restarted its stress sequence */
     reset_slot_counters_locked(slot, freq_hz, now_us);
   }
 
   slot->target_hz = freq_hz;
-  slot->mesh_level = (uint8_t)level_u32;
+  slot->mesh_level = mesh_level;
+  slot->wave_type = wave_type;
   slot->peak = peak;
-  slot->batch_size =
-      (cnt_u32 > 0) ? (uint8_t)cnt_u32 : (uint8_t)sample_count;
+  slot->batch_size = (uint16_t)sample_count;
   slot->last_seen_us = now_us;
 
   bool seq_gap_occurred = false;
@@ -344,7 +336,6 @@ void stress_monitor_ingest_burst_line(const char *line, size_t len) {
   slot->rx_batches++;
   slot->total_samples += (uint32_t)sample_count;
 
-  /* Rolling ~1s actual Hz calculation (start window on first batch) */
   if (slot->rx_batches == 1U) {
     slot->rate_win_start_us = now_us;
     slot->rate_win_samples = 0;
@@ -356,26 +347,34 @@ void stress_monitor_ingest_burst_line(const char *line, size_t len) {
       uint32_t hz = (uint32_t)(((uint64_t)slot->rate_win_samples * 1000000ULL +
                                 (uint64_t)(dt_us / 2LL)) /
                                (uint64_t)dt_us);
-      slot->actual_hz = (hz > 9999U) ? 9999U : (uint16_t)hz;
+      slot->actual_hz = (hz > 65000U) ? 65000U : (uint16_t)hz;
       slot->rate_win_start_us = now_us;
       slot->rate_win_samples = 0;
     }
   }
 
-  /* Stride so 1000Hz renders ~200 px/s (~1.1 full cycles across 220px box) */
-  uint8_t stride = (freq_hz > 200U) ? (uint8_t)(freq_hz / 200U) : 1U;
-  if (stride < 1U) stride = 1U;
+  /* Exact continuity bound for fixed 1000-sample cycle:
+   *  - Triangle (0..500..0): exact |d| == 1
+   *  - Sine (0..1000, 1000 samples/cycle): max |d| = ceil(pi*1000/1000) = 4 -> bound 8
+   */
+  const int32_t sine_max_step = 8;
 
   if (seq_gap_occurred) {
     slot->pending_glitch = true;
   }
 
+  uint32_t eff_freq = (freq_hz > 0) ? (uint32_t)freq_hz : 1U;
+  uint32_t px_per_sec =
+      (s_timebase_mode == 0) ? STRESS_SCOPE_PX_FAST : STRESS_SCOPE_PX_SLOW;
+
   for (size_t i = 0; i < sample_count; i++) {
     int16_t val = samples[i];
+    int16_t prev_val = slot->has_sample ? slot->last_sample : val;
     if (slot->has_sample) {
-      int32_t diff = (int32_t)val - (int32_t)slot->last_sample;
+      int32_t diff = (int32_t)val - (int32_t)prev_val;
       if (diff < 0) diff = -diff;
-      if (diff != 1) {
+      bool is_glitch = (wave_type == 2U) ? (diff > sine_max_step) : (diff != 1);
+      if (is_glitch) {
         slot->glitch_count++;
         slot->pending_glitch = true;
       }
@@ -383,15 +382,143 @@ void stress_monitor_ingest_burst_line(const char *line, size_t len) {
     slot->last_sample = val;
     slot->has_sample = true;
 
-    slot->decimate_acc++;
-    if (slot->decimate_acc >= stride) {
-      slot->decimate_acc = 0;
-      push_wave_point(slot, val, peak, slot->pending_glitch);
-      slot->pending_glitch = false;
+    /* Bresenham DDA outputs exact px_per_sec columns/sec for selected TIME/DIV */
+    slot->timebase_acc += px_per_sec;
+    if (slot->timebase_acc >= eff_freq) {
+      uint32_t cols = slot->timebase_acc / eff_freq;
+      slot->timebase_acc -= cols * eff_freq;
+      if (cols > STRESS_WAVE_POINTS) {
+        cols = STRESS_WAVE_POINTS;
+      }
+      if (cols == 1U) {
+        push_wave_point(slot, val, peak, slot->pending_glitch);
+        slot->pending_glitch = false;
+      } else {
+        for (uint32_t c = 1U; c <= cols; c++) {
+          int32_t interp =
+              (int32_t)prev_val +
+              (((int32_t)val - (int32_t)prev_val) * (int32_t)c) / (int32_t)cols;
+          bool gl = (c == cols) ? slot->pending_glitch : false;
+          push_wave_point(slot, (int16_t)interp, peak, gl);
+        }
+        slot->pending_glitch = false;
+      }
     }
   }
 
   xSemaphoreGive(s_stress_mutex);
+}
+
+bool stress_monitor_ingest_binary_frame(const uint8_t *frame, size_t len) {
+  if (frame == NULL || len < 36U || frame[0] != 0xAAU || frame[1] != 0x55U) {
+    return false;
+  }
+  uint16_t payload_len = sm_read_u16_le(frame + 2);
+  if ((size_t)payload_len + 6U != len || payload_len < 30U ||
+      payload_len > 830U) {
+    return false;
+  }
+  uint16_t rx_crc = sm_read_u16_le(frame + 4 + payload_len);
+  uint16_t calc_crc = stress_monitor_crc16(frame, (size_t)payload_len + 4U);
+  if (rx_crc != calc_crc) {
+    return false;
+  }
+
+  const uint8_t *p = frame + 4;
+  uint8_t ver = p[0];
+  uint8_t flags = p[1];
+  uint8_t level = p[2];
+  if (ver != 1U) {
+    return false;
+  }
+  uint16_t rate_hz = sm_read_u16_le(p + 10);
+  uint16_t peak = sm_read_u16_le(p + 14);
+  uint16_t cnt = sm_read_u16_le(p + 16);
+  uint32_t seq = sm_read_u32_le(p + 18);
+
+  if ((size_t)cnt * 2U + 30U != (size_t)payload_len || cnt == 0 || cnt > 400U) {
+    return false;
+  }
+
+  /* Valid binary frame — mark high-rate link active so SystemMonitor avoids xKernelLock stalls */
+  s_last_highrate_us = esp_timer_get_time();
+
+  /* Only track on Stress Monitor UI if stress flag is set */
+  if ((flags & 0x01U) == 0) {
+    return true;
+  }
+
+  char mac[18];
+  snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+           p[4], p[5], p[6], p[7], p[8], p[9]);
+
+  /* Static scratch buffer (called only from single uart_to_node task) */
+  static int16_t s_bin_samples[400];
+  const uint8_t *s_ptr = p + 30;
+  for (uint16_t i = 0; i < cnt; i++) {
+    s_bin_samples[i] = (int16_t)sm_read_u16_le(s_ptr + i * 2U);
+  }
+
+  uint8_t wave_type = (flags & 0x02U) ? 2U : 1U;
+  ingest_decoded_samples(mac, level, wave_type, rate_hz, peak, seq,
+                         s_bin_samples, cnt);
+  return true;
+}
+
+void stress_monitor_ingest_burst_line(const char *line, size_t len) {
+  if (line == NULL || len < 20) {
+    return;
+  }
+  s_last_highrate_us = esp_timer_get_time();
+  if (strstr(line, "\"st\":1") == NULL) {
+    return;
+  }
+
+  char mac[18] = {0};
+  if (!extract_str_field(line, "\"M\":\"", mac, sizeof(mac))) {
+    return;
+  }
+
+  uint32_t fs_u32 = 0;
+  uint32_t seq_u32 = 0;
+  uint32_t level_u32 = 0;
+  uint32_t peak_u32 = 0;
+  uint32_t cnt_u32 = 0;
+  uint32_t wt_u32 = 1;
+
+  (void)extract_u32_field(line, "\"fs\":", &fs_u32);
+  (void)extract_u32_field(line, "\"seq\":", &seq_u32);
+  (void)extract_u32_field(line, "\"n\":", &level_u32);
+  (void)extract_u32_field(line, "\"pk\":", &peak_u32);
+  (void)extract_u32_field(line, "\"cnt\":", &cnt_u32);
+  (void)extract_u32_field(line, "\"wt\":", &wt_u32);
+
+  static int16_t s_txt_samples[100];
+  size_t sample_count = 0;
+
+  const char *b64_key = strstr(line, "\"b64\":\"");
+  if (b64_key != NULL) {
+    const char *b64_start = b64_key + 7;
+    const char *b64_end = strchr(b64_start, '"');
+    if (b64_end != NULL && b64_end > b64_start) {
+      sample_count = decode_b64_i16(b64_start, (size_t)(b64_end - b64_start),
+                                    s_txt_samples, 100);
+    }
+  } else {
+    const char *arr_key = strstr(line, "\"d\":[");
+    if (arr_key != NULL) {
+      sample_count = decode_json_i16_array(arr_key + 5, s_txt_samples, 100);
+    }
+  }
+
+  if (sample_count == 0 && cnt_u32 > 0) {
+    sample_count = (cnt_u32 > 100U) ? 100U : (size_t)cnt_u32;
+    memset(s_txt_samples, 0, sample_count * sizeof(int16_t));
+  }
+
+  ingest_decoded_samples(mac, (uint8_t)level_u32, (uint8_t)wt_u32,
+                         (uint16_t)fs_u32, (uint16_t)peak_u32, seq_u32,
+                         s_txt_samples, sample_count);
 }
 
 static void compute_pcts(uint32_t rx, uint32_t lost, uint16_t *ok_x10,
@@ -406,6 +533,15 @@ static void compute_pcts(uint32_t rx, uint32_t lost, uint16_t *ok_x10,
   if (ok > 1000U) ok = 1000U;
   *ok_x10 = (uint16_t)ok;
   *loss_x10 = (uint16_t)(1000U - ok);
+}
+
+bool stress_monitor_is_highrate_active(void) {
+  int64_t last = s_last_highrate_us;
+  if (last == 0) {
+    return false;
+  }
+  return (esp_timer_get_time() - last) <=
+         ((int64_t)STRESS_NODE_TIMEOUT_MS * 1000LL);
 }
 
 size_t stress_monitor_get_active_count(void) {
@@ -450,6 +586,7 @@ bool stress_monitor_get_node_snapshot(size_t active_index,
         memset(out, 0, sizeof(*out));
         strncpy(out->mac, s->mac, sizeof(out->mac) - 1U);
         out->mesh_level = s->mesh_level;
+        out->wave_type = s->wave_type;
         out->batch_size = s->batch_size;
         out->target_hz = s->target_hz;
         out->actual_hz = s->actual_hz;
@@ -539,4 +676,25 @@ void stress_monitor_reset_stats(int active_index) {
     }
     xSemaphoreGive(s_stress_mutex);
   }
+}
+
+void stress_monitor_toggle_timebase(void) {
+  s_timebase_mode = (s_timebase_mode == 0) ? 1U : 0U;
+  if (s_stress_mutex == NULL) {
+    return;
+  }
+  if (xSemaphoreTake(s_stress_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    for (size_t i = 0; i < STRESS_MAX_NODES; i++) {
+      if (s_nodes[i].in_use) {
+        s_nodes[i].wave_head = 0;
+        s_nodes[i].wave_count = 0;
+        s_nodes[i].timebase_acc = 0;
+      }
+    }
+    xSemaphoreGive(s_stress_mutex);
+  }
+}
+
+const char *stress_monitor_get_timebase_label(void) {
+  return (s_timebase_mode == 0) ? "1.2s" : "12s ";
 }

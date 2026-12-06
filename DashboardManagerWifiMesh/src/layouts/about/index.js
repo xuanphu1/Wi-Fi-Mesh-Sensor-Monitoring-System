@@ -1,269 +1,197 @@
-import Card from "@mui/material/Card";
+import { NavLink } from "react-router-dom";
 import Grid from "@mui/material/Grid";
+import Box from "@mui/material/Box";
+import Typography from "@mui/material/Typography";
+import Divider from "@mui/material/Divider";
+import { IoChevronForwardOutline, IoRadioOutline } from "react-icons/io5";
 
-// Vision UI Dashboard React components
-import VuiBox from "components/VuiBox";
-import VuiTypography from "components/VuiTypography";
-
-// Vision UI Dashboard React example components
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Footer from "examples/Footer";
-
+import { useLanguage } from "context/language";
 import {
-  IoShareSocialOutline,
-  IoBookOutline,
-  IoCodeSlashOutline,
-  IoLogoGithub,
-  IoChevronForward,
-  IoHardwareChip,
-  IoMailOutline,
-  IoShieldCheckmarkOutline,
-  IoOpenOutline,
-  IoGlobeOutline
-} from "react-icons/io5";
+  TOKENS,
+  panelSx,
+  wellSx,
+  monoSx,
+  statusBadgeSx,
+  sectionTitleSx,
+  labelCapsSx,
+} from "assets/theme/surfaceStyles";
 
-import { useHistory } from "react-router-dom";
-
-// Simmmple logo like "S"
-const LogoIcon = () => (
-  <VuiTypography color="white" fontWeight="bold" sx={{ fontSize: "52px", lineHeight: 1, letterSpacing: "-2px" }}>
-    S
-  </VuiTypography>
-);
-
-function QuickLink({ icon, title, subtitle, color, bg, onClick }) {
-  return (
-    <VuiBox onClick={onClick} display="flex" alignItems="center" justifyContent="space-between" mb={2.5} sx={{ cursor: "pointer", "&:hover": { opacity: 0.8 } }}>
-      <VuiBox display="flex" alignItems="center" gap={2}>
-        <VuiBox sx={{ width: 40, height: 40, borderRadius: "10px", background: bg, color: color, display: "grid", placeItems: "center" }}>
-          {icon}
-        </VuiBox>
-        <VuiBox>
-          <VuiTypography variant="button" color="white" fontWeight="bold" display="block">{title}</VuiTypography>
-          <VuiTypography variant="caption" color="text">{subtitle}</VuiTypography>
-        </VuiBox>
-      </VuiBox>
-      <IoChevronForward color="rgba(255,255,255,0.4)" />
-    </VuiBox>
-  );
-}
+const STACK_SPECS = [
+  { label: "Node / Root Firmware", value: "ESP-IDF · ESP-Mesh-Lite · MSBIN v1 Binary Telemetry (up to 10 kHz)" },
+  { label: "Gateway Bridge", value: "ESP32 + ILI9341 240×320 Live Oscilloscope + 921600 bps UART Bridge" },
+  { label: "Backend Telemetry Server", value: "Node.js WebSocket Hub + HTTP REST + SQLite Time-Series & OTA BLOB Store" },
+  { label: "Web Operations Console", value: "React + MUI v5 Dark Industrial Console (v2.1)" },
+];
 
 function About() {
-  const history = useHistory();
+  const { tr } = useLanguage();
+  const quickLinks = [
+    {
+      to: "/hardware-pinout",
+      title: tr("Hardware Pinout Reference", "Tra cứu Sơ đồ Pinout"),
+      subtitle: tr(
+        "Inspect 2×5 IDC headers, power rails, and sensor wiring",
+        "Tra cứu chuẩn chân 2×5 IDC, đường nguồn và đấu nối cảm biến"
+      ),
+    },
+    {
+      to: "/gateway",
+      title: tr("Gateway Station Telemetry", "Thông số Trạm Gateway"),
+      subtitle: tr(
+        "Monitor ESP32 Gateway CPU, RAM, RSSI, and RTC sync",
+        "Theo dõi CPU, RAM, RSSI và đồng bộ RTC của ESP32 Gateway"
+      ),
+    },
+    {
+      to: "/ota/gateway",
+      title: "Gateway & Mesh OTA",
+      subtitle: tr(
+        "Upload ESP-IDF binaries and distribute updates over the mesh",
+        "Tải lên file .bin ESP-IDF và cập nhật OTA qua mạng Mesh"
+      ),
+    },
+    {
+      to: "/map",
+      title: tr("Mesh Topology Map", "Bản đồ mạng Mesh"),
+      subtitle: tr(
+        "Geolocate gateways and child nodes on an interactive map",
+        "Định vị vị trí các Gateway và Node con trên bản đồ trực quan"
+      ),
+    },
+  ];
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <VuiBox py={3}>
-        
-        {/* Top Card */}
-        <Card sx={{
-          padding: "32px",
-          background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-          border: "1px solid rgba(255, 255, 255, 0.10)",
-          boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-          borderRadius: "16px",
-          backdropFilter: "blur(18px)",
-          mb: 3
-        }}>
-          <Grid container spacing={4} alignItems="center">
-            {/* Logo Section */}
-            <Grid item xs={12} md={3} sx={{ textAlign: "center", borderRight: { md: "1px solid rgba(255,255,255,0.05)" } }}>
-              <VuiBox display="flex" flexDirection="column" alignItems="center" justifyContent="center">
-                <VuiBox sx={{ 
-                  width: 90, height: 90, borderRadius: "24px", 
-                  background: "linear-gradient(135deg, #0075FF 0%, #8A2CFF 100%)",
-                  display: "grid", placeItems: "center", mb: 2,
-                  boxShadow: "0 8px 24px rgba(138,44,255,0.4)"
-                }}>
-                  <LogoIcon />
-                </VuiBox>
-                <VuiTypography variant="h5" color="white" fontWeight="bold">MSMS Dashboard</VuiTypography>
-                <VuiBox sx={{ px: 1.5, py: 0.5, borderRadius: "6px", background: "rgba(138,44,255,0.2)", mt: 1 }}>
-                  <VuiTypography variant="caption" fontWeight="bold" sx={{ color: "#8a2cff" }}>v1.0.0</VuiTypography>
-                </VuiBox>
-              </VuiBox>
-            </Grid>
 
-            {/* Description Section */}
-            <Grid item xs={12} md={5} sx={{ borderRight: { md: "1px solid rgba(255,255,255,0.05)" }, pr: { md: 4 } }}>
-              <VuiTypography variant="caption" color="text" display="block" mb={0.5}>Project name</VuiTypography>
-              <VuiTypography variant="h5" color="white" fontWeight="bold" mb={3}>Root/Node Sensor Dashboard</VuiTypography>
-              
-              <VuiTypography variant="caption" color="text" display="block" mb={1}>Description</VuiTypography>
-              <VuiTypography variant="button" color="text" display="block" mb={2}>
-                Root provides a Wi-Fi AP, nodes send sensor data to Root, and the dashboard fetches data from Root to display realtime + history + OTA.
-              </VuiTypography>
-              <VuiTypography variant="button" color="text" display="block">
-                We'll add a system diagram, webserver/firmware versions, and a quick-start guide here.
-              </VuiTypography>
-            </Grid>
+      {/* Overview & Quick Navigation */}
+      <Grid container spacing={2.5} mb={2.5} alignItems="stretch">
+        <Grid item xs={12} lg={7}>
+          <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 2 }}>
+            <Box>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2 }}>
+                <Box
+                  sx={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: "8px",
+                    backgroundColor: TOKENS.accentTint,
+                    border: `1px solid ${TOKENS.accentBorder}`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: TOKENS.accent,
+                  }}
+                >
+                  <IoRadioOutline size={22} />
+                </Box>
+                <Box>
+                  <Typography component="h2" sx={{ fontSize: "1.125rem", fontWeight: 600, color: TOKENS.textPrimary }}>
+                    MSMS — Mesh Sensor Monitoring System
+                  </Typography>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.25 }}>
+                    <Box component="span" sx={statusBadgeSx("info")}>
+                      Console v2.1
+                    </Box>
+                    <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, ...monoSx }}>
+                      ESP32 Wi-Fi Mesh-Lite
+                    </Typography>
+                  </Box>
+                </Box>
+              </Box>
 
-            {/* Quick Links Section */}
-            <Grid item xs={12} md={4} sx={{ pl: { md: 4 } }}>
-              <VuiTypography variant="button" color="white" fontWeight="bold" display="block" mb={3}>Quick Links</VuiTypography>
-              
-              <QuickLink 
-                icon={<IoHardwareChip size="20px" />} 
-                title="Hardware Pinout Encyclopedia" subtitle="Tra cứu sơ đồ 3 Port IDC & chân mạch" 
-                color="#00d4ff" bg="rgba(0,212,255,0.18)" 
-                onClick={() => history.push("/hardware-pinout")}
-              />
-              <QuickLink 
-                icon={<IoShareSocialOutline size="20px" />} 
-                title="System Diagram" subtitle="View architecture diagram" 
-                color="#8a2cff" bg="rgba(138,44,255,0.15)" 
-              />
-              <QuickLink 
-                icon={<IoBookOutline size="20px" />} 
-                title="Quick Start Guide" subtitle="Get started in minutes" 
-                color="#0075ff" bg="rgba(0,117,255,0.15)" 
-              />
-              <QuickLink 
-                icon={<IoCodeSlashOutline size="20px" />} 
-                title="API Documentation" subtitle="View API endpoints" 
-                color="#01f7a7" bg="rgba(1,247,167,0.15)" 
-              />
-              <QuickLink 
-                icon={<IoLogoGithub size="20px" />} 
-                title="GitHub Repository" subtitle="View source code" 
-                color="#ffffff" bg="rgba(255,255,255,0.1)" 
-              />
-            </Grid>
-          </Grid>
-        </Card>
+              <Typography sx={{ fontSize: "0.875rem", color: TOKENS.textSecondary, lineHeight: 1.65 }}>
+                {tr(
+                  "MSMS is an end-to-end embedded telemetry and fleet management platform built for ESP32 Wi-Fi Mesh-Lite networks. Sensor nodes form a self-healing multi-hop mesh beneath a Root coordinator and forward live environmental telemetry, power status, and runtime diagnostics through an ESP32 Gateway to this WebSocket/SQLite operations console.",
+                  "MSMS là nền tảng giám sát cảm biến và quản lý mạng ESP32 Wi-Fi Mesh-Lite toàn diện. Các Node cảm biến tự động tạo mạng Mesh nhiều chặng dưới Root và truyền dữ liệu đo trực tiếp, trạng thái nguồn, chẩn đoán lỗi qua ESP32 Gateway lên hệ thống WebSocket/SQLite."
+                )}
+              </Typography>
+            </Box>
 
-        {/* Firmware Device Card */}
-        <Card sx={{
-          padding: "24px 32px",
-          background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-          border: "1px solid rgba(255, 255, 255, 0.10)",
-          boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-          borderRadius: "16px",
-          backdropFilter: "blur(18px)",
-          mb: 3
-        }}>
-          <VuiTypography variant="h6" color="white" fontWeight="bold" mb={3}>
-            Firmware Device
-          </VuiTypography>
-
-          <Grid container spacing={3}>
-            <Grid item xs={12} md={3} sx={{ borderRight: { md: "1px solid rgba(255,255,255,0.05)" } }}>
-              <VuiBox display="flex" gap={2}>
-                <VuiBox sx={{ width: 48, height: 48, borderRadius: "12px", background: "rgba(0,117,255,0.15)", color: "#0075ff", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                  <IoHardwareChip size="24px" />
-                </VuiBox>
-                <VuiBox>
-                  <VuiTypography variant="caption" color="text" display="block">Firmware Version</VuiTypography>
-                  <VuiTypography variant="h5" color="white" fontWeight="bold" display="inline-block" mb={1}>v1.0.1 </VuiTypography>
-                  <VuiTypography variant="button" sx={{ color: "#01f7a7", ml: 1, fontWeight: "bold" }}>(stable)</VuiTypography>
-                  
-                  <VuiTypography variant="caption" color="text" display="block">Latest: <span style={{ color: "#0075ff" }}>v1.0.1</span></VuiTypography>
-                  <VuiTypography variant="caption" color="text" display="block">Released: 05/24/2026</VuiTypography>
-                </VuiBox>
-              </VuiBox>
-            </Grid>
-            
-            <Grid item xs={12} md={3} sx={{ borderRight: { md: "1px solid rgba(255,255,255,0.05)" }, px: { md: 3 } }}>
-              <VuiTypography variant="caption" color="text" display="block" mb={0.5}>Device Type</VuiTypography>
-              <VuiTypography variant="button" color="white" fontWeight="bold" display="block" mb={1.5}>Unified (Root + Node)</VuiTypography>
-              <VuiTypography variant="caption" color="text" display="block">This firmware runs on both Root (ESP32) and Nodes.</VuiTypography>
-            </Grid>
-
-            <Grid item xs={12} md={3} sx={{ borderRight: { md: "1px solid rgba(255,255,255,0.05)" }, px: { md: 3 } }}>
-              <VuiTypography variant="caption" color="text" display="block" mb={0.5}>Build Info</VuiTypography>
-              <VuiTypography variant="caption" color="text" display="block" mb={1}>Built with PlatformIO</VuiTypography>
-              <VuiTypography variant="caption" color="text" display="block" mb={0.5}>Framework: <span style={{ color: "#fff" }}>Arduino</span></VuiTypography>
-              <VuiTypography variant="caption" color="text" display="block">Platform: <span style={{ color: "#fff" }}>ESP32</span></VuiTypography>
-            </Grid>
-
-            <Grid item xs={12} md={3} sx={{ pl: { md: 3 } }}>
-              <VuiTypography variant="caption" color="text" display="block" mb={1}>Release Notes</VuiTypography>
-              <ul style={{ margin: 0, paddingLeft: 16, color: "rgba(255,255,255,0.6)", fontSize: 12 }}>
-                <li style={{ paddingBottom: 4 }}>Improved Wi-Fi stability</li>
-                <li style={{ paddingBottom: 4 }}>Added sensor auto-reconnect</li>
-                <li style={{ paddingBottom: 4 }}>Optimized memory usage</li>
-              </ul>
-              <VuiBox mt={2}>
-                <a href="#" style={{ color: "#0075ff", fontSize: 13, textDecoration: "none", display: "flex", alignItems: "center", gap: 6 }}>
-                  View full changelog <IoOpenOutline />
-                </a>
-              </VuiBox>
-            </Grid>
-          </Grid>
-        </Card>
-
-        {/* Bottom Cards */}
-        <Grid container spacing={3}>
-          {/* Contact & Support */}
-          <Grid item xs={12} md={6}>
-            <Card sx={{
-              padding: "24px 32px",
-              background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-              border: "1px solid rgba(255, 255, 255, 0.10)",
-              boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-              borderRadius: "16px",
-              backdropFilter: "blur(18px)",
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "space-between"
-            }}>
-              <VuiBox display="flex" gap={2} mb={4}>
-                <VuiBox sx={{ width: 44, height: 44, borderRadius: "12px", background: "rgba(0,117,255,0.15)", color: "#0075ff", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                  <IoMailOutline size="22px" />
-                </VuiBox>
-                <VuiBox>
-                  <VuiTypography variant="h6" color="white" fontWeight="bold">Contact & Support</VuiTypography>
-                  <VuiTypography variant="caption" color="text">For support or feedback, please reach out to the project maintainer.</VuiTypography>
-                </VuiBox>
-              </VuiBox>
-
-              <VuiBox display="flex" gap={4}>
-                <a href="#" style={{ color: "#0075ff", fontSize: 13, textDecoration: "none", display: "flex", alignItems: "center", gap: 8 }}>
-                  <IoMailOutline size="16px" /> support@rootnode.local
-                </a>
-                <a href="#" style={{ color: "#0075ff", fontSize: 13, textDecoration: "none", display: "flex", alignItems: "center", gap: 8 }}>
-                  <IoGlobeOutline size="16px" /> https://rootnode.local
-                </a>
-              </VuiBox>
-            </Card>
-          </Grid>
-
-          {/* Legal */}
-          <Grid item xs={12} md={6}>
-            <Card sx={{
-              padding: "24px 32px",
-              background: "linear-gradient(127deg, rgba(6, 11, 40, 0.28) 0%, rgba(10, 14, 35, 0.18) 100%)",
-              border: "1px solid rgba(255, 255, 255, 0.10)",
-              boxShadow: "0 8px 32px rgba(0, 0, 0, 0.35)",
-              borderRadius: "16px",
-              backdropFilter: "blur(18px)",
-              height: "100%",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "space-between"
-            }}>
-              <VuiBox display="flex" gap={2} mb={4}>
-                <VuiBox sx={{ width: 44, height: 44, borderRadius: "12px", background: "rgba(138,44,255,0.15)", color: "#8a2cff", display: "grid", placeItems: "center", flexShrink: 0 }}>
-                  <IoShieldCheckmarkOutline size="22px" />
-                </VuiBox>
-                <VuiBox>
-                  <VuiTypography variant="h6" color="white" fontWeight="bold">Legal</VuiTypography>
-                  <VuiTypography variant="caption" color="text" display="block">© 2026 Root/Node Project. All rights reserved.</VuiTypography>
-                </VuiBox>
-              </VuiBox>
-
-              <VuiTypography variant="caption" color="text">This software is provided "as is", without warranty of any kind.</VuiTypography>
-            </Card>
-          </Grid>
+            <Box sx={{ ...wellSx, mt: 1 }}>
+              <Typography sx={{ ...labelCapsSx, mb: 1 }}>
+                {tr("End-to-End Signal Path", "Luồng truyền dữ liệu toàn hệ thống")}
+              </Typography>
+              <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary, ...monoSx }}>
+                Sensor Nodes (L1–Ln) → Root Node (L0) → UART / Wi-Fi Gateway → Node.js WS/SQLite → Operations Console
+              </Typography>
+            </Box>
+          </Box>
         </Grid>
-        
-      </VuiBox>
-      <Footer />
+
+        <Grid item xs={12} lg={5}>
+          <Box sx={{ ...panelSx, height: "100%" }}>
+            <Typography component="h2" sx={{ ...sectionTitleSx, mb: 1.5 }}>
+              {tr("Operations Shortcuts", "Truy cập nhanh")}
+            </Typography>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {quickLinks.map((item) => (
+                <Box
+                  key={item.to}
+                  component={NavLink}
+                  to={item.to}
+                  sx={{
+                    ...wellSx,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1.5,
+                    textDecoration: "none",
+                    transition: "border-color 150ms ease, background-color 150ms ease",
+                    "&:hover": {
+                      backgroundColor: TOKENS.bgElevated,
+                      borderColor: TOKENS.borderStrong,
+                    },
+                  }}
+                >
+                  <Box>
+                    <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.textPrimary }}>
+                      {item.title}
+                    </Typography>
+                    <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25 }}>
+                      {item.subtitle}
+                    </Typography>
+                  </Box>
+                  <IoChevronForwardOutline size={16} color={TOKENS.textMuted} />
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        </Grid>
+      </Grid>
+
+      {/* Architecture Specification Table */}
+      <Box sx={panelSx}>
+        <Typography component="h2" sx={{ ...sectionTitleSx, mb: 1.5 }}>
+          {tr("Platform Architecture & Stack", "Kiến trúc hệ thống & Công nghệ")}
+        </Typography>
+        <Box sx={{ display: "flex", flexDirection: "column" }}>
+          {STACK_SPECS.map((spec, idx) => (
+            <Box key={spec.label}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: { xs: "column", sm: "row" },
+                  justifyContent: "space-between",
+                  gap: 1,
+                  py: 1.25,
+                }}
+              >
+                <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textSecondary, minWidth: 200 }}>
+                  {spec.label}
+                </Typography>
+                <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textPrimary, textAlign: { xs: "left", sm: "right" } }}>
+                  {spec.value}
+                </Typography>
+              </Box>
+              {idx < STACK_SPECS.length - 1 && <Divider sx={{ my: 0, borderColor: TOKENS.borderSubtle }} />}
+            </Box>
+          ))}
+        </Box>
+      </Box>
     </DashboardLayout>
   );
 }
 
 export default About;
-

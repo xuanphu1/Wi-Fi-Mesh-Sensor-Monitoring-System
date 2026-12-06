@@ -32,6 +32,7 @@
 
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -46,6 +47,10 @@ static dm_ws_t *s_ws_state = NULL;
 static dm_telemetry_t *s_telemetry = NULL;
 static SemaphoreHandle_t s_uart_init_done_sem = NULL;
 static esp_err_t s_uart_init_err = ESP_FAIL;
+
+#define UART_TIME_SYNC_INTERVAL_US (24LL * 3600LL * 1000000LL)
+#define UART_TIME_SYNC_RETRY_US    (15LL * 1000000LL)
+static int64_t s_next_time_sync_us = 0;
 
 static uart_port_t cfg_uart_num(void) {
 #if defined(CONFIG_UART_TO_NODE_UART_NUM)
@@ -223,27 +228,25 @@ static bool uart_rx_is_no_node_only_life(const uint8_t *data, size_t len) {
   return skip;
 }
 
-/** Đẩy chunk RX vào queue chung — WebSocket gửi lên server. */
-static void uart_node_enqueue_rx(const uint8_t *data, size_t len) {
-  if (!s_uplink_queue || !data || len == 0) {
+/** Đẩy 1 frame hoàn chỉnh (text '\n' hoặc MSBIN v1 binary) vào queue WS. */
+static void uart_node_enqueue_frame(const uint8_t *data, size_t len,
+                                    bool is_binary) {
+  if (!s_uplink_queue || !data || len == 0 || len > UART_NODE_RX_DATA_MAX) {
     return;
   }
   if (s_ws_state == NULL || !s_ws_state->connected) {
     return;
   }
 
-  while (len > 0) {
-    uart_node_rx_item_t item;
-    item.len = len > UART_NODE_RX_DATA_MAX ? UART_NODE_RX_DATA_MAX : len;
-    memcpy(item.data, data, item.len);
+  /* Static scratch item: chỉ gọi từ duy nhất uart_to_node_task -> tiết kiệm 908B stack */
+  static uart_node_rx_item_t s_item;
+  s_item.len = len;
+  s_item.is_binary = is_binary;
+  memcpy(s_item.data, data, len);
 
-    if (xQueueSend(s_uplink_queue, &item, 0) != pdTRUE) {
-      ESP_LOGW(TAG, "uart uplink queue full, drop %u bytes",
-               (unsigned)item.len);
-    }
-
-    data += item.len;
-    len -= item.len;
+  if (xQueueSend(s_uplink_queue, &s_item, 0) != pdTRUE) {
+    ESP_LOGW(TAG, "uart uplink queue full, drop %u bytes (%s)", (unsigned)len,
+             is_binary ? "bin" : "txt");
   }
 }
 
@@ -309,6 +312,7 @@ esp_err_t uart_to_node_send_sync_time(void) {
   }
 
   uart_to_node_send_line(json_str);
+  s_next_time_sync_us = esp_timer_get_time() + UART_TIME_SYNC_INTERVAL_US;
   ESP_LOGI(TAG, "Sent sync_time to Root Node: %s", json_str);
   free(json_str);
   return ESP_OK;
@@ -411,10 +415,59 @@ static void uart_to_node_hs_push_byte(uart_to_node_ctx_t *ctx, uint8_t b) {
 static uint8_t s_rx_frame_buf[UART_NODE_RX_DATA_MAX];
 static size_t s_rx_frame_len = 0;
 static bool s_rx_frame_discarding = false;
+static bool s_rx_in_binary = false;
+static size_t s_rx_binary_expected = 0;
 
-static void uart_to_node_reset_rx_line(bool discard_until_lf) {
+static void uart_to_node_reset_rx_line(bool discard_until_sync) {
   s_rx_frame_len = 0;
-  s_rx_frame_discarding = discard_until_lf;
+  s_rx_frame_discarding = discard_until_sync;
+  s_rx_in_binary = false;
+  s_rx_binary_expected = 0;
+}
+
+/** Xử lý trọn vẹn 1 frame MSBIN binary (v1 burst, v2 telemetry, v3 root_status). */
+static void uart_to_node_handle_binary_frame(const uint8_t *frame,
+                                             size_t frame_len) {
+  if (frame == NULL || frame_len < 30U || frame_len > UART_NODE_RX_DATA_MAX) {
+    return;
+  }
+  uint16_t payload_len = (uint16_t)frame[2] | ((uint16_t)frame[3] << 8);
+  if ((size_t)payload_len + 6U != frame_len || payload_len < 24U) {
+    ESP_LOGW(TAG, "Dropped malformed MSBIN frame (len=%u)", (unsigned)frame_len);
+    return;
+  }
+  uint16_t rx_crc = (uint16_t)frame[4U + payload_len] |
+                    ((uint16_t)frame[5U + payload_len] << 8);
+  uint16_t calc_crc = stress_monitor_crc16(frame, (size_t)payload_len + 4U);
+  if (rx_crc != calc_crc) {
+    ESP_LOGW(TAG, "Dropped MSBIN CRC mismatch (len=%u)", (unsigned)frame_len);
+    return;
+  }
+
+  uint8_t ver = frame[4];
+  if (ver == 1U) {
+    if (!stress_monitor_ingest_binary_frame(frame, frame_len)) {
+      ESP_LOGW(TAG, "Dropped corrupt MSBIN v1 frame (len=%u)", (unsigned)frame_len);
+      return;
+    }
+  } else if (ver == 2U) {
+    link_list_data_ingest_msbin_v2(frame, frame_len);
+  } else if (ver == 3U) {
+    if (payload_len < 38U) {
+      ESP_LOGW(TAG, "Dropped short MSBIN v3 frame (len=%u)", (unsigned)frame_len);
+      return;
+    }
+  } else {
+    ESP_LOGW(TAG, "Dropped unknown MSBIN version=%u (len=%u)",
+             (unsigned)ver, (unsigned)frame_len);
+    return;
+  }
+
+  if (s_telemetry) {
+    s_telemetry->rx_packet_count++;
+    s_telemetry->rx_byte_count += frame_len;
+  }
+  uart_node_enqueue_frame(frame, frame_len, true);
 }
 
 /** Xử lý trọn vẹn 1 dòng UART (đã tách theo '\n') trước khi đẩy vào queue WS. */
@@ -445,7 +498,7 @@ static void uart_to_node_handle_complete_line(uint8_t *line_buf,
       s_telemetry->rx_packet_count++;
       s_telemetry->rx_byte_count += frame_with_lf;
     }
-    uart_node_enqueue_rx(line_buf, frame_with_lf);
+    uart_node_enqueue_frame(line_buf, frame_with_lf, false);
   }
 }
 
@@ -459,11 +512,74 @@ static void uart_to_node_feed_rx(uart_to_node_ctx_t *ctx, const uint8_t *data,
     uint8_t b = data[i];
     uart_to_node_hs_push_byte(ctx, b);
 
+    /* Dual-mode MSBIN v1 binary frame accumulation */
+    if (s_rx_in_binary) {
+      if (s_rx_frame_len == 1U) {
+        if (b != 0x55U) {
+          s_rx_in_binary = false;
+          s_rx_frame_len = 0;
+          s_rx_binary_expected = 0;
+          if (b == 0xAAU) {
+            s_rx_in_binary = true;
+            s_rx_frame_buf[s_rx_frame_len++] = b;
+          }
+          continue;
+        }
+        s_rx_frame_buf[s_rx_frame_len++] = b;
+        continue;
+      }
+
+      if (s_rx_frame_len < UART_NODE_RX_DATA_MAX) {
+        s_rx_frame_buf[s_rx_frame_len++] = b;
+      } else {
+        s_rx_in_binary = false;
+        s_rx_frame_len = 0;
+        s_rx_binary_expected = 0;
+        continue;
+      }
+
+      if (s_rx_frame_len == 4U) {
+        uint16_t payload_len =
+            (uint16_t)s_rx_frame_buf[2] | ((uint16_t)s_rx_frame_buf[3] << 8);
+        size_t total_len = (size_t)payload_len + 6U;
+        if (payload_len < 24U || total_len > UART_NODE_RX_DATA_MAX) {
+          s_rx_in_binary = false;
+          s_rx_frame_len = 0;
+          s_rx_binary_expected = 0;
+          continue;
+        }
+        s_rx_binary_expected = total_len;
+      }
+
+      if (s_rx_binary_expected > 0 && s_rx_frame_len >= s_rx_binary_expected) {
+        size_t flen = s_rx_frame_len;
+        s_rx_in_binary = false;
+        s_rx_frame_len = 0;
+        s_rx_binary_expected = 0;
+        uart_to_node_handle_binary_frame(s_rx_frame_buf, flen);
+      }
+      continue;
+    }
+
     if (s_rx_frame_discarding) {
       if (b == '\n') {
         s_rx_frame_discarding = false;
         s_rx_frame_len = 0;
+      } else if (b == 0xAAU) {
+        /* Resync immediately onto next MSBIN v1 binary frame */
+        s_rx_frame_discarding = false;
+        s_rx_in_binary = true;
+        s_rx_binary_expected = 0;
+        s_rx_frame_len = 0;
+        s_rx_frame_buf[s_rx_frame_len++] = b;
       }
+      continue;
+    }
+
+    if (s_rx_frame_len == 0 && b == 0xAAU) {
+      s_rx_in_binary = true;
+      s_rx_binary_expected = 0;
+      s_rx_frame_buf[s_rx_frame_len++] = b;
       continue;
     }
 
@@ -480,7 +596,7 @@ static void uart_to_node_feed_rx(uart_to_node_ctx_t *ctx, const uint8_t *data,
     }
 
     if (s_rx_frame_len >= (UART_NODE_RX_DATA_MAX - 1U)) {
-      ESP_LOGW(TAG, "UART RX line > %u bytes, discarding until LF",
+      ESP_LOGW(TAG, "UART RX line > %u bytes, discarding until sync",
                (unsigned)(UART_NODE_RX_DATA_MAX - 1U));
       s_rx_frame_len = 0;
       s_rx_frame_discarding = true;
@@ -544,12 +660,12 @@ static esp_err_t uart_to_node_uart_init(void) {
       uart_set_pin(u, cfg_tx_pin(), cfg_rx_pin(), cfg_rts_pin(), cfg_cts_pin()),
       TAG, "uart_set_pin");
 
-  uart_set_rx_full_threshold(u, 32);
+  uart_set_rx_full_threshold(u, 16);
   uart_set_rx_timeout(u, 4);
 
   uart_flush_input(u);
   ESP_LOGI(TAG,
-           "UART%d initialized on core %d @ %d bps (rx_thr=32, rx_buf=8192)",
+           "UART%d initialized on core %d @ %d bps (rx_thr=16, rx_buf=8192)",
            (int)u, (int)xPortGetCoreID(), cfg_baudrate());
   return ESP_OK;
 }
@@ -573,7 +689,7 @@ static void uart_to_node_task(void *arg) {
   uart_to_node_reset_handshake(&ctx);
   ctx.last_rx_tick = xTaskGetTickCount();
   ctx.next_tx_tick = xTaskGetTickCount();
-  TickType_t next_time_sync_tick = 0;
+  s_next_time_sync_us = 0;
 
   const TickType_t send_period = cfg_send_period_ticks();
   const TickType_t idle_reset = cfg_idle_reset_ticks();
@@ -662,21 +778,24 @@ static void uart_to_node_task(void *arg) {
       } else {
         uart_to_node_send_line("Connected");
         if (!fota_is_running()) {
-          ESP_LOGI(TAG, "Send: Connected | UART Buffer: %zu bytes", buf_len);
+          static TickType_t s_last_conn_log = 0;
+          if ((now - s_last_conn_log) >= pdMS_TO_TICKS(5000)) {
+            s_last_conn_log = now;
+            ESP_LOGI(TAG, "Send: Connected | UART Buffer: %zu bytes", buf_len);
+          }
         }
       }
       TickType_t period = fota_is_running() ? pdMS_TO_TICKS(2000) : send_period;
       ctx.next_tx_tick = now + period;
     }
 
-    /* Định kỳ gửi sync time xuống Root Node khi đang connected (tạm ngưng khi OTA để tránh phân mảnh Heap) */
+    /* Định kỳ gửi sync time xuống Root Node khi đang connected (24h/lần, tạm ngưng khi OTA) */
     if (ctx.state == UART_TO_NODE_STATE_CONNECTED && !fota_is_running()) {
-      if ((int32_t)(now - next_time_sync_tick) >= 0) {
-        if (uart_to_node_send_sync_time() == ESP_OK) {
-          next_time_sync_tick = now + pdMS_TO_TICKS(15000); // 15s gửi 1 lần
-        } else {
-          next_time_sync_tick =
-              now + pdMS_TO_TICKS(5000); // 5s thử lại nếu gateway chưa có time
+      int64_t now_us = esp_timer_get_time();
+      if (now_us >= s_next_time_sync_us) {
+        if (uart_to_node_send_sync_time() != ESP_OK) {
+          s_next_time_sync_us =
+              now_us + UART_TIME_SYNC_RETRY_US; // 15s thử lại nếu gateway chưa có time
         }
       }
     }
