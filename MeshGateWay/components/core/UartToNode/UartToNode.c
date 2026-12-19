@@ -14,6 +14,7 @@
 #include "uart_protocol.h"
 #include "FOTAManager.h"
 #include "LinkListData.h"
+#include "SdStorage.h"
 #include "WifiManager.h"
 
 #include <ctype.h>
@@ -457,6 +458,17 @@ static void uart_to_node_handle_binary_frame(const uint8_t *frame,
       ESP_LOGW(TAG, "Dropped short MSBIN v3 frame (len=%u)", (unsigned)frame_len);
       return;
     }
+  } else if (ver == 4U) {
+    if (!stress_monitor_ingest_binary_frame(frame, frame_len)) {
+      ESP_LOGW(TAG, "Dropped corrupt MSBIN v4 frame (len=%u)", (unsigned)frame_len);
+      return;
+    }
+    link_list_data_ingest_msbin_v4(frame, frame_len);
+  } else if (ver == 5U) {
+    if (payload_len < 28U) {
+      ESP_LOGW(TAG, "Dropped short MSBIN v5 frame (len=%u)", (unsigned)frame_len);
+      return;
+    }
   } else {
     ESP_LOGW(TAG, "Dropped unknown MSBIN version=%u (len=%u)",
              (unsigned)ver, (unsigned)frame_len);
@@ -466,6 +478,10 @@ static void uart_to_node_handle_binary_frame(const uint8_t *frame,
   if (s_telemetry) {
     s_telemetry->rx_packet_count++;
     s_telemetry->rx_byte_count += frame_len;
+  }
+  if (ver == 4U || ver == 5U) {
+    bool ws_online = (s_ws_state != NULL && s_ws_state->connected);
+    (void)sd_storage_enqueue_frame(frame, frame_len, ws_online);
   }
   uart_node_enqueue_frame(frame, frame_len, true);
 }

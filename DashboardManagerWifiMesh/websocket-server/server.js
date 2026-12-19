@@ -709,6 +709,179 @@ function decodeBinaryRootStatus(raw) {
   };
 }
 
+function decodeBinarySensorV4(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 38 || buf[0] !== 0xaa || buf[1] !== 0x55) return null;
+  const payloadLen = buf.readUInt16LE(2);
+  if (payloadLen + 6 !== buf.length || payloadLen < 32) return null;
+  if (buf[4] !== 4) return null;
+  const rxCrc = buf.readUInt16LE(4 + payloadLen);
+  if (crc16Ccitt(buf, 4 + payloadLen) !== rxCrc) return null;
+
+  const pOff = 4;
+  const flags = buf[pOff + 1];
+  const meshLevel = buf[pOff + 2];
+  const port = buf[pOff + 3];
+  const mac = formatMacFromBuffer(buf, pOff + 4);
+  const sensorType = buf[pOff + 10];
+  const fieldCount = buf[pOff + 11];
+  const rateHz = buf.readUInt16LE(pOff + 12);
+  const scaleRaw = buf.readUInt16LE(pOff + 14);
+  const scale = scaleRaw > 0 ? scaleRaw : 1;
+  const sampleCount = buf.readUInt16LE(pOff + 16);
+  const seq = buf.readUInt32LE(pOff + 18);
+  const t0Ms = Number(buf.readBigUInt64LE(pOff + 22));
+  const peak = buf.readUInt16LE(pOff + 30);
+
+  const stressTest = Boolean(flags & 0x01);
+  const waveSine = Boolean(flags & 0x02);
+  const isFloat32 = Boolean(flags & 0x04);
+  const rtcValid = Boolean(flags & 0x08);
+  const replayed = Boolean(flags & 0x10);
+  const elemSize = isFloat32 ? 4 : 2;
+
+  if (
+    sampleCount === 0 ||
+    fieldCount === 0 ||
+    fieldCount > 5 ||
+    32 + sampleCount * fieldCount * elemSize !== payloadLen
+  ) {
+    return null;
+  }
+
+  // Direct multi-field float32 sensor frame (1..10 Hz) -> standard Dashboard telemetry shape
+  if (isFloat32 && sampleCount === 1) {
+    const row = [port, sensorType];
+    let off = pOff + 32;
+    for (let f = 0; f < fieldCount; f++) {
+      const val = buf.readFloatLE(off);
+      row.push(Number.isFinite(val) ? Number(val.toFixed(3)) : 0);
+      off += 4;
+    }
+    return {
+      kind: "telemetry",
+      payload: {
+        v: 4,
+        seq,
+        n: meshLevel,
+        M: mac,
+        t: rtcValid ? formatEpochLocalIso(Math.floor(t0Ms / 1000)) : "1970-01-01T00:00:00",
+        p: [row],
+        rateHz,
+        port,
+        t0Ms,
+        replayed,
+        encoding: "msbin_v4_f32",
+      },
+    };
+  }
+
+  // High-rate / Stress-test batch (int16_le) -> standard burst shape
+  const totalVals = sampleCount * fieldCount;
+  const samples = new Array(totalVals);
+  let min = Infinity;
+  let max = -Infinity;
+  let sum = 0;
+  let off = pOff + 32;
+  for (let i = 0; i < totalVals; i++) {
+    const val = isFloat32
+      ? buf.readFloatLE(off)
+      : buf.readInt16LE(off) / scale;
+    samples[i] = val;
+    if (val < min) min = val;
+    if (val > max) max = val;
+    sum += val;
+    off += elemSize;
+  }
+
+  const waveType = waveSine ? "sine" : stressTest ? "triangle" : "sensor";
+
+  return {
+    kind: "burst",
+    payload: {
+      type: "burst",
+      v: 4,
+      mac,
+      M: mac,
+      seq,
+      n: meshLevel,
+      level: meshLevel,
+      rateHz,
+      fs: rateHz,
+      t0Ms,
+      port,
+      sensorType,
+      fieldCount,
+      scale,
+      peak,
+      stressTest,
+      waveType,
+      replayed,
+      encoding: isFloat32 ? "msbin_v4_f32" : "msbin_v4_i16",
+      count: samples.length,
+      sampleCount: samples.length,
+      min,
+      max,
+      avg: Number((sum / samples.length).toFixed(3)),
+      samples,
+    },
+  };
+}
+
+function decodeBinaryNodeStatusV5(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (buf.length < 34 || buf[0] !== 0xaa || buf[1] !== 0x55) return null;
+  const payloadLen = buf.readUInt16LE(2);
+  if (payloadLen + 6 !== buf.length || payloadLen < 28) return null;
+  if (buf[4] !== 5) return null;
+  const rxCrc = buf.readUInt16LE(4 + payloadLen);
+  if (crc16Ccitt(buf, 4 + payloadLen) !== rxCrc) return null;
+
+  const pOff = 4;
+  const flags = buf[pOff + 1];
+  const meshLevel = buf[pOff + 2];
+  const batteryPct = buf[pOff + 3];
+  const mac = formatMacFromBuffer(buf, pOff + 4);
+  const fwVer = `${buf[pOff + 10]}.${buf[pOff + 11]}.${buf[pOff + 12]}`;
+  const errCount = buf[pOff + 13];
+  const parentRssi = buf.readInt8(pOff + 14);
+  const ioMask = buf[pOff + 15];
+  const seq = buf.readUInt32LE(pOff + 16);
+  const uptimeS = buf.readUInt32LE(pOff + 20);
+  const freeHeapKb = buf.readUInt32LE(pOff + 24);
+
+  if (28 + errCount * 2 > payloadLen) return null;
+  const err = [];
+  for (let i = 0; i < errCount; i++) {
+    const code = buf.readUInt16LE(pOff + 28 + i * 2);
+    err.push(`0x${code.toString(16).toUpperCase().padStart(4, "0")}`);
+  }
+
+  return {
+    type: "node_status",
+    v: 5,
+    seq,
+    n: meshLevel,
+    M: mac,
+    mac,
+    ver: fwVer,
+    b: batteryPct,
+    c: flags & 0x01 ? 1 : 0,
+    rtc_valid: Boolean(flags & 0x02),
+    rail_5v: Boolean(flags & 0x04),
+    rail_3v3: Boolean(flags & 0x08),
+    event_triggered: Boolean(flags & 0x10),
+    replayed: Boolean(flags & 0x20),
+    parent_rssi: parentRssi,
+    io_mask: ioMask,
+    uptime_s: uptimeS,
+    free_heap_kb: freeHeapKb,
+    err,
+    p: [],
+    encoding: "msbin_v5",
+  };
+}
+
 function decodeHighRateBurst(pkt) {
   if (!pkt || typeof pkt !== "object" || pkt.type !== "burst") return null;
   const mac = pkt.M || pkt.i;
@@ -1602,6 +1775,20 @@ app.post("/api/mesh/mode", (req, res) => {
       encoding,
       target,
     };
+    if (body.port !== undefined) {
+      const p = Math.round(Number(body.port));
+      if (!Number.isInteger(p) || p < 0 || p > 3) {
+        return res.status(400).json({ ok: false, error: "port must be 0..3" });
+      }
+      cmd.port = p;
+    }
+    if (Array.isArray(body.port_freqs) && body.port_freqs.length >= 3) {
+      const pf = body.port_freqs.slice(0, 3).map((v) => Math.round(Number(v)));
+      if (pf.some((v) => !Number.isFinite(v) || v < 0 || v > 10000)) {
+        return res.status(400).json({ ok: false, error: "port_freqs values must be 0..10000 Hz" });
+      }
+      cmd.port_freqs = pf;
+    }
     if (stress_test !== undefined) {
       cmd.stress_test = stress_test;
     }
@@ -1657,22 +1844,74 @@ app.get("/api/nodes/freq", (req, res) => {
 app.post("/api/nodes/:mac/freq", (req, res) => {
   try {
     const target = decodeURIComponent(req.params.mac || "").trim() || "all";
-    const { freq_hz, action } = req.body || {};
+    const { freq_hz, action, port, port_freqs } = req.body || {};
     const cmd = {
       type: "set_mode",
       target,
       action: action || "set",
       timestamp: Math.floor(Date.now() / 1000),
     };
-    if (cmd.action !== "get" && freq_hz !== undefined) {
+    if (Array.isArray(port_freqs) && port_freqs.length >= 3) {
+      const pf = port_freqs.slice(0, 3).map((v) => Math.round(Number(v)));
+      if (pf.some((v) => !Number.isFinite(v) || v < 0 || v > 10000)) {
+        return res.status(400).json({ ok: false, error: "port_freqs values must be 0..10000 Hz" });
+      }
+      cmd.port_freqs = pf;
+    } else if (cmd.action !== "get" && freq_hz !== undefined) {
       const hz = Math.max(0, Math.min(10000, Math.round(Number(freq_hz))));
       if (!Number.isFinite(hz)) {
         return res.status(400).json({ ok: false, error: "Invalid freq_hz" });
       }
       cmd.freq_hz = hz;
+      if (port !== undefined) {
+        const p = Math.round(Number(port));
+        if (!Number.isInteger(p) || p < 0 || p > 3) {
+          return res.status(400).json({ ok: false, error: "port must be 0..3" });
+        }
+        cmd.port = p;
+      }
     }
     broadcast(cmd, null);
     console.log("[node-freq] Dispatched set_mode:", JSON.stringify(cmd));
+    res.json({ ok: true, command: cmd, clients: wss.clients.size });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/nodes/:mac/ports/:port/freq", (req, res) => {
+  try {
+    const target = decodeURIComponent(req.params.mac || "").trim() || "all";
+    const port = Math.round(Number(req.params.port));
+    if (!Number.isInteger(port) || port < 1 || port > 3) {
+      return res.status(400).json({ ok: false, error: "port must be 1..3" });
+    }
+    const { freq_hz, read_freq_hz, action } = req.body || {};
+    const cmd = {
+      type: "set_mode",
+      target,
+      port,
+      action: action || "set",
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    if (cmd.action !== "get") {
+      if (freq_hz !== undefined) {
+        const parsed = Number(freq_hz);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10000) {
+          return res.status(400).json({ ok: false, error: "freq_hz must be between 0 and 10000 Hz" });
+        }
+        cmd.freq_hz = Math.round(parsed);
+      }
+      if (read_freq_hz !== undefined) {
+        const parsedRead = Number(read_freq_hz);
+        if (!Number.isFinite(parsedRead) || parsedRead < -1 || parsedRead > 1000) {
+          return res.status(400).json({ ok: false, error: "read_freq_hz must be between 0 and 1000 Hz (or -1 for default)" });
+        }
+        cmd.read_freq_hz = Number(parsedRead.toFixed(2));
+      }
+    }
+    broadcast(cmd, null);
+    console.log("[node-freq] Dispatched per-port set_mode:", JSON.stringify(cmd));
     res.json({ ok: true, command: cmd, clients: wss.clients.size });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -1812,6 +2051,61 @@ wss.on("connection", async (ws, req) => {
           broadcastToDashboards(binRootStatus, ws);
           continue;
         }
+
+        const binSensorV4 = decodeBinarySensorV4(frame);
+        if (binSensorV4) {
+          handledAny = true;
+          const pkt = binSensorV4.payload;
+          stampGatewayContext(pkt, state);
+          const isReplay = Boolean(pkt.replayed);
+          const effectiveTime =
+            isReplay && Number.isFinite(Number(pkt.t0Ms)) && Number(pkt.t0Ms) >= 1577836800000
+              ? new Date(Number(pkt.t0Ms))
+              : receivedAt;
+
+          if (binSensorV4.kind === "burst") {
+            if (!isReplay) trackHighRate(pkt);
+            if (
+              typeof store.persistHighRateBatch === "function" &&
+              shouldPersistHighRateBatch(pkt)
+            ) {
+              Promise.resolve(
+                store.persistHighRateBatch(pkt, ip, effectiveTime)
+              ).catch((error) =>
+                console.error("[db] persistHighRateBatch (msbin_v4) failed:", error.message)
+              );
+            }
+          } else {
+            maybeQueryUnknownSensors(pkt, ws, ip);
+            if (!isReplay) trackSeq(pkt, ip);
+            logMeshUdpJson(ip, isReplay ? "msbin_v4_replay" : "msbin_v4", 0, pkt);
+            Promise.resolve(
+              store.persistMeshPacket(pkt, ip, effectiveTime)
+            ).catch((error) =>
+              console.error("[db] persistMeshPacket (msbin_v4) failed:", error.message)
+            );
+          }
+          /* Replayed history frames go to SQLite without jumping live dashboard cards backward */
+          if (!isReplay) {
+            broadcastToDashboards(pkt, ws);
+          }
+          continue;
+        }
+
+        const binNodeStatus = decodeBinaryNodeStatusV5(frame);
+        if (binNodeStatus) {
+          handledAny = true;
+          stampGatewayContext(binNodeStatus, state);
+          Promise.resolve(
+            store.persistMeshPacket(binNodeStatus, ip, receivedAt)
+          ).catch((error) =>
+            console.error("[db] persistMeshPacket (msbin_v5) failed:", error.message)
+          );
+          if (!binNodeStatus.replayed) {
+            broadcastToDashboards(binNodeStatus, ws);
+          }
+          continue;
+        }
       }
 
       if (!handledAny) {
@@ -1893,8 +2187,11 @@ wss.on("connection", async (ws, req) => {
             ...parsed,
             updatedAtIso: new Date().toISOString(),
           });
+          const pfText = Array.isArray(parsed.port_freqs)
+            ? ` ports=[${parsed.port_freqs.join(",")}]Hz`
+            : "";
           console.log(
-            `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz (stress=${Boolean(parsed.stress_test)})`
+            `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz${pfText} (stress=${Boolean(parsed.stress_test)})`
           );
         }
       }

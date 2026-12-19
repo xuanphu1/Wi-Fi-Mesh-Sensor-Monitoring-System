@@ -212,6 +212,43 @@ function ingestParsedMesh(registry, data) {
   const gwId = rawObj.gw_id || rawObj.gwId || (rawObj.gateway && (rawObj.gateway.gw_id || rawObj.gateway.id)) || prev.gw_id || "gw-default";
   const meshId = rawObj.mesh_id || rawObj.meshId || (rawObj.gateway && rawObj.gateway.mesh_id) || prev.mesh_id || "mesh-default";
 
+  const isStatusOnly = rawObj.type === "node_status" || rawObj.encoding === "msbin_v5";
+  const isSinglePortV4 =
+    rawObj.encoding === "msbin_v4_f32" ||
+    rawObj.encoding === "msbin_v4_i16" ||
+    (rawObj.port != null && Array.isArray(data.ports) && data.ports.length === 1);
+
+  let mergedPorts;
+  if (isStatusOnly) {
+    // MSBIN v5 carries node health only — never wipe previously reported sensor ports
+    mergedPorts = Array.isArray(prev.ports) ? prev.ports : [];
+  } else if (isSinglePortV4 && Array.isArray(data.ports) && data.ports.length > 0) {
+    // MSBIN v4 sends 1 port per frame — merge by wirePort so all active ports stay visible
+    const byPort = new Map();
+    if (Array.isArray(prev.ports)) {
+      prev.ports.forEach((p) => {
+        if (p && p.wirePort != null) byPort.set(Number(p.wirePort), p);
+      });
+    }
+    data.ports.forEach((p) => {
+      if (p && p.wirePort != null) {
+        byPort.set(Number(p.wirePort), {
+          ...p,
+          rateHz: rawObj.rateHz != null ? Number(rawObj.rateHz) : p.rateHz,
+          updatedAtMs: nowMs,
+        });
+      }
+    });
+    mergedPorts = Array.from(byPort.values()).sort((a, b) => Number(a.wirePort) - Number(b.wirePort));
+  } else {
+    mergedPorts = Array.isArray(data.ports) ? data.ports : [];
+  }
+
+  const nextRtcIso = isStatusOnly ? (prev.rtcIso || data.rtcIso) : (data.rtcIso || prev.rtcIso);
+  const nextLatencyMs = isStatusOnly
+    ? (prev.latencyMs ?? null)
+    : (deviceRtcMs != null ? Math.max(0, nowMs - deviceRtcMs) : (prev.latencyMs ?? null));
+
   next.set(ip, {
     ...prev,
     id: ip,
@@ -219,25 +256,29 @@ function ingestParsedMesh(registry, data) {
     gw_id: gwId,
     mesh_id: meshId,
     meshLevel: data.meshLevel,
-    schemaVersion: data.schemaVersion,
+    schemaVersion: isStatusOnly ? (prev.schemaVersion ?? data.schemaVersion) : data.schemaVersion,
     packetLoss: typeof data.packetLoss === "number" && Number.isFinite(data.packetLoss)
       ? data.packetLoss
       : prev.packetLoss ?? null,
-    firmwareVersion: data.firmwareVersion || prev.firmwareVersion || "0.0.0",
+    firmwareVersion: (data.firmwareVersion && data.firmwareVersion !== "0.0.0")
+      ? data.firmwareVersion
+      : (prev.firmwareVersion || data.firmwareVersion || "0.0.0"),
     b: typeof data.batteryPercent === "number" && Number.isFinite(data.batteryPercent)
       ? data.batteryPercent
       : prev.b,
     c: typeof data.isCharging === "number" && Number.isFinite(data.isCharging)
       ? data.isCharging
       : prev.c,
-    runtimeErrors: Array.isArray(data.runtimeErrors) ? data.runtimeErrors : prev.runtimeErrors || [],
-    portCount: Array.isArray(data.ports) ? data.ports.length : 0,
+    runtimeErrors: isSinglePortV4
+      ? (prev.runtimeErrors || [])
+      : (Array.isArray(data.runtimeErrors) ? data.runtimeErrors : prev.runtimeErrors || []),
+    portCount: mergedPorts.length,
     lastSeenMs: nowMs,
     hasLiveWsSeen: true,
-    rtcIso: data.rtcIso,
-    latencyMs: deviceRtcMs != null ? Math.max(0, nowMs - deviceRtcMs) : null,
-    ports: Array.isArray(data.ports) ? data.ports : [],
-    rawPayload: data.raw && typeof data.raw === "object" ? data.raw : null,
+    rtcIso: nextRtcIso,
+    latencyMs: nextLatencyMs,
+    ports: mergedPorts,
+    rawPayload: isStatusOnly ? (prev.rawPayload || rawObj) : (data.raw && typeof data.raw === "object" ? data.raw : null),
     reconnectCount: newReconnectCount,
   });
   return next;
@@ -685,6 +726,31 @@ export function MeshRealtimeProvider({ children }) {
               const next = new Map(prev);
               const existing = next.get(mac) || { id: mac, ip: mac };
               const levelVal = msg.level ?? msg.n;
+              let nextPorts = Array.isArray(existing.ports) ? existing.ports : [];
+              if (!msg.stressTest && Number(msg.port) >= 1 && Number(msg.port) <= 3 && Number.isFinite(Number(msg.sensorType)) && Number(msg.sensorType) < 255) {
+                const synth = parseMeshUdpSensorPayload({
+                  v: 1,
+                  n: Number.isFinite(Number(levelVal)) ? Number(levelVal) : (existing.meshLevel ?? 2),
+                  M: mac,
+                  p: [[Number(msg.port), Number(msg.sensorType), Number(msg.avg ?? 0)]],
+                });
+                if (synth.ok && Array.isArray(synth.data.ports) && synth.data.ports.length > 0) {
+                  const byPort = new Map();
+                  nextPorts.forEach((p) => {
+                    if (p && p.wirePort != null) byPort.set(Number(p.wirePort), p);
+                  });
+                  synth.data.ports.forEach((p) => {
+                    if (p && p.wirePort != null) {
+                      byPort.set(Number(p.wirePort), {
+                        ...p,
+                        rateHz: Number(msg.rateHz || msg.fs || 0),
+                        updatedAtMs: nowBurstMs,
+                      });
+                    }
+                  });
+                  nextPorts = Array.from(byPort.values()).sort((a, b) => Number(a.wirePort) - Number(b.wirePort));
+                }
+              }
               next.set(mac, {
                 ...existing,
                 id: mac,
@@ -692,7 +758,9 @@ export function MeshRealtimeProvider({ children }) {
                 gw_id: msg.gw_id || existing.gw_id || "gw-default",
                 mesh_id: msg.mesh_id || existing.mesh_id || "mesh-default",
                 meshLevel: Number.isFinite(Number(levelVal)) ? Number(levelVal) : (existing.meshLevel ?? 2),
-                schemaVersion: existing.schemaVersion ?? 1,
+                schemaVersion: Number.isFinite(Number(msg.v)) ? Number(msg.v) : (existing.schemaVersion ?? 4),
+                ports: nextPorts,
+                portCount: nextPorts.length,
                 lastSeenMs: nowBurstMs,
                 hasLiveWsSeen: true,
                 highRate: {

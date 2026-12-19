@@ -47,9 +47,15 @@ typedef struct {
   mesh_tcp_client_t clients[CONFIG_MESH_TCP_MAX_CLIENTS];
 
   uint32_t sequence;
+  uint32_t port_seq[NUM_PORTS];
+  uint32_t node_status_seq;
+  uint32_t last_status_sig;
+  bool has_status_sig;
   uint32_t reconnect_backoff_ms;
   TickType_t next_connect_tick;
   TickType_t next_send_tick;
+  TickType_t next_port_send_tick[NUM_PORTS];
+  TickType_t next_node_status_tick;
   TickType_t next_root_telemetry_tick;
 
   mesh_gateway_stats_t counters;

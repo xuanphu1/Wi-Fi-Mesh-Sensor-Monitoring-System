@@ -914,7 +914,7 @@ export default function StressTestSection({
                 onChange={(e) => applyConfigChange(effectiveTargetMac, { encoding: e.target.value })}
                 MenuProps={selectMenuProps}
               >
-                <MenuItem value="binary">MSBIN v1</MenuItem>
+                <MenuItem value="binary">MSBIN v4</MenuItem>
                 <MenuItem value="base64">Base64</MenuItem>
                 <MenuItem value="json">JSON</MenuItem>
               </Select>

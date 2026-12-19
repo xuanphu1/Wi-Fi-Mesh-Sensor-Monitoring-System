@@ -16,6 +16,7 @@ esp_err_t writeSD_Card(const char *filename, const char *data);
 esp_err_t writeFinalFileSD_Card(const char *filename, const char *data);
 esp_err_t readSD_Card(const char *filename, char *out_buf, size_t buf_size);
 esp_err_t renameSD_Card(const char *oldname, const char *newname);
+esp_err_t getSD_CardSpaceKB(uint32_t *total_kb, uint32_t *free_kb);
 
 
 

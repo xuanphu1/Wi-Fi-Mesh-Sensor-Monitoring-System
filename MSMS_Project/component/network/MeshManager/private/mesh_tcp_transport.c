@@ -4,6 +4,7 @@
 #include "ErrorCodes.h"
 #include "MeshManager.h"
 #include "PowerManager.h"
+#include "SensorManager.h"
 #include "SensorRegistry.h"
 #include "TimeManager.h"
 #include "cJSON.h"
@@ -47,6 +48,7 @@
 #endif
 
 #define BASE_TELEMETRY_STATUS_INTERVAL_MS 1000
+#define NODE_STATUS_INTERVAL_MS 2000
 #define ROOT_STATUS_INTERVAL_MS 3000
 #define ROOT_STRESS_NODE_TIMEOUT_US (3000LL * 1000LL)
 
@@ -435,12 +437,20 @@ void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport) {
   const char *wave_str = (w == MESH_STRESS_WAVE_SINE)
                              ? "sine"
                              : (w == MESH_STRESS_WAVE_TRIANGLE ? "triangle" : "off");
-  char resp[208];
+  char resp[320];
   int resp_len = snprintf(
       resp, sizeof(resp),
       "{\"type\":\"node_freq_status\",\"mac\":\"%s\","
-      "\"freq_hz\":%u,\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u}",
+      "\"freq_hz\":%u,\"port_freqs\":[%u,%u,%u],"
+      "\"port_read_freqs\":[%.2f,%.2f,%.2f],"
+      "\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u}",
       self_mac, (unsigned)mesh_highrate_get_freq_hz(),
+      (unsigned)mesh_highrate_get_port_freq_hz(1),
+      (unsigned)mesh_highrate_get_port_freq_hz(2),
+      (unsigned)mesh_highrate_get_port_freq_hz(3),
+      (double)SensorManager_GetPortReadFreqHz(PORT_1),
+      (double)SensorManager_GetPortReadFreqHz(PORT_2),
+      (double)SensorManager_GetPortReadFreqHz(PORT_3),
       mesh_highrate_is_stress_test() ? "true" : "false", wave_str,
       (unsigned)mesh_highrate_get_sensor_port());
   if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
@@ -969,15 +979,78 @@ static bool node_handle_incoming_frame(const uint8_t *frame, size_t length,
           }
 
           cJSON *port_item = cJSON_GetObjectItem(root, "port");
-          if (port_item != NULL && cJSON_IsNumber(port_item) &&
-              port_item->valueint >= 0 && port_item->valueint <= 3) {
-            mesh_highrate_set_sensor_port((uint8_t)port_item->valueint);
+          int req_port = (port_item != NULL && cJSON_IsNumber(port_item) &&
+                          port_item->valueint >= 0 && port_item->valueint <= 3)
+                             ? port_item->valueint
+                             : -1;
+
+          cJSON *read_freq_item = cJSON_GetObjectItem(root, "read_freq_hz");
+          if (read_freq_item != NULL && cJSON_IsNumber(read_freq_item)) {
+            float rf = (float)read_freq_item->valuedouble;
+            if (req_port >= 1 && req_port <= 3) {
+              SensorManager_SetPortReadFreqHz((PortId_t)(req_port - 1), rf);
+            } else {
+              for (int pi = 0; pi < NUM_PORTS; pi++) {
+                SensorManager_SetPortReadFreqHz((PortId_t)pi, rf);
+              }
+            }
           }
 
-          if (valid_freq) {
-            (void)mesh_highrate_configure_wave(freq_hz, wave, enc);
-            if (transport != NULL) {
-              transport->next_send_tick = xTaskGetTickCount();
+          bool has_send_cfg =
+              (freq_item != NULL) || (stress_item != NULL) ||
+              (wave_item != NULL) || (enc_item != NULL);
+
+          cJSON *port_freqs_item = cJSON_GetObjectItem(root, "port_freqs");
+          if (port_freqs_item != NULL && cJSON_IsArray(port_freqs_item) &&
+              cJSON_GetArraySize(port_freqs_item) >= 3) {
+            uint16_t pf[3] = {
+                mesh_highrate_get_port_freq_hz(1),
+                mesh_highrate_get_port_freq_hz(2),
+                mesh_highrate_get_port_freq_hz(3),
+            };
+            bool all_ok = true;
+            for (int pi = 0; pi < 3; pi++) {
+              cJSON *el = cJSON_GetArrayItem(port_freqs_item, pi);
+              if (el != NULL && cJSON_IsNumber(el)) {
+                if (el->valueint < 0 || el->valueint > MESH_SEND_FREQ_MAX_HZ) {
+                  all_ok = false;
+                  break;
+                }
+                pf[pi] = (uint16_t)el->valueint;
+              }
+            }
+            if (all_ok) {
+              mesh_highrate_set_sensor_port(0);
+              (void)mesh_highrate_set_all_port_freqs(pf);
+              if (transport != NULL) {
+                TickType_t t_now = xTaskGetTickCount();
+                for (int pi = 0; pi < NUM_PORTS; pi++) {
+                  transport->next_port_send_tick[pi] = t_now;
+                }
+              }
+            }
+          } else if (req_port >= 1 && req_port <= 3 && freq_item != NULL &&
+                     cJSON_IsNumber(freq_item) && valid_freq &&
+                     wave == MESH_STRESS_WAVE_OFF) {
+            /* Per-port independent frequency update (keep other ports unchanged) */
+            mesh_highrate_set_sensor_port(0);
+            (void)mesh_highrate_set_port_freq_hz((uint8_t)req_port, freq_hz);
+            if (transport != NULL && (req_port - 1) < NUM_PORTS) {
+              transport->next_port_send_tick[req_port - 1] = xTaskGetTickCount();
+            }
+          } else if (has_send_cfg) {
+            if (req_port >= 0 && req_port <= 3) {
+              mesh_highrate_set_sensor_port((uint8_t)req_port);
+            }
+            if (valid_freq) {
+              (void)mesh_highrate_configure_wave(freq_hz, wave, enc);
+              if (transport != NULL) {
+                TickType_t t_now = xTaskGetTickCount();
+                transport->next_send_tick = t_now;
+                for (int pi = 0; pi < NUM_PORTS; pi++) {
+                  transport->next_port_send_tick[pi] = t_now;
+                }
+              }
             }
           }
         }
@@ -1053,7 +1126,7 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
   mesh_highrate_batch_t batch;
   uint8_t frame[MESH_TELEMETRY_FRAME_SIZE + 2];
   int sent_batches = 0;
-  while (sent_batches < 8 && mesh_highrate_pop_batch(&batch)) {
+  while (sent_batches < 12 && mesh_highrate_pop_batch(&batch)) {
     bool is_binary = false;
     int frame_length = mesh_highrate_encode_batch(
         frame, MESH_TELEMETRY_FRAME_SIZE, &batch, &is_binary);
@@ -1136,6 +1209,11 @@ static void run_node(mesh_tcp_transport_t *transport) {
     transport->tx_since_ack = 0;
     transport->reconnect_backoff_ms = RECONNECT_MIN_MS;
     transport->next_send_tick = now;
+    for (int pi = 0; pi < NUM_PORTS; pi++) {
+      transport->next_port_send_tick[pi] = now;
+    }
+    transport->next_node_status_tick = now;
+    transport->has_status_sig = false;
   }
 
   /* Drain all pending downstream data (ACKs, sync_time, OTA commands). */
@@ -1183,64 +1261,153 @@ static void run_node(mesh_tcp_transport_t *transport) {
     return;
   }
 
-  uint16_t freq_hz = mesh_highrate_get_freq_hz();
-  /* In Stress Test mode, send ONLY the pure triangle-wave stream at freq_hz. */
-  if (MeshManager_IsTelemetryPaused() || freq_hz == 0 ||
-      mesh_highrate_is_stress_test()) {
+  /* Channel 4: Node Status & Health (MSBIN v5, 0.5 Hz periodic + instant event-driven) */
+  if (!MeshManager_IsTelemetryPaused() && !mesh_highrate_is_stress_test() &&
+      transport->data != NULL) {
+    bool rail_5v = PowerManager_GetState(POWER_CHANNEL_5V);
+    bool rail_3v3 = PowerManager_GetState(POWER_CHANNEL_3V3);
+    bool act1 = false, act2 = false, act3 = false;
+    int g1 = actuator_channel_to_gpio(1);
+    int g2 = actuator_channel_to_gpio(2);
+    int g3 = actuator_channel_to_gpio(3);
+    if (g1 >= 0) (void)ActuatorManager_GetLevel(g1, &act1);
+    if (g2 >= 0) (void)ActuatorManager_GetLevel(g2, &act2);
+    if (g3 >= 0) (void)ActuatorManager_GetLevel(g3, &act3);
+
+    mesh_telemetry_port_entry_t st_entries[NUM_PORTS];
+    size_t st_entry_count = 0;
+    uint8_t io_mask = 0;
+    if (MeshManager_GetTelemetryEntries(st_entries, NUM_PORTS, &st_entry_count)) {
+      for (size_t i = 0; i < st_entry_count; i++) {
+        if (st_entries[i].valid && st_entries[i].port < 3) {
+          io_mask |= (uint8_t)(1U << st_entries[i].port);
+        }
+      }
+    }
+    if (act1) io_mask |= (1U << 3);
+    if (act2) io_mask |= (1U << 4);
+    if (act3) io_mask |= (1U << 5);
+
+    uint32_t err_hash = 0;
+    for (size_t i = 0; i < DATA_MANAGER_ERROR_CAPACITY; i++) {
+      if (transport->data->error_code[i] != MRS_OK) {
+        err_hash = (err_hash * 33U) ^ (uint32_t)transport->data->error_code[i];
+      }
+    }
+    uint32_t sig =
+        (((uint32_t)transport->data->objectInfo.batteryInfo.levelPercent) |
+         ((uint32_t)(transport->data->objectInfo.batteryInfo.is_charging ? 1U : 0U) << 8) |
+         ((uint32_t)(rail_5v ? 1U : 0U) << 9) |
+         ((uint32_t)(rail_3v3 ? 1U : 0U) << 10) |
+         ((uint32_t)(esp_mesh_lite_get_level() & 0xFF) << 11) |
+         ((uint32_t)io_mask << 19)) ^
+        (err_hash << 1);
+
+    bool event_changed = transport->has_status_sig && (sig != transport->last_status_sig);
+    bool status_due = !transport->has_status_sig ||
+                      ((int32_t)(now - transport->next_node_status_tick) >= 0);
+
+    if (event_changed || status_due) {
+      int8_t parent_rssi = 0;
+      wifi_ap_record_t ap_info = {0};
+      if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+        parent_rssi = ap_info.rssi;
+      }
+      uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000LL);
+      uint32_t free_heap_kb = (uint32_t)(esp_get_free_heap_size() / 1024U);
+      uint8_t status_frame[96];
+      uint32_t st_seq = transport->node_status_seq + 1U;
+      int st_len = mesh_telemetry_build_node_status_v5(
+          status_frame, sizeof(status_frame), transport->data, rail_5v,
+          rail_3v3, event_changed, parent_rssi, io_mask, st_seq, uptime_s,
+          free_heap_kb);
+      if (st_len > 0) {
+        if (!send_all(transport->node_socket, status_frame, (size_t)st_len)) {
+          ESP_LOGW(TAG, "TCP connection lost on node_status: errno=%d", errno);
+          reset_node_connection(transport, true);
+          return;
+        }
+        transport->node_status_seq = st_seq;
+        transport->last_status_sig = sig;
+        transport->has_status_sig = true;
+        transport->next_node_status_tick =
+            now + pdMS_TO_TICKS(NODE_STATUS_INTERVAL_MS);
+        transport->counters.tx_frames++;
+        transport->tx_since_ack++;
+      }
+    }
+  }
+
+  /* In Stress Test mode, send ONLY the pure stress waveform stream. */
+  if (MeshManager_IsTelemetryPaused() || mesh_highrate_is_stress_test()) {
     wait_transport_poll(transport, TRANSPORT_POLL_MS);
     return;
   }
 
-  /*
-   * Direct sensor mode (1..10 Hz, stress_test=OFF): send standard telemetry at 1000/freq ms.
-   * Auto-batch (>10 Hz) or Stress Test mode: esp_timer handles exact freq_hz bursts while
-   * standard telemetry continues in parallel at 1000 ms for battery/status reporting.
-   */
-  uint32_t telemetry_interval_ms = BASE_TELEMETRY_STATUS_INTERVAL_MS;
-  if (!mesh_highrate_is_stream_active() && freq_hz >= 1 &&
-      freq_hz <= MESH_BATCH_THRESHOLD_HZ) {
-    telemetry_interval_ms = 1000U / (uint32_t)freq_hz;
-  }
+  /* Channels 1..3: Per-port independent direct sensor mode (1..10 Hz -> MSBIN v4 float32).
+   * Ports configured >10 Hz are handled concurrently by gptimer + drain_node_highrate_batches(). */
+  mesh_telemetry_port_entry_t entries[NUM_PORTS];
+  size_t entry_count = 0;
+  uint8_t frame[MESH_TELEMETRY_FRAME_SIZE];
+  bool cached_updated = false;
+  uint32_t min_wait_ms = TRANSPORT_POLL_MS;
+  bool any_direct_port = false;
 
-  if ((int32_t)(now - transport->next_send_tick) < 0) {
-    uint32_t wait_ms = TRANSPORT_POLL_MS;
-    int32_t remaining_ticks = (int32_t)(transport->next_send_tick - now);
-    if (remaining_ticks <= 0) {
-      wait_ms = 1;
-    } else {
-      uint32_t remaining_ms =
-          (uint32_t)remaining_ticks * (uint32_t)portTICK_PERIOD_MS;
-      if (remaining_ms < wait_ms) {
-        wait_ms = remaining_ms > 0 ? remaining_ms : 1;
+  if (MeshManager_GetTelemetryEntries(entries, NUM_PORTS, &entry_count)) {
+    for (size_t i = 0; i < entry_count; i++) {
+      if (!entries[i].valid || entries[i].field_count == 0U) {
+        continue;
+      }
+      uint8_t port_wire = (uint8_t)(entries[i].port + 1U);
+      uint8_t port_idx = (entries[i].port < NUM_PORTS) ? (uint8_t)entries[i].port : 0U;
+      mesh_highrate_update_cached_sensor_type(port_wire, (uint8_t)entries[i].type);
+      mesh_highrate_update_cached_sensor(port_wire, entries[i].values[0], true);
+      cached_updated = true;
+
+      uint16_t p_freq = mesh_highrate_get_port_freq_hz(port_wire);
+      if (p_freq < 1U || p_freq > MESH_BATCH_THRESHOLD_HZ) {
+        continue; /* Stopped (0 Hz) or handled by high-rate gptimer (>10 Hz) */
+      }
+      any_direct_port = true;
+
+      if ((int32_t)(now - transport->next_port_send_tick[port_idx]) < 0) {
+        int32_t rem_ticks = (int32_t)(transport->next_port_send_tick[port_idx] - now);
+        uint32_t rem_ms = (rem_ticks > 0)
+                              ? (uint32_t)rem_ticks * (uint32_t)portTICK_PERIOD_MS
+                              : 1U;
+        if (rem_ms < min_wait_ms) {
+          min_wait_ms = rem_ms > 0U ? rem_ms : 1U;
+        }
+        continue;
+      }
+
+      uint32_t p_seq = transport->port_seq[port_idx] + 1U;
+      int frame_length = mesh_telemetry_build_sensor_v4_float(
+          frame, sizeof(frame), port_wire, (uint8_t)entries[i].type,
+          entries[i].field_count, entries[i].values, p_freq, p_seq);
+      if (frame_length <= 0) {
+        continue;
+      }
+      if (!send_all(transport->node_socket, frame, (size_t)frame_length)) {
+        ESP_LOGW(TAG, "TCP connection lost on sensor v4: errno=%d", errno);
+        reset_node_connection(transport, true);
+        return;
+      }
+      transport->port_seq[port_idx] = p_seq;
+      transport->sequence++;
+      transport->counters.tx_frames++;
+      transport->tx_since_ack++;
+      uint32_t p_interval_ms = 1000U / (uint32_t)p_freq;
+      transport->next_port_send_tick[port_idx] = now + pdMS_TO_TICKS(p_interval_ms);
+      if (p_interval_ms < min_wait_ms) {
+        min_wait_ms = p_interval_ms;
       }
     }
-    wait_transport_poll(transport, wait_ms);
-    return;
   }
-
-  uint8_t frame[MESH_TELEMETRY_FRAME_SIZE];
-  uint32_t sequence = transport->sequence + 1;
-  int frame_length =
-      mesh_telemetry_build_binary(frame, sizeof(frame), transport->data,
-                                  sequence);
-  if (frame_length <= 0) {
-    ErrorCodes_PushError(transport->data->error_code,
-                         DATA_MANAGER_ERROR_CAPACITY, MRS_FAIL);
-    transport->next_send_tick = now + pdMS_TO_TICKS(telemetry_interval_ms);
-    return;
+  if (!cached_updated) {
+    mesh_highrate_update_cached_sensor(0, 0.0f, false);
   }
-
-  /* Unified MSBIN v2 binary frame (length-prefixed + CRC16; no '\n' appended) */
-  if (!send_all(transport->node_socket, frame, (size_t)frame_length)) {
-    ESP_LOGW(TAG, "TCP connection lost: errno=%d", errno);
-    reset_node_connection(transport, true);
-    return;
-  }
-
-  transport->sequence = sequence;
-  transport->counters.tx_frames++;
-  transport->tx_since_ack++;
-  transport->next_send_tick = now + pdMS_TO_TICKS(telemetry_interval_ms);
+  wait_transport_poll(transport, any_direct_port ? min_wait_ms : TRANSPORT_POLL_MS);
 }
 
 static int open_server_socket(void) {
@@ -1383,7 +1550,7 @@ static bool enqueue_frame(const uint8_t *frame, size_t length, void *context) {
       return false;
     }
     client->last_sequence = sequence;
-    if (bin_ver == MESH_BIN_VER_BURST) {
+    if (bin_ver == MESH_BIN_VER_BURST || bin_ver == MESH_BIN_VER_SENSOR) {
       mesh_bin_header_t hdr;
       if (mesh_highrate_parse_binary_header(frame, length, &hdr) &&
           (hdr.flags & MESH_BIN_FLAG_STRESS) != 0) {

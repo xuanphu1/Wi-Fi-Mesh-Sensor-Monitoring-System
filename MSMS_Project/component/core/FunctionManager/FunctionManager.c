@@ -8,6 +8,7 @@
 #include "SensorManager.h"
 #include "SensorRegistry.h"
 #include "SensorScanner.h"
+#include "StorageManager.h"
 #include "UartResourceManager.h"
 #include "UartToGateWay.h"
 #include "WifiManager.h"
@@ -104,20 +105,63 @@ static bool scanner_permission_policy(void) {
   return !MeshManager_IsRoot() && !MeshManager_IsStressTestEnabled();
 }
 
+static uint32_t s_sd_port_seq[NUM_PORTS] = {0};
+
+static bool sd_node_link_online_cb(void *context) {
+  (void)context;
+  return MeshManager_IsTcpConnected();
+}
+
+static bool sd_node_replay_send_cb(const uint8_t *frame, size_t len, void *context) {
+  (void)context;
+  if (frame == NULL || len == 0 || !MeshManager_IsTcpConnected()) {
+    return false;
+  }
+  return MeshManager_SendFrameToRoot((const char *)frame, len) == ESP_OK;
+}
+
 static void sensor_sample_to_mesh_cb(PortId_t port, SensorType_t type,
                                      const SensorData_t *data, void *context) {
-  (void)type;
   (void)context;
-  if (data != NULL) {
-    MeshManager_PushSensorSample((uint8_t)(port + 1), data->data_fl[0], true);
+  if (data == NULL) {
+    return;
+  }
+  MeshManager_PushSensorSampleTyped((uint8_t)(port + 1), type, data->data_fl[0], true);
+
+  /* Continuous SD black-box logging at each port's exact configured sensor read rate */
+  if (StorageManager_IsMounted() && !MeshManager_IsRoot() && port < NUM_PORTS) {
+    sensor_descriptor_t desc = {0};
+    uint8_t field_count = 1U;
+    if (sensor_registry_get_descriptor(type, &desc) && desc.unit_count > 0U) {
+      field_count = desc.unit_count > 5U ? 5U : desc.unit_count;
+    }
+    float read_hz_f = SensorManager_GetPortReadFreqHz(port);
+    uint16_t rate_hz = (read_hz_f >= 1.0f) ? (uint16_t)(read_hz_f + 0.5f) : 1U;
+    uint32_t seq = ++s_sd_port_seq[port];
+    uint8_t sd_frame[96];
+    int flen = MeshManager_BuildSensorV4Frame(
+        sd_frame, sizeof(sd_frame), (uint8_t)(port + 1), type, field_count,
+        data->data_fl, rate_hz, seq);
+    if (flen > 0) {
+      (void)StorageManager_EnqueueFrame(sd_frame, (size_t)flen,
+                                        MeshManager_IsTcpConnected());
+    }
   }
 }
 
 static void mesh_mode_changed_cb(uint16_t freq_hz, bool stress_test,
                                  void *context) {
   (void)context;
-  SensorManager_SetSampleFreqHz(freq_hz);
-  SensorManager_SetSamplingPaused(stress_test || freq_hz == 0);
+  (void)freq_hz;
+  uint16_t max_hz = 0;
+  for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
+    uint16_t pf = MeshManager_GetPortSendFreqHz((uint8_t)(port + 1));
+    SensorManager_SetPortSampleFreqHz(port, pf);
+    if (pf > max_hz) {
+      max_hz = pf;
+    }
+  }
+  SensorManager_SetSamplingPaused(stress_test || max_hz == 0);
 }
 
 static bool function_manager_telemetry_provider(mesh_telemetry_port_entry_t *out_entries,
@@ -465,6 +509,7 @@ system_err_t FunctionManager_Init(DataManager_t *data) {
   }
   SensorManager_SetSampleCallback(sensor_sample_to_mesh_cb, NULL);
   MeshManager_RegisterModeChangeCallback(mesh_mode_changed_cb, NULL);
+  StorageManager_SetReplayHandlers(sd_node_link_online_cb, sd_node_replay_send_cb, NULL);
   s_init_stage = STAGE_TELEMETRY_PROVIDER_SET;
 
   // Stage 10: Internet Manager (Boot default: MESH mode)

@@ -37,6 +37,10 @@ void SensorManager_SetSampleCallback(sensor_manager_sample_cb_t cb,
                                      void *context);
 void SensorManager_SetSampleFreqHz(uint16_t freq_hz);
 uint16_t SensorManager_GetSampleFreqHz(void);
+void SensorManager_SetPortSampleFreqHz(PortId_t port, uint16_t freq_hz);
+uint16_t SensorManager_GetPortSampleFreqHz(PortId_t port);
+void SensorManager_SetPortReadFreqHz(PortId_t port, float freq_hz);
+float SensorManager_GetPortReadFreqHz(PortId_t port);
 void SensorManager_SetSamplingPaused(bool paused);
 bool SensorManager_IsSamplingPaused(void);
 

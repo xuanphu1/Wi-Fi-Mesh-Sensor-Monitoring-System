@@ -85,6 +85,9 @@ static void *s_bus_context;
 static sensor_manager_sample_cb_t s_sample_cb;
 static void *s_sample_cb_context;
 static volatile uint16_t s_sample_freq_hz = 1;
+static volatile uint16_t s_port_sample_freq_hz[NUM_PORTS] = {1, 1, 1};
+/* Software-configurable per-port read rate in Hz (< 0.0f means use driver datasheet default). */
+static volatile float s_port_read_freq_hz[NUM_PORTS] = {-1.0f, -1.0f, -1.0f};
 static volatile bool s_sampling_paused = false;
 
 void SensorManager_SetSampleCallback(sensor_manager_sample_cb_t cb,
@@ -94,13 +97,75 @@ void SensorManager_SetSampleCallback(sensor_manager_sample_cb_t cb,
 }
 
 void SensorManager_SetSampleFreqHz(uint16_t freq_hz) {
-  if (freq_hz > 1000U) {
-    freq_hz = 1000U;
+  if (freq_hz > 10000U) {
+    freq_hz = 10000U;
   }
   s_sample_freq_hz = freq_hz;
+  for (size_t i = 0; i < NUM_PORTS; i++) {
+    s_port_sample_freq_hz[i] = freq_hz;
+  }
 }
 
 uint16_t SensorManager_GetSampleFreqHz(void) { return s_sample_freq_hz; }
+
+void SensorManager_SetPortSampleFreqHz(PortId_t port, uint16_t freq_hz) {
+  if (port < PORT_1 || port >= NUM_PORTS) {
+    return;
+  }
+  if (freq_hz > 10000U) {
+    freq_hz = 10000U;
+  }
+  s_port_sample_freq_hz[port] = freq_hz;
+  uint16_t max_hz = 0;
+  for (size_t i = 0; i < NUM_PORTS; i++) {
+    if (s_port_sample_freq_hz[i] > max_hz) {
+      max_hz = s_port_sample_freq_hz[i];
+    }
+  }
+  s_sample_freq_hz = max_hz;
+}
+
+uint16_t SensorManager_GetPortSampleFreqHz(PortId_t port) {
+  if (port < PORT_1 || port >= NUM_PORTS) {
+    return 0;
+  }
+  return s_port_sample_freq_hz[port];
+}
+
+void SensorManager_SetPortReadFreqHz(PortId_t port, float freq_hz) {
+  if (port < PORT_1 || port >= NUM_PORTS) {
+    return;
+  }
+  if (freq_hz < 0.0f) {
+    /* Negative value restores datasheet default */
+    s_port_read_freq_hz[port] = -1.0f;
+    return;
+  }
+  if (freq_hz > 1000.0f) {
+    freq_hz = 1000.0f;
+  }
+  s_port_read_freq_hz[port] = freq_hz;
+}
+
+float SensorManager_GetPortReadFreqHz(PortId_t port) {
+  if (port < PORT_1 || port >= NUM_PORTS) {
+    return 0.0f;
+  }
+  float cfg = s_port_read_freq_hz[port];
+  if (cfg >= 0.0f) {
+    return cfg;
+  }
+  if (s_data != NULL) {
+    SensorType_t type = s_data->selectedSensor[port];
+    if (type != SENSOR_NONE) {
+      sensor_driver_t *driver = sensor_registry_get_driver_mutable(type);
+      if (driver != NULL && driver->read_freq_hz > 0.0f) {
+        return driver->read_freq_hz;
+      }
+    }
+  }
+  return 1.0f;
+}
 
 void SensorManager_SetSamplingPaused(bool paused) {
   s_sampling_paused = paused;
@@ -287,14 +352,21 @@ static void sensor_sample_task(void *parameter) {
 
       any_assigned = true;
 
-      /* Always honor the hardware datasheet read_freq_hz declared in SensorRegistry.c
-       * so slow sensors are never over-polled regardless of node TX send rate. */
+      uint16_t port_req_hz = s_port_sample_freq_hz[port];
+      float sw_read_hz = s_port_read_freq_hz[port];
+      if (port_req_hz == 0U || (sw_read_hz >= 0.0f && sw_read_hz < 0.01f)) {
+        next_port_read_us[port] = 0;
+        continue;
+      }
+
+      /* Default to driver datasheet read_freq_hz until software configures a custom rate. */
       sensor_driver_t *driver = sensor_registry_get_driver_mutable(type);
       float hw_hz = (driver != NULL && driver->read_freq_hz > 0.0f)
                         ? driver->read_freq_hz
                         : 1.0f;
+      float eff_hz = (sw_read_hz > 0.0f) ? sw_read_hz : hw_hz;
       int64_t port_period_us =
-          (hw_hz > 0.01f) ? (int64_t)(1000000.0 / (double)hw_hz) : 1000000LL;
+          (eff_hz > 0.01f) ? (int64_t)(1000000.0 / (double)eff_hz) : 1000000LL;
 
       if (next_port_read_us[port] > 0 && now_us < next_port_read_us[port]) {
         if (next_port_read_us[port] < earliest_due_us) {

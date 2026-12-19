@@ -29,9 +29,11 @@
 
 /* Unified MSBIN binary framing (coexists cleanly with control JSON '\n' lines):
  *   0xAA 0x55 <payload_len:u16_le> <ver:u8> <payload...> <crc16_ccitt:u16_le>
- *   ver = 1: High-rate / Stress-test burst (i16 samples)
- *   ver = 2: Normal Sensor Telemetry (seq, level, mac, epoch, ver, battery, err[], ports[])
+ *   ver = 1: Legacy High-rate / Stress-test burst (i16 samples)
+ *   ver = 2: Legacy Normal Sensor Telemetry (all ports + status combined)
  *   ver = 3: Root Coordinator Status (mac, ver, channel, uptime, queue/frame stats, heap, err[])
+ *   ver = 4: Unified Per-Port Sensor Data (1..10000 Hz; float32 multi-field OR int16 high-rate batch)
+ *   ver = 5: Node Status & Health (0.5..1 Hz + event-driven: bat, charging, rails, rssi, heap, err[])
  */
 #define MESH_BIN_SYNC0 0xAAU
 #define MESH_BIN_SYNC1 0x55U
@@ -39,16 +41,32 @@
 #define MESH_BIN_VER_BURST 1U
 #define MESH_BIN_VER_TELEMETRY 2U
 #define MESH_BIN_VER_ROOT_STATUS 3U
+#define MESH_BIN_VER_SENSOR 4U
+#define MESH_BIN_VER_NODE_STATUS 5U
 #define MESH_BIN_FLAG_STRESS 0x01U
 #define MESH_BIN_FLAG_WAVE_SINE 0x02U
+#define MESH_V4_FLAG_STRESS 0x01U
+#define MESH_V4_FLAG_WAVE_SINE 0x02U
+#define MESH_V4_FLAG_FMT_FLOAT32 0x04U
+#define MESH_V4_FLAG_RTC_VALID 0x08U
+#define MESH_V4_FLAG_REPLAY 0x10U
+#define MESH_V5_FLAG_CHARGING 0x01U
+#define MESH_V5_FLAG_RTC_VALID 0x02U
+#define MESH_V5_FLAG_RAIL_5V 0x04U
+#define MESH_V5_FLAG_RAIL_3V3 0x08U
+#define MESH_V5_FLAG_EVENT 0x10U
+#define MESH_V5_FLAG_REPLAY 0x20U
 #define MESH_BIN_MIN_PAYLOAD_LEN 24U
 #define MESH_BIN_PAYLOAD_HDR_LEN 30U
 #define MESH_BIN_V2_HDR_LEN 24U
 #define MESH_BIN_V3_HDR_LEN 38U
+#define MESH_BIN_V4_HDR_LEN 32U
+#define MESH_BIN_V5_HDR_LEN 28U
 #define MESH_BIN_FRAME_OVERHEAD 36U /* v1: 2 sync + 2 len + 30 hdr + 2 crc16 */
+#define MESH_BIN_V4_FRAME_OVERHEAD 38U /* v4: 2 sync + 2 len + 32 hdr + 2 crc16 */
 #define MESH_BIN_MIN_FRAME_LEN (MESH_BIN_MIN_PAYLOAD_LEN + 6U)
 #define MESH_BIN_MAX_PAYLOAD_LEN \
-  (MESH_BIN_PAYLOAD_HDR_LEN + MESH_HIGHRATE_MAX_BATCH_SAMPLES * 2U)
+  (MESH_BIN_V4_HDR_LEN + MESH_HIGHRATE_MAX_BATCH_SAMPLES * 2U)
 
 /*
  * Real oscilloscope test waveforms: fixed 1000 samples per full cycle across ALL freq_hz.
@@ -71,6 +89,8 @@ typedef struct {
   uint16_t peak;
   uint16_t count;
   uint8_t port;
+  uint8_t sensor_type;
+  uint8_t field_count;
   bool stress_test;
   mesh_stress_wave_t wave_type;
   mesh_highrate_encoding_t encoding;
@@ -82,6 +102,8 @@ typedef struct {
   uint8_t flags;
   uint8_t mesh_level;
   uint8_t port;
+  uint8_t sensor_type;
+  uint8_t field_count;
   uint8_t mac_raw[6];
   char mac_str[18];
   uint16_t rate_hz;
@@ -106,6 +128,9 @@ esp_err_t mesh_highrate_configure(uint16_t freq_hz, bool stress_test,
 esp_err_t mesh_highrate_configure_wave(uint16_t freq_hz,
                                        mesh_stress_wave_t wave,
                                        mesh_highrate_encoding_t encoding);
+esp_err_t mesh_highrate_set_port_freq_hz(uint8_t port, uint16_t freq_hz);
+esp_err_t mesh_highrate_set_all_port_freqs(const uint16_t freqs[3]);
+uint16_t mesh_highrate_get_port_freq_hz(uint8_t port);
 uint16_t mesh_highrate_get_freq_hz(void);
 bool mesh_highrate_is_stress_test(void);
 mesh_stress_wave_t mesh_highrate_get_stress_wave(void);
@@ -117,6 +142,7 @@ mesh_highrate_encoding_t mesh_highrate_get_encoding(void);
 void mesh_highrate_set_sample_source(mesh_highrate_sample_fn fn, void *context);
 void mesh_highrate_set_mode_change_cb(mesh_mode_change_cb_t cb, void *context);
 void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid);
+void mesh_highrate_update_cached_sensor_type(uint8_t port, uint8_t sensor_type);
 void mesh_highrate_set_sensor_port(uint8_t port);
 uint8_t mesh_highrate_get_sensor_port(void);
 

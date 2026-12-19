@@ -100,6 +100,8 @@ function NodeDetail() {
   const [activeTab, setActiveTab] = useState("sensors");
   const [sensorHistories, setSensorHistories] = useState({});
   const [nodeFreqDraft, setNodeFreqDraft] = useState("1");
+  const [portReadDrafts, setPortReadDrafts] = useState({});
+  const [portSendDrafts, setPortSendDrafts] = useState({});
   const [lastActionStatus, setLastActionStatus] = useState(null);
   const [pendingConfirm, setPendingConfirm] = useState(null);
 
@@ -151,21 +153,100 @@ function NodeDetail() {
 
   const hardwareSensorRates = useMemo(() => {
     if (!node || !Array.isArray(node.ports)) return [];
+    const remotePortSend = Array.isArray(remoteNodeFreq?.port_freqs) ? remoteNodeFreq.port_freqs : null;
+    const remotePortRead = Array.isArray(remoteNodeFreq?.port_read_freqs) ? remoteNodeFreq.port_read_freqs : null;
     return node.ports
       .map((p) => {
         const portNum = Number(p.wirePort);
         const cat = catalogByType.get(Number(p.sensorType));
-        const hwHz = Number.isFinite(Number(cat?.read_freq_hz)) ? Number(cat.read_freq_hz) : 1.0;
+        const datasheetHz = Number.isFinite(Number(cat?.read_freq_hz)) ? Number(cat.read_freq_hz) : 1.0;
+        const activeReadHz =
+          remotePortRead && Number.isFinite(Number(remotePortRead[portNum - 1]))
+            ? Number(remotePortRead[portNum - 1])
+            : datasheetHz;
+        const activeSendHz =
+          remotePortSend && Number.isFinite(Number(remotePortSend[portNum - 1]))
+            ? Number(remotePortSend[portNum - 1])
+            : (Number.isFinite(Number(p.rateHz)) && Number(p.rateHz) > 0 ? Number(p.rateHz) : activeNodeFreqHz);
         return {
           port: portNum,
           sensorType: Number(p.sensorType),
           sensorName: p.sensorName || cat?.display_name || `Sensor #${p.sensorType}`,
-          hwHz,
+          hwHz: datasheetHz,
+          activeReadHz,
+          activeSendHz,
         };
       })
       .filter((r) => Number.isFinite(r.port) && r.port >= 1)
       .sort((a, b) => a.port - b.port);
-  }, [node, catalogByType]);
+  }, [node, catalogByType, remoteNodeFreq, activeNodeFreqHz]);
+
+  // Seed per-port input drafts from datasheet / live node status without overwriting user edits
+  useEffect(() => {
+    if (hardwareSensorRates.length === 0) return;
+    setPortReadDrafts((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      hardwareSensorRates.forEach((row) => {
+        if (next[row.port] === undefined) {
+          next[row.port] = String(row.activeReadHz);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    setPortSendDrafts((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      hardwareSensorRates.forEach((row) => {
+        if (next[row.port] === undefined) {
+          next[row.port] = String(row.activeSendHz);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [hardwareSensorRates]);
+
+  const handleApplyPortConfig = (portNum, rawReadVal, rawSendVal) => {
+    if (!nodeKey) return;
+    const readHz = Number(rawReadVal);
+    const sendHz = Math.round(Number(rawSendVal));
+    if (!Number.isFinite(readHz) || readHz < 0 || readHz > 1000) {
+      setLastActionStatus({
+        time: new Date().toLocaleTimeString([], { hour12: false }),
+        text: `Port ${portNum}: Tần số đọc không hợp lệ (0 – 1000 Hz)`,
+        payload: { target: nodeKey, port: portNum, read_freq_hz: rawReadVal },
+      });
+      return;
+    }
+    if (!Number.isFinite(sendHz) || sendHz < 0 || sendHz > 10000) {
+      setLastActionStatus({
+        time: new Date().toLocaleTimeString([], { hour12: false }),
+        text: `Port ${portNum}: Tần số gửi không hợp lệ (0 – 10000 Hz)`,
+        payload: { target: nodeKey, port: portNum, freq_hz: rawSendVal },
+      });
+      return;
+    }
+    const cleanRead = Number(readHz.toFixed(2));
+    setPortReadDrafts((prev) => ({ ...prev, [portNum]: String(cleanRead) }));
+    setPortSendDrafts((prev) => ({ ...prev, [portNum]: String(sendHz) }));
+    const payload = {
+      type: "set_mode",
+      target: nodeKey,
+      port: portNum,
+      read_freq_hz: cleanRead,
+      freq_hz: sendHz,
+      stress_test: false,
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    sendMessage(payload);
+    setLastActionStatus({
+      time: new Date().toLocaleTimeString([], { hour12: false }),
+      text: `Port ${portNum} (${nodeKey}): Đọc ${cleanRead} Hz · Gửi ${sendHz} Hz`,
+      payload,
+    });
+  };
 
   const handleQueryNodeFreq = () => {
     if (!nodeKey) return;
@@ -696,35 +777,27 @@ function NodeDetail() {
                 </>
               )}
 
-              {/* TAB 2: SAMPLING CONFIG (SINGLE NODE TELEMETRY SEND RATE) */}
+              {/* TAB 2: SAMPLING CONFIG (NODE & PER-PORT READ/SEND RATES) */}
               {activeTab === "sampling" && (
                 <>
                   <Box sx={panelSx}>
                     <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
-                      <Box>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                          <Typography component="h3" sx={sectionTitleSx}>
-                            {tr("Node Telemetry Send Frequency", "Tần số gửi dữ liệu của Node")}
-                          </Typography>
-                          <Box
-                            component="span"
-                            sx={statusBadgeSx(
-                              activeNodeFreqHz === 0 ? "warning" : activeNodeFreqHz > 10 ? "info" : "success"
-                            )}
-                          >
-                            {activeNodeFreqHz === 0
-                              ? tr("Stopped · 0 Hz", "Đã dừng · 0 Hz")
-                              : activeNodeFreqHz <= 10
-                                ? `${activeNodeFreqHz} Hz · Direct MSBIN v2`
-                                : `${activeNodeFreqHz} Hz · Batch MSBIN v1`}
-                          </Box>
-                        </Box>
-                        <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.5 }}>
-                          {tr(
-                            "Controls how fast this node transmits telemetry packets to the server. Physical sensor polling stays locked to each driver's datasheet rate.",
-                            "Điều chỉnh tốc độ gửi gói tin từ Node lên Server. Tốc độ đọc phần cứng từng cảm biến vẫn giữ theo đúng datasheet trong driver."
-                          )}
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography component="h3" sx={sectionTitleSx}>
+                          {tr("Node Telemetry Send Frequency", "Tần số gửi dữ liệu của Node")}
                         </Typography>
+                        <Box
+                          component="span"
+                          sx={statusBadgeSx(
+                            activeNodeFreqHz === 0 ? "warning" : activeNodeFreqHz > 10 ? "info" : "success"
+                          )}
+                        >
+                          {activeNodeFreqHz === 0
+                            ? tr("Stopped · 0 Hz", "Đã dừng · 0 Hz")
+                            : activeNodeFreqHz <= 10
+                              ? `${activeNodeFreqHz} Hz · Direct MSBIN v4`
+                              : `${activeNodeFreqHz} Hz · Batch MSBIN v4`}
+                        </Box>
                       </Box>
                       <Button
                         size="small"
@@ -736,53 +809,7 @@ function NodeDetail() {
                       </Button>
                     </Box>
 
-                    <Box sx={{ ...wellSx, display: "flex", flexDirection: "column", gap: 2 }}>
-                      {/* Quick Presets */}
-                      <Box>
-                        <Typography sx={{ ...labelCapsSx, mb: 0.75 }}>
-                          {tr("Quick Presets", "Mức tần số nhanh")}
-                        </Typography>
-                        <Box
-                          sx={{
-                            display: "grid",
-                            gridTemplateColumns: { xs: "repeat(3, 1fr)", sm: "repeat(6, 1fr)" },
-                            gap: 1,
-                          }}
-                        >
-                          {[0, 1, 2, 5, 10, 50].map((hz) => {
-                            const isSelected = activeNodeFreqHz === hz;
-                            return (
-                              <Button
-                                key={hz}
-                                size="small"
-                                onClick={() => handleApplyNodeFreq(hz)}
-                                sx={{
-                                  minWidth: 0,
-                                  py: 0.85,
-                                  fontSize: "0.8125rem",
-                                  fontWeight: isSelected ? 600 : 500,
-                                  borderRadius: "8px",
-                                  textTransform: "none",
-                                  ...monoSx,
-                                  backgroundColor: isSelected ? TOKENS.accentSubtle : TOKENS.bgBase,
-                                  color: isSelected ? TOKENS.accent : TOKENS.textSecondary,
-                                  border: `1px solid ${isSelected ? TOKENS.accentBorder : TOKENS.borderDefault}`,
-                                  "&:hover": {
-                                    backgroundColor: isSelected ? TOKENS.accentSubtle : TOKENS.bgElevated,
-                                    color: TOKENS.textPrimary,
-                                    borderColor: TOKENS.accentBorder,
-                                  },
-                                }}
-                              >
-                                {hz === 0 ? "0 (Stop)" : `${hz} Hz`}
-                              </Button>
-                            );
-                          })}
-                        </Box>
-                      </Box>
-
-                      <Divider sx={{ my: 0, borderColor: TOKENS.borderSubtle }} />
-
+                    <Box sx={{ ...wellSx, display: "flex", flexDirection: "column", gap: 1.5 }}>
                       {/* Custom Frequency Input */}
                       <Box>
                         <Typography sx={{ ...labelCapsSx, mb: 0.75 }}>
@@ -819,48 +846,101 @@ function NodeDetail() {
                     </Box>
                   </Box>
 
-                  {/* Read-only Hardware Driver Datasheet Rates */}
+                  {/* Software-Configurable Per-Port Sensor Read & Send Rates */}
                   <Box sx={panelSx}>
-                    <Typography component="h3" sx={{ ...sectionTitleSx, mb: 0.5 }}>
-                      {tr("Hardware Sensor Read Rates (Driver Datasheet)", "Tần số đọc phần cứng cảm biến (Datasheet Driver)")}
-                    </Typography>
-                    <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mb: 1.5 }}>
-                      {tr(
-                        "Fixed per sensor driver in firmware SensorRegistry to protect hardware timing and prevent I2C/UART contention.",
-                        "Cố định theo từng driver trong SensorRegistry của firmware để đảm bảo timing phần cứng và tránh nghẽn bus I2C/UART."
-                      )}
+                    <Typography component="h3" sx={{ ...sectionTitleSx, mb: 1.5 }}>
+                      {tr("Per-Port Sensor Read & Send Frequency", "Cấu hình tần số đọc & gửi theo từng Port")}
                     </Typography>
 
                     {hardwareSensorRates.length === 0 ? (
                       <Box sx={{ ...wellSx, py: 2.5, textAlign: "center" }}>
                         <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary }}>
-                          No sensor ports currently reported by this node.
+                          {tr("No sensor ports currently reported by this node.", "Chưa có cổng cảm biến nào được báo từ Node này.")}
                         </Typography>
                       </Box>
                     ) : (
                       <Grid container spacing={1.5}>
-                        {hardwareSensorRates.map((row) => (
-                          <Grid key={`hw-rate-${row.port}`} item xs={12} sm={6}>
-                            <Box sx={{ ...wellSx, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-                              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                <Box component="span" sx={statusBadgeSx("info")}>
-                                  Port {row.port}
+                        {hardwareSensorRates.map((row) => {
+                          const readDraft = portReadDrafts[row.port] ?? String(row.activeReadHz);
+                          const sendDraft = portSendDrafts[row.port] ?? String(row.activeSendHz);
+                          return (
+                            <Grid key={`hw-rate-${row.port}`} item xs={12} md={6}>
+                              <Box sx={{ ...wellSx, display: "flex", flexDirection: "column", gap: 1.25 }}>
+                                <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}>
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                    <Box component="span" sx={statusBadgeSx("info")}>
+                                      Port {row.port}
+                                    </Box>
+                                    <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.textPrimary }}>
+                                      {row.sensorName}
+                                    </Typography>
+                                  </Box>
+                                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, ...monoSx }}>
+                                    {tr("Default", "Mặc định")}: {row.hwHz} Hz
+                                  </Typography>
                                 </Box>
-                                <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.textPrimary }}>
-                                  {row.sensorName}
-                                </Typography>
+
+                                <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
+                                  <Box>
+                                    <Typography sx={{ ...labelCapsSx, mb: 0.5 }}>
+                                      {tr("Read Rate (Hz)", "Tần số đọc (Hz)")}
+                                    </Typography>
+                                    <TextField
+                                      size="small"
+                                      fullWidth
+                                      type="number"
+                                      value={readDraft}
+                                      onChange={(e) =>
+                                        setPortReadDrafts((prev) => ({ ...prev, [row.port]: e.target.value }))
+                                      }
+                                      inputProps={{ min: 0, max: 1000, step: 0.1 }}
+                                      sx={{
+                                        ...filterInputSx,
+                                        "& .MuiInputBase-input": { ...monoSx, py: 0.65 },
+                                      }}
+                                    />
+                                  </Box>
+                                  <Box>
+                                    <Typography sx={{ ...labelCapsSx, mb: 0.5 }}>
+                                      {tr("Send Rate (Hz)", "Tần số gửi (Hz)")}
+                                    </Typography>
+                                    <TextField
+                                      size="small"
+                                      fullWidth
+                                      type="number"
+                                      value={sendDraft}
+                                      onChange={(e) =>
+                                        setPortSendDrafts((prev) => ({ ...prev, [row.port]: e.target.value }))
+                                      }
+                                      inputProps={{ min: 0, max: 10000, step: 1 }}
+                                      sx={{
+                                        ...filterInputSx,
+                                        "& .MuiInputBase-input": { ...monoSx, py: 0.65 },
+                                      }}
+                                    />
+                                  </Box>
+                                </Box>
+
+                                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, pt: 0.25 }}>
+                                  <Button
+                                    size="small"
+                                    onClick={() => handleApplyPortConfig(row.port, row.hwHz, sendDraft)}
+                                    sx={{ ...secondaryBtnSx, fontSize: "0.75rem", py: 0.5, px: 1.25 }}
+                                  >
+                                    {tr("Reset Default", "Mặc định")} ({row.hwHz} Hz)
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    onClick={() => handleApplyPortConfig(row.port, readDraft, sendDraft)}
+                                    sx={{ ...primaryBtnSx, fontSize: "0.75rem", py: 0.5, px: 1.75 }}
+                                  >
+                                    {tr("Apply Port", "Áp dụng")} {row.port}
+                                  </Button>
+                                </Box>
                               </Box>
-                              <Box sx={{ textAlign: "right" }}>
-                                <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: TOKENS.accent, ...monoSx }}>
-                                  {row.hwHz} Hz
-                                </Typography>
-                                <Typography sx={{ fontSize: "0.7rem", color: TOKENS.textMuted, ...monoSx }}>
-                                  every {Math.round(1000 / row.hwHz)} ms
-                                </Typography>
-                              </Box>
-                            </Box>
-                          </Grid>
-                        ))}
+                            </Grid>
+                          );
+                        })}
                       </Grid>
                     )}
                   </Box>

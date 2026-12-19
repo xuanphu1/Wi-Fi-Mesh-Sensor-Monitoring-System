@@ -19,7 +19,7 @@ import {
 } from "assets/theme/surfaceStyles";
 
 const STACK_SPECS = [
-  { label: "Node / Root Firmware", value: "ESP-IDF · ESP-Mesh-Lite · MSBIN v1 Binary Telemetry (up to 10 kHz)" },
+  { label: "Node / Root Firmware", value: "ESP-IDF · ESP-Mesh-Lite · MSBIN v4/v5 Binary Telemetry (up to 10 kHz)" },
   { label: "Gateway Bridge", value: "ESP32 + ILI9341 240×320 Live Oscilloscope + 921600 bps UART Bridge" },
   { label: "Backend Telemetry Server", value: "Node.js WebSocket Hub + HTTP REST + SQLite Time-Series & OTA BLOB Store" },
   { label: "Web Operations Console", value: "React + MUI v5 Dark Industrial Console (v2.1)" },

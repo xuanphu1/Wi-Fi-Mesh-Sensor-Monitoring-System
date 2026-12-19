@@ -6,6 +6,7 @@
 #include "mesh_highrate.h"
 #include "mesh_network.h"
 #include "mesh_tcp_transport.h"
+#include "mesh_telemetry.h"
 #include "sdkconfig.h"
 #include <string.h>
 
@@ -236,6 +237,12 @@ bool MeshManager_IsConnected(void) {
   return s_manager.started && esp_mesh_lite_get_level() > 0;
 }
 
+bool MeshManager_IsTcpConnected(void) {
+  return s_manager.started &&
+         s_manager.transport.active_role == MESH_ROLE_NODE &&
+         s_manager.transport.node_socket >= 0;
+}
+
 bool MeshManager_IsRoot(void) {
   if (MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return true;
@@ -341,6 +348,15 @@ esp_err_t MeshManager_SendFrameToRoot(const char *json_str, size_t len) {
                                             (const uint8_t *)json_str, len);
 }
 
+int MeshManager_BuildSensorV4Frame(uint8_t *buffer, size_t capacity,
+                                   uint8_t port, SensorType_t sensor_type,
+                                   uint8_t field_count, const float *values,
+                                   uint16_t rate_hz, uint32_t sequence) {
+  return mesh_telemetry_build_sensor_v4_float(
+      buffer, capacity, port, (uint8_t)sensor_type, field_count, values,
+      rate_hz, sequence);
+}
+
 esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len) {
   if (json_str == NULL || len == 0) {
     return ESP_ERR_INVALID_ARG;
@@ -378,6 +394,24 @@ esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz) {
 
 uint16_t MeshManager_GetSendFreqHz(void) {
   return mesh_highrate_get_freq_hz();
+}
+
+esp_err_t MeshManager_SetPortSendFreqHz(uint8_t port, uint16_t freq_hz) {
+  if (!s_manager.started) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+  esp_err_t err = mesh_highrate_set_port_freq_hz(port, freq_hz);
+  if (err == ESP_OK) {
+    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+  }
+  return err;
+}
+
+uint16_t MeshManager_GetPortSendFreqHz(uint8_t port) {
+  return mesh_highrate_get_port_freq_hz(port);
 }
 
 esp_err_t MeshManager_SetStressTestEnabled(bool enabled) {
@@ -444,6 +478,11 @@ void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn,
 }
 
 void MeshManager_PushSensorSample(uint8_t port, float value, bool valid) {
+  mesh_highrate_update_cached_sensor(port, value, valid);
+}
+
+void MeshManager_PushSensorSampleTyped(uint8_t port, SensorType_t type, float value, bool valid) {
+  mesh_highrate_update_cached_sensor_type(port, (uint8_t)type);
   mesh_highrate_update_cached_sensor(port, value, valid);
 }
 

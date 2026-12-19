@@ -143,6 +143,13 @@ bool websocket_is_connected(void) {
   return s_ws_state != NULL && s_ws_state->connected;
 }
 
+bool websocket_send_binary_frame(const uint8_t *data, size_t len) {
+  if (data == NULL || len == 0) {
+    return false;
+  }
+  return ws_send_bin_locked(data, len, pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS)) >= 0;
+}
+
 uint32_t websocket_get_reconnect_count(void) {
   return s_ws_reconnect_count;
 }

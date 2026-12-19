@@ -237,6 +237,72 @@ void link_list_data_ingest_msbin_v2(const uint8_t *frame, size_t len) {
     xSemaphoreGive(s_mutex);
 }
 
+void link_list_data_ingest_msbin_v4(const uint8_t *frame, size_t len) {
+    if (frame == NULL || len < 38U || frame[0] != 0xAAU || frame[1] != 0x55U) {
+        return;
+    }
+    uint16_t payload_len = (uint16_t)frame[2] | ((uint16_t)frame[3] << 8);
+    if ((size_t)payload_len + 6U != len || payload_len < 32U) {
+        return;
+    }
+    const uint8_t *p = frame + 4;
+    if (p[0] != 4U || (p[1] & 0x01U) != 0U) {
+        return; /* Ignore non-v4 or synthetic stress-test frames */
+    }
+
+    uint8_t port_id = p[3];
+    uint8_t sensor_type = p[10];
+    if (port_id == 0U || port_id > LINK_LIST_NODE_PORT_MAX) {
+        return;
+    }
+
+    char node_id[LINK_LIST_NODE_ID_MAX];
+    snprintf(node_id, sizeof(node_id), "%02X:%02X:%02X:%02X:%02X:%02X",
+             p[4], p[5], p[6], p[7], p[8], p[9]);
+
+    ensure_init();
+    if (s_mutex == NULL ||
+        xSemaphoreTake(s_mutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+        return;
+    }
+
+    link_node_t *node = find_node_locked(node_id);
+    bool is_new_node = false;
+    if (node == NULL) {
+        node = alloc_node_locked();
+        is_new_node = (node != NULL);
+        if (node != NULL) {
+            snprintf(node->data.id, sizeof(node->data.id), "%s", node_id);
+        }
+    }
+    if (node != NULL) {
+        bool found_port = false;
+        for (uint8_t i = 0; i < node->data.sensor_count && i < LINK_LIST_NODE_PORT_MAX; i++) {
+            if (node->data.ports[i].port == (int)port_id) {
+                node->data.ports[i].type = (int)sensor_type;
+                fill_sensor_name((int)sensor_type, node->data.ports[i].name,
+                                 sizeof(node->data.ports[i].name));
+                found_port = true;
+                break;
+            }
+        }
+        if (!found_port && node->data.sensor_count < LINK_LIST_NODE_PORT_MAX) {
+            uint8_t idx = node->data.sensor_count++;
+            node->data.ports[idx].port = (int)port_id;
+            node->data.ports[idx].type = (int)sensor_type;
+            fill_sensor_name((int)sensor_type, node->data.ports[idx].name,
+                             sizeof(node->data.ports[idx].name));
+        }
+        if (s_selected_id[0] == '\0') {
+            snprintf(s_selected_id, sizeof(s_selected_id), "%s", node_id);
+        }
+        if (is_new_node) {
+            s_version++;
+        }
+    }
+    xSemaphoreGive(s_mutex);
+}
+
 void link_list_data_ingest_uart_chunk(const uint8_t *data, size_t len) {
     enum { LINE_BUF_SZ = 1024 };
     static char s_line[LINE_BUF_SZ];

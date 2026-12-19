@@ -133,3 +133,24 @@ esp_err_t renameSD_Card(const char *oldname, const char *newname)
     printf("Renamed %s -> %s\n", oldpath, newpath);
     return ESP_OK;
 }
+
+esp_err_t getSD_CardSpaceKB(uint32_t *total_kb, uint32_t *free_kb)
+{
+    if (sdcard == NULL) return ESP_FAIL;
+    if (total_kb == NULL || free_kb == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint64_t total_bytes = 0;
+    uint64_t free_bytes = 0;
+    esp_err_t ret = esp_vfs_fat_info(MOUNT_POINT, &total_bytes, &free_bytes);
+    if (ret != ESP_OK)
+    {
+        return ret;
+    }
+
+    *total_kb = (uint32_t)(total_bytes / 1024ULL);
+    *free_kb = (uint32_t)(free_bytes / 1024ULL);
+    return ESP_OK;
+}

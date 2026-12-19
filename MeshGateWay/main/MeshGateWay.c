@@ -2,6 +2,7 @@
 #include "FOTAManager.h"
 #include "PowerManager.h"
 #include "SD_Card.h"
+#include "SdStorage.h"
 #include "ScreenManager.h"
 #include "SystemMonitor.h"
 #include "UartToNode.h"
@@ -71,6 +72,11 @@ void vApplicationIdleHook(void) {
   // Required when CONFIG_FREERTOS_USE_IDLE_HOOK=y
 }
 
+static bool gw_sd_replay_send_cb(const uint8_t *frame, size_t len, void *ctx) {
+  (void)ctx;
+  return websocket_send_binary_frame(frame, len);
+}
+
 void app_main(void) {
   power_manager_screen_set_state(true);
 
@@ -137,6 +143,10 @@ void app_main(void) {
 
   power_manager_battery_adc_init(&g_hw);
   system_monitor_start(&g_hw, &g_cpu, &g_lvgl, &g_metrics, &g_telemetry, 5, 0);
+
+  if (sd_ret == ESP_OK) {
+    sd_storage_start(&g_ws, gw_sd_replay_send_cb, NULL);
+  }
 
   wifi_init_sta();
 

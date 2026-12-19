@@ -50,6 +50,7 @@ bool MeshManager_SwitchRole(mesh_role_t role);
 
 bool MeshManager_IsStarted(void);
 bool MeshManager_IsConnected(void);
+bool MeshManager_IsTcpConnected(void);
 bool MeshManager_IsRoot(void);
 mesh_role_t MeshManager_GetRole(void);
 uint8_t MeshManager_GetConnectedNodeCount(void);
@@ -111,6 +112,10 @@ bool MeshManager_IsTelemetryPaused(void);
  * @return ESP_OK on success.
  */
 esp_err_t MeshManager_SendFrameToRoot(const char *json_str, size_t len);
+int MeshManager_BuildSensorV4Frame(uint8_t *buffer, size_t capacity,
+                                   uint8_t port, SensorType_t sensor_type,
+                                   uint8_t field_count, const float *values,
+                                   uint16_t rate_hz, uint32_t sequence);
 
 /** Broadcast an arbitrary JSON control command from Root to all connected Nodes. */
 esp_err_t MeshManager_BroadcastCommand(const char *json_str, size_t len);
@@ -128,6 +133,8 @@ typedef enum {
 /** Unified Node send frequency control (0=stop, 1..10=direct, 11..10000=auto-batch). */
 esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz);
 uint16_t MeshManager_GetSendFreqHz(void);
+esp_err_t MeshManager_SetPortSendFreqHz(uint8_t port, uint16_t freq_hz);
+uint16_t MeshManager_GetPortSendFreqHz(uint8_t port);
 esp_err_t MeshManager_SetStressTestEnabled(bool enabled);
 bool MeshManager_IsStressTestEnabled(void);
 esp_err_t MeshManager_SetStressWave(mesh_stress_wave_t wave);
@@ -138,6 +145,7 @@ esp_err_t MeshManager_SetBatchEncoding(mesh_highrate_encoding_t encoding);
 mesh_highrate_encoding_t MeshManager_GetBatchEncoding(void);
 void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn, void *context);
 void MeshManager_PushSensorSample(uint8_t port, float value, bool valid);
+void MeshManager_PushSensorSampleTyped(uint8_t port, SensorType_t type, float value, bool valid);
 void MeshManager_RegisterModeChangeCallback(mesh_mode_change_cb_t cb, void *context);
 
 #define MESH_ROOT_STRESS_MAX_NODES 8

@@ -415,7 +415,7 @@ bool stress_monitor_ingest_binary_frame(const uint8_t *frame, size_t len) {
   }
   uint16_t payload_len = sm_read_u16_le(frame + 2);
   if ((size_t)payload_len + 6U != len || payload_len < 30U ||
-      payload_len > 830U) {
+      payload_len > 832U) {
     return false;
   }
   uint16_t rx_crc = sm_read_u16_le(frame + 4 + payload_len);
@@ -428,20 +428,49 @@ bool stress_monitor_ingest_binary_frame(const uint8_t *frame, size_t len) {
   uint8_t ver = p[0];
   uint8_t flags = p[1];
   uint8_t level = p[2];
-  if (ver != 1U) {
+  uint16_t rate_hz = 0;
+  uint16_t peak = 0;
+  uint16_t cnt = 0;
+  uint32_t seq = 0;
+  const uint8_t *s_ptr = NULL;
+
+  if (ver == 1U) {
+    rate_hz = sm_read_u16_le(p + 10);
+    peak = sm_read_u16_le(p + 14);
+    cnt = sm_read_u16_le(p + 16);
+    seq = sm_read_u32_le(p + 18);
+    if ((size_t)cnt * 2U + 30U != (size_t)payload_len || cnt == 0 || cnt > 400U) {
+      return false;
+    }
+    s_ptr = p + 30;
+  } else if (ver == 4U) {
+    if (payload_len < 32U) {
+      return false;
+    }
+    uint8_t field_count = p[11];
+    rate_hz = sm_read_u16_le(p + 12);
+    cnt = sm_read_u16_le(p + 16);
+    seq = sm_read_u32_le(p + 18);
+    peak = sm_read_u16_le(p + 30);
+    bool is_float32 = (flags & 0x04U) != 0U;
+    size_t elem_size = is_float32 ? 4U : 2U;
+    if (cnt == 0 || cnt > 400U || field_count == 0 || field_count > 5U ||
+        32U + (size_t)cnt * (size_t)field_count * elem_size != (size_t)payload_len) {
+      return false;
+    }
+    if (is_float32) {
+      /* Normal 1..10 Hz float32 sensor frame — valid, not a high-rate stress stream */
+      return true;
+    }
+    s_ptr = p + 32;
+  } else {
     return false;
   }
-  uint16_t rate_hz = sm_read_u16_le(p + 10);
-  uint16_t peak = sm_read_u16_le(p + 14);
-  uint16_t cnt = sm_read_u16_le(p + 16);
-  uint32_t seq = sm_read_u32_le(p + 18);
 
-  if ((size_t)cnt * 2U + 30U != (size_t)payload_len || cnt == 0 || cnt > 400U) {
-    return false;
+  /* Valid high-rate binary frame — mark link active so SystemMonitor avoids xKernelLock stalls */
+  if (rate_hz > 10U || (flags & 0x01U) != 0U) {
+    s_last_highrate_us = esp_timer_get_time();
   }
-
-  /* Valid binary frame — mark high-rate link active so SystemMonitor avoids xKernelLock stalls */
-  s_last_highrate_us = esp_timer_get_time();
 
   /* Only track on Stress Monitor UI if stress flag is set */
   if ((flags & 0x01U) == 0) {
@@ -454,7 +483,6 @@ bool stress_monitor_ingest_binary_frame(const uint8_t *frame, size_t len) {
 
   /* Static scratch buffer (called only from single uart_to_node task) */
   static int16_t s_bin_samples[400];
-  const uint8_t *s_ptr = p + 30;
   for (uint16_t i = 0; i < cnt; i++) {
     s_bin_samples[i] = (int16_t)sm_read_u16_le(s_ptr + i * 2U);
   }

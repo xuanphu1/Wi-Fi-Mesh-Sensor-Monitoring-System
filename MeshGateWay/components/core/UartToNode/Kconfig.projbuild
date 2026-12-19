@@ -11,7 +11,7 @@ menu "UART to Node"
 
     config UART_TO_NODE_BAUDRATE
         int "UART baudrate"
-        range 1200 2000000
+        range 1200 5000000
         default 921600
 
     config UART_TO_NODE_TX_PIN
