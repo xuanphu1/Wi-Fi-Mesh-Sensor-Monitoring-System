@@ -161,6 +161,47 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           fields_json TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS GatewayConnectionEvents (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          gw_id TEXT NOT NULL,
+          mesh_id TEXT DEFAULT 'mesh-default',
+          mac TEXT DEFAULT '',
+          event_type TEXT NOT NULL,
+          start_time TEXT DEFAULT '',
+          end_time TEXT DEFAULT '',
+          duration_s INTEGER DEFAULT 0,
+          reason TEXT DEFAULT '',
+          buffered_frames INTEGER DEFAULT 0,
+          ws_reconnect_count INTEGER DEFAULT 0,
+          source_ip TEXT DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_gw_conn_events_time
+          ON GatewayConnectionEvents(gw_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS GatewayMetricsHistory (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          gw_id TEXT NOT NULL,
+          mesh_id TEXT DEFAULT 'mesh-default',
+          mac TEXT DEFAULT '',
+          wifi_ssid TEXT DEFAULT '',
+          wifi_rssi REAL DEFAULT NULL,
+          sta_ip TEXT DEFAULT '',
+          ws_reconnect_count INTEGER DEFAULT 0,
+          sd_ready INTEGER DEFAULT 0,
+          sd_used_pct REAL DEFAULT 0,
+          sd_replaying INTEGER DEFAULT 0,
+          outage_count INTEGER DEFAULT 0,
+          cpu_load_percent REAL DEFAULT NULL,
+          ram_used_percent REAL DEFAULT NULL,
+          battery_percent REAL DEFAULT NULL,
+          battery_voltage_v REAL DEFAULT NULL,
+          uptime_s INTEGER DEFAULT NULL,
+          server_time TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_gw_metrics_time
+          ON GatewayMetricsHistory(gw_id, server_time DESC);
       `);
 
       // Auto-migrate tables if created with older schema versions
@@ -192,6 +233,11 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
         if (!hasRootStatus && gwTableInfo.length > 0) {
           await database.run("ALTER TABLE Gateways ADD COLUMN root_status_json TEXT DEFAULT ''");
           console.log("[db] Auto-migrated: Added 'root_status_json' column to Gateways table");
+        }
+        const hasStatusJson = gwTableInfo.some((col) => col.name === "status_json");
+        if (!hasStatusJson && gwTableInfo.length > 0) {
+          await database.run("ALTER TABLE Gateways ADD COLUMN status_json TEXT DEFAULT ''");
+          console.log("[db] Auto-migrated: Added 'status_json' column to Gateways table");
         }
 
         // Migrate Data table for Multi-Gateway support (gw_id, mesh_id)
@@ -564,6 +610,9 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     return rows.length;
   }
 
+  const lastGatewayMetricsWriteMs = new Map();
+  const GW_METRICS_HISTORY_INTERVAL_MS = 30000;
+
   async function persistGatewayStatus(pkt, sourceIp, receivedAt = new Date()) {
     if (!pkt || pkt.type !== "gateway_status") return 0;
     const serverTime = receivedAt.toISOString();
@@ -573,6 +622,35 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     const gwName = String(pkt.name || pkt.gw_name || (gw_id === "gw-default" ? "Gateway 1 - Primary Station" : gw_id));
     const location = String(pkt.location || (gw_id === "gw-default" ? "Primary Zone" : ""));
     const staIp = String(pkt.sta_ip || sourceIp || "");
+
+    const toNum = (v) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : null);
+    const statusSnapshot = {
+      wifi_ssid: String(pkt.wifi_ssid || ""),
+      wifi_rssi: toNum(pkt.wifi_rssi),
+      sta_ip: staIp,
+      sta_gateway: String(pkt.sta_gateway || ""),
+      ws_connected: pkt.ws_connected !== undefined ? Boolean(pkt.ws_connected) : true,
+      ws_reconnect_count: toNum(pkt.ws_reconnect_count) ?? 0,
+      time_synced: pkt.time_synced !== undefined ? Boolean(pkt.time_synced) : null,
+      sd_ready: pkt.sd_ready !== undefined ? Boolean(pkt.sd_ready) : null,
+      sd_total_mb: toNum(pkt.sd_total_mb),
+      sd_free_mb: toNum(pkt.sd_free_mb),
+      sd_used_pct: toNum(pkt.sd_used_pct),
+      sd_replaying: pkt.sd_replaying !== undefined ? Boolean(pkt.sd_replaying) : false,
+      sd_replayed_frames: toNum(pkt.sd_replayed_frames) ?? 0,
+      outage_count: toNum(pkt.outage_count) ?? 0,
+      cpu_load_percent: toNum(pkt.cpu_load_percent),
+      ram_used_kb: toNum(pkt.ram_used_kb),
+      ram_used_percent: toNum(pkt.ram_used_percent),
+      battery_voltage_v: toNum(pkt.battery_voltage_v),
+      battery_percent: toNum(pkt.battery_percent),
+      power_source: String(pkt.power_source || "unknown"),
+      uptime_s: toNum(pkt.uptime_s),
+      rx_packet_count: toNum(pkt.rx_packet_count),
+      tx_packet_count: toNum(pkt.tx_packet_count),
+      firmware_ver: String(pkt.firmware_ver || ""),
+      last_seen: serverTime,
+    };
 
     try {
       await upsertGateway({
@@ -585,11 +663,139 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
         status: "online",
         last_seen: serverTime,
       });
+      const activeDb = await ensureConnected();
+      await activeDb.run(
+        `UPDATE Gateways SET status_json = ? WHERE gw_id = ?`,
+        [JSON.stringify(statusSnapshot), gw_id]
+      );
+
+      const nowMs = receivedAt.getTime();
+      const prevMs = lastGatewayMetricsWriteMs.get(gw_id) || 0;
+      if (nowMs - prevMs >= GW_METRICS_HISTORY_INTERVAL_MS) {
+        lastGatewayMetricsWriteMs.set(gw_id, nowMs);
+        await activeDb.run(
+          `INSERT INTO GatewayMetricsHistory
+            (gw_id, mesh_id, mac, wifi_ssid, wifi_rssi, sta_ip, ws_reconnect_count,
+             sd_ready, sd_used_pct, sd_replaying, outage_count,
+             cpu_load_percent, ram_used_percent, battery_percent, battery_voltage_v, uptime_s, server_time)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            gw_id,
+            mesh_id,
+            rootMac,
+            statusSnapshot.wifi_ssid,
+            statusSnapshot.wifi_rssi,
+            statusSnapshot.sta_ip,
+            statusSnapshot.ws_reconnect_count,
+            statusSnapshot.sd_ready ? 1 : 0,
+            statusSnapshot.sd_used_pct ?? 0,
+            statusSnapshot.sd_replaying ? 1 : 0,
+            statusSnapshot.outage_count,
+            statusSnapshot.cpu_load_percent,
+            statusSnapshot.ram_used_percent,
+            statusSnapshot.battery_percent,
+            statusSnapshot.battery_voltage_v,
+            statusSnapshot.uptime_s,
+            serverTime,
+          ]
+        );
+      }
       return 1;
     } catch (err) {
       console.error("[sqlite] persistGatewayStatus failed:", err.message);
       return 0;
     }
+  }
+
+  async function markGatewayOffline(gwId, offlineAt = new Date()) {
+    const id = String(gwId || "").trim();
+    if (!id) return 0;
+    try {
+      const activeDb = await ensureConnected();
+      await activeDb.run(
+        `UPDATE Gateways SET status = 'offline', last_seen = ? WHERE gw_id = ?`,
+        [offlineAt.toISOString(), id]
+      );
+      return 1;
+    } catch (err) {
+      console.error("[sqlite] markGatewayOffline failed:", err.message);
+      return 0;
+    }
+  }
+
+  async function recordGatewayConnectionEvent({
+    gw_id = "gw-default",
+    mesh_id = "mesh-default",
+    mac = "",
+    event_type = "outage",
+    start_time = "",
+    end_time = "",
+    duration_s = 0,
+    reason = "",
+    buffered_frames = 0,
+    ws_reconnect_count = 0,
+    source_ip = "",
+    created_at = new Date().toISOString(),
+  } = {}) {
+    try {
+      const activeDb = await ensureConnected();
+      await activeDb.run(
+        `INSERT INTO GatewayConnectionEvents
+          (gw_id, mesh_id, mac, event_type, start_time, end_time, duration_s,
+           reason, buffered_frames, ws_reconnect_count, source_ip, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          String(gw_id || "gw-default").trim(),
+          String(mesh_id || "mesh-default").trim(),
+          String(mac || "").trim(),
+          String(event_type || "outage").trim(),
+          String(start_time || ""),
+          String(end_time || ""),
+          Number.isFinite(Number(duration_s)) ? Math.max(0, Math.round(Number(duration_s))) : 0,
+          String(reason || ""),
+          Number.isFinite(Number(buffered_frames)) ? Math.max(0, Math.round(Number(buffered_frames))) : 0,
+          Number.isFinite(Number(ws_reconnect_count)) ? Math.max(0, Math.round(Number(ws_reconnect_count))) : 0,
+          String(source_ip || ""),
+          created_at,
+        ]
+      );
+      return 1;
+    } catch (err) {
+      console.error("[sqlite] recordGatewayConnectionEvent failed:", err.message);
+      return 0;
+    }
+  }
+
+  async function getGatewayConnectionEvents({ gw_id = "", limit = 100 } = {}) {
+    const activeDb = await ensureConnected();
+    const max = Math.max(1, Math.min(Number(limit) || 100, 1000));
+    const cleanGw = String(gw_id || "").trim();
+    if (cleanGw) {
+      return await activeDb.all(
+        `SELECT * FROM GatewayConnectionEvents WHERE gw_id = ? ORDER BY created_at DESC LIMIT ?`,
+        [cleanGw, max]
+      );
+    }
+    return await activeDb.all(
+      `SELECT * FROM GatewayConnectionEvents ORDER BY created_at DESC LIMIT ?`,
+      [max]
+    );
+  }
+
+  async function getGatewayMetricsHistory({ gw_id = "", limit = 200 } = {}) {
+    const activeDb = await ensureConnected();
+    const max = Math.max(1, Math.min(Number(limit) || 200, 2000));
+    const cleanGw = String(gw_id || "").trim();
+    if (cleanGw) {
+      return await activeDb.all(
+        `SELECT * FROM GatewayMetricsHistory WHERE gw_id = ? ORDER BY server_time DESC LIMIT ?`,
+        [cleanGw, max]
+      );
+    }
+    return await activeDb.all(
+      `SELECT * FROM GatewayMetricsHistory ORDER BY server_time DESC LIMIT ?`,
+      [max]
+    );
   }
 
   async function persistRootStatus(pkt, sourceIp, receivedAt = new Date()) {
@@ -678,6 +884,17 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
         gw.root_status = null;
       }
       delete gw.root_status_json;
+
+      if (gw.status_json) {
+        try {
+          gw.gateway_status = JSON.parse(gw.status_json);
+        } catch {
+          gw.gateway_status = null;
+        }
+      } else {
+        gw.gateway_status = null;
+      }
+      delete gw.status_json;
 
       const countRes = await activeDb.get(
         `SELECT COUNT(*) as cnt FROM (
@@ -1418,6 +1635,10 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     connect,
     persistMeshPacket,
     persistGatewayStatus,
+    markGatewayOffline,
+    recordGatewayConnectionEvent,
+    getGatewayConnectionEvents,
+    getGatewayMetricsHistory,
     persistRootStatus,
     persistHighRateBatch,
     flushHighRateBatches,

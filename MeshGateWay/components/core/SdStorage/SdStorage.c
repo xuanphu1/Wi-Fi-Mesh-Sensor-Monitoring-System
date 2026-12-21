@@ -55,6 +55,15 @@ static char s_outage_start_iso[24] = "";
 static int64_t s_outage_start_us = 0;
 static uint32_t s_outage_frames = 0;
 
+static gw_sd_outage_cb_t s_outage_cb = NULL;
+static void *s_outage_cb_ctx = NULL;
+static volatile uint32_t s_cached_total_kb = 0;
+static volatile uint32_t s_cached_free_kb = 0;
+static volatile uint8_t s_cached_used_pct = 0;
+static volatile bool s_replaying = false;
+static volatile uint32_t s_outage_count = 0;
+static volatile uint32_t s_replayed_frames = 0;
+
 static uint16_t gw_sd_crc16(const uint8_t *data, size_t len) {
   uint16_t crc = 0xFFFFU;
   for (size_t i = 0; i < len; i++) {
@@ -208,12 +217,25 @@ static bool find_oldest_hour_folder(char out_day[12], char out_hour[4],
   return true;
 }
 
+static void update_cached_sd_space(uint32_t total_kb, uint32_t free_kb) {
+  s_cached_total_kb = total_kb;
+  s_cached_free_kb = free_kb;
+  if (total_kb > 0U) {
+    uint32_t used_kb = (total_kb > free_kb) ? (total_kb - free_kb) : 0U;
+    uint32_t pct = (used_kb * 100U) / total_kb;
+    s_cached_used_pct = (pct > 100U) ? 100U : (uint8_t)pct;
+  } else {
+    s_cached_used_pct = 0U;
+  }
+}
+
 static void enforce_50pct_quota(void) {
   uint32_t total_kb = 0;
   uint32_t free_kb = 0;
   if (getSD_CardSpaceKB(&total_kb, &free_kb) != ESP_OK || total_kb == 0U) {
     return;
   }
+  update_cached_sd_space(total_kb, free_kb);
   uint32_t used_kb = (total_kb > free_kb) ? (total_kb - free_kb) : 0U;
   uint32_t high_kb = (total_kb * GW_SD_QUOTA_HIGH_PCT) / 100U;
   uint32_t low_kb = (total_kb * GW_SD_QUOTA_LOW_PCT) / 100U;
@@ -236,6 +258,7 @@ static void enforce_50pct_quota(void) {
     if (getSD_CardSpaceKB(&total_kb, &free_kb) != ESP_OK || total_kb == 0U) {
       break;
     }
+    update_cached_sd_space(total_kb, free_kb);
     used_kb = (total_kb > free_kb) ? (total_kb - free_kb) : 0U;
   }
 }
@@ -309,9 +332,15 @@ static void update_outage_tracker(bool ws_online, bool frame_offline) {
     char d[12], h[4], end_iso[24];
     get_now_day_hour_iso(d, h, end_iso);
     uint32_t dur_s = (uint32_t)((esp_timer_get_time() - s_outage_start_us) / 1000000LL);
-    record_outage_csv(s_outage_start_iso, end_iso, dur_s, "SERVER_DISCONNECTED", s_outage_frames);
+    uint32_t buffered = s_outage_frames;
+    s_outage_count++;
+    record_outage_csv(s_outage_start_iso, end_iso, dur_s, "SERVER_DISCONNECTED", buffered);
     ESP_LOGI(TAG, "Server outage ended (%s -> %s, %" PRIu32 "s, %" PRIu32 " frames buffered)",
-             s_outage_start_iso, end_iso, dur_s, s_outage_frames);
+             s_outage_start_iso, end_iso, dur_s, buffered);
+    if (s_outage_cb != NULL) {
+      s_outage_cb(s_outage_start_iso, end_iso, dur_s, "SERVER_DISCONNECTED",
+                  buffered, s_outage_cb_ctx);
+    }
     s_in_outage = false;
     s_outage_frames = 0;
   }
@@ -406,6 +435,7 @@ static bool load_replay_pos(char day[12], char hour[4], long *offset) {
 
 static void replay_step_one_frame(void) {
   if (s_replay_fn == NULL || s_ws_state == NULL || !s_ws_state->connected) {
+    s_replaying = false;
     return;
   }
   if (s_retry_fp != NULL) {
@@ -430,6 +460,7 @@ static void replay_step_one_frame(void) {
   if (!have_pos) {
     if (!find_oldest_hour_folder(rday, rhour, true, true)) {
       if (!find_oldest_hour_folder(rday, rhour, true, false)) {
+        s_replaying = false;
         return;
       }
     }
@@ -437,6 +468,7 @@ static void replay_step_one_frame(void) {
     snprintf(rpath, sizeof(rpath), MOUNT_POINT "/%.8s/%.2s/retry.msb", rday, rhour);
   }
 
+  s_replaying = true;
   bool is_active_retry = (strcmp(rday, s_cur_day) == 0 && strcmp(rhour, s_cur_hour) == 0);
   if (is_active_retry && s_retry_fp != NULL) {
     fflush(s_retry_fp);
@@ -446,11 +478,13 @@ static void replay_step_one_frame(void) {
 
   FILE *f = fopen(rpath, "rb");
   if (f == NULL) {
+    s_replaying = false;
     return;
   }
   if (offset > 0 && fseek(f, offset, SEEK_SET) != 0) {
     fclose(f);
     (void)unlink(GW_SD_REPLAY_POS_FILE);
+    s_replaying = false;
     return;
   }
 
@@ -477,6 +511,7 @@ static void replay_step_one_frame(void) {
   set_msbin_replay_flag(s_replay_buf, flen);
   if (s_replay_fn(s_replay_buf, flen, s_replay_ctx)) {
     save_replay_pos(rday, rhour, next_off);
+    s_replayed_frames++;
   }
 }
 
@@ -524,8 +559,10 @@ void sd_storage_start(dm_ws_t *ws_state, gw_sd_replay_send_fn replay_fn, void *r
   if (getSD_CardSpaceKB(&total_kb, &free_kb) != ESP_OK || total_kb == 0U) {
     ESP_LOGW(TAG, "SD card not mounted, Gateway SD storage disabled");
     s_ready = false;
+    update_cached_sd_space(0U, 0U);
     return;
   }
+  update_cached_sd_space(total_kb, free_kb);
   s_ws_state = ws_state;
   s_replay_fn = replay_fn;
   s_replay_ctx = replay_ctx;
@@ -541,6 +578,24 @@ void sd_storage_start(dm_ws_t *ws_state, gw_sd_replay_send_fn replay_fn, void *r
       s_ready = true;
     }
   }
+}
+
+void sd_storage_set_outage_cb(gw_sd_outage_cb_t cb, void *context) {
+  s_outage_cb = cb;
+  s_outage_cb_ctx = context;
+}
+
+void sd_storage_get_status(gw_sd_status_t *out) {
+  if (out == NULL) {
+    return;
+  }
+  out->mounted = s_ready;
+  out->total_kb = s_cached_total_kb;
+  out->free_kb = s_cached_free_kb;
+  out->used_pct = s_cached_used_pct;
+  out->replaying = s_replaying;
+  out->outage_count = s_outage_count;
+  out->replayed_frames = s_replayed_frames;
 }
 
 bool sd_storage_is_ready(void) { return s_ready; }

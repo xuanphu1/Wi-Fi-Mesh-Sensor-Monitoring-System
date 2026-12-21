@@ -6,6 +6,7 @@
 #include "ws_transport.h"
 #include "ws_time_sync.h"
 #include "ws_ota.h"
+#include "SdStorage.h"
 #include "WifiManager.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -171,10 +172,71 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
     cJSON_AddStringToObject(root, "firmware_ver", app_desc->version);
   }
 
+  /* Connection health, sync status & SD Store-and-Forward telemetry */
+  cJSON_AddBoolToObject(root, "ws_connected", 1);
+  cJSON_AddNumberToObject(root, "ws_reconnect_count",
+                          (double)websocket_get_reconnect_count());
+  cJSON_AddBoolToObject(root, "time_synced", websocket_is_time_synced() ? 1 : 0);
+
+  gw_sd_status_t sd_st = {0};
+  sd_storage_get_status(&sd_st);
+  cJSON_AddBoolToObject(root, "sd_ready", sd_st.mounted ? 1 : 0);
+  cJSON_AddNumberToObject(root, "sd_total_mb", (double)sd_st.total_kb / 1024.0);
+  cJSON_AddNumberToObject(root, "sd_free_mb", (double)sd_st.free_kb / 1024.0);
+  cJSON_AddNumberToObject(root, "sd_used_pct", (double)sd_st.used_pct);
+  cJSON_AddBoolToObject(root, "sd_replaying", sd_st.replaying ? 1 : 0);
+  cJSON_AddNumberToObject(root, "sd_replayed_frames", (double)sd_st.replayed_frames);
+  cJSON_AddNumberToObject(root, "outage_count", (double)sd_st.outage_count);
+
+  if (s_ws_telemetry != NULL) {
+    cJSON_AddNumberToObject(root, "rx_packet_count",
+                            (double)s_ws_telemetry->rx_packet_count);
+    cJSON_AddNumberToObject(root, "tx_packet_count",
+                            (double)s_ws_telemetry->tx_packet_count);
+  }
+
   char *json_str = cJSON_PrintUnformatted(root);
   cJSON_Delete(root);
   if (json_str != NULL) {
     ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(5000));
+    free(json_str);
+  }
+}
+
+void ws_send_gateway_outage_event(const char *start_iso, const char *end_iso,
+                                  uint32_t duration_s, const char *reason,
+                                  uint32_t buffered_frames) {
+  if (ws_internal_client == NULL ||
+      !esp_websocket_client_is_connected(ws_internal_client)) {
+    return;
+  }
+
+  char mac_buf[20] = "";
+  wifi_manager_get_mac_info(mac_buf, sizeof(mac_buf));
+  char gw_id_buf[20] = "";
+  ws_derive_gw_id_from_mac(mac_buf, gw_id_buf, sizeof(gw_id_buf));
+
+  cJSON *root = cJSON_CreateObject();
+  if (root == NULL) {
+    return;
+  }
+  cJSON_AddStringToObject(root, "type", "gateway_outage");
+  cJSON_AddStringToObject(root, "clientType", "esp32");
+  cJSON_AddStringToObject(root, "gw_id", gw_id_buf);
+  cJSON_AddStringToObject(root, "mesh_id", "mesh-default");
+  cJSON_AddStringToObject(root, "mac", mac_buf);
+  cJSON_AddStringToObject(root, "start_time", start_iso ? start_iso : "");
+  cJSON_AddStringToObject(root, "end_time", end_iso ? end_iso : "");
+  cJSON_AddNumberToObject(root, "duration_s", (double)duration_s);
+  cJSON_AddStringToObject(root, "reason", reason ? reason : "SERVER_DISCONNECTED");
+  cJSON_AddNumberToObject(root, "buffered_frames", (double)buffered_frames);
+  cJSON_AddNumberToObject(root, "ws_reconnect_count",
+                          (double)websocket_get_reconnect_count());
+
+  char *json_str = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (json_str != NULL) {
+    ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(3000));
     free(json_str);
   }
 }

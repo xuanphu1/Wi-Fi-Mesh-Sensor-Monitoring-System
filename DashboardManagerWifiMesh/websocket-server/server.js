@@ -1496,6 +1496,34 @@ app.get("/api/gateways", async (req, res) => {
   }
 });
 
+app.get("/api/gateways/events", async (req, res) => {
+  try {
+    if (typeof store.getGatewayConnectionEvents !== "function") {
+      return res.json({ events: [] });
+    }
+    const gw_id = String(req.query.gw_id || "").trim();
+    const limit = Number(req.query.limit || 100);
+    const events = await store.getGatewayConnectionEvents({ gw_id, limit });
+    res.json({ events });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/gateways/metrics", async (req, res) => {
+  try {
+    if (typeof store.getGatewayMetricsHistory !== "function") {
+      return res.json({ metrics: [] });
+    }
+    const gw_id = String(req.query.gw_id || "").trim();
+    const limit = Number(req.query.limit || 200);
+    const metrics = await store.getGatewayMetricsHistory({ gw_id, limit });
+    res.json({ metrics });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put("/api/gateways/:gwId", async (req, res) => {
   try {
     const updated = await store.updateGatewayMeta(req.params.gwId, req.body || {});
@@ -2164,6 +2192,20 @@ wss.on("connection", async (ws, req) => {
         if (parsed.type === "gateway_status") {
           stampGatewayContext(parsed, state);
         }
+        if (parsed.type === "register" && typeof store.recordGatewayConnectionEvent === "function") {
+          Promise.resolve(
+            store.recordGatewayConnectionEvent({
+              gw_id: state.gwId || "gw-default",
+              mesh_id: state.meshId || "mesh-default",
+              mac: state.gwMac || "",
+              event_type: "connected",
+              reason: "WS_REGISTER",
+              source_ip: ip,
+            })
+          ).catch((error) =>
+            console.error("[db] recordGatewayConnectionEvent (register) failed:", error.message)
+          );
+        }
       }
 
       // Server-side authoritative auto-reply for Gateway/Node RTC sync requests
@@ -2282,6 +2324,34 @@ wss.on("connection", async (ws, req) => {
 
       if (
         parsed &&
+        parsed.type === "gateway_outage" &&
+        typeof store.recordGatewayConnectionEvent === "function"
+      ) {
+        stampGatewayContext(parsed, state);
+        console.log(
+          `[outage] Gateway ${parsed.gw_id || state.gwId} recovered: ${parsed.start_time} -> ${parsed.end_time} (${parsed.duration_s}s, ${parsed.buffered_frames} frames buffered)`
+        );
+        Promise.resolve(
+          store.recordGatewayConnectionEvent({
+            gw_id: parsed.gw_id || state.gwId || "gw-default",
+            mesh_id: parsed.mesh_id || state.meshId || "mesh-default",
+            mac: parsed.mac || state.gwMac || "",
+            event_type: "outage",
+            start_time: parsed.start_time || "",
+            end_time: parsed.end_time || "",
+            duration_s: parsed.duration_s || 0,
+            reason: parsed.reason || "SERVER_DISCONNECTED",
+            buffered_frames: parsed.buffered_frames || 0,
+            ws_reconnect_count: parsed.ws_reconnect_count || 0,
+            source_ip: ip,
+          })
+        ).catch((error) =>
+          console.error("[db] recordGatewayConnectionEvent (outage) failed:", error.message)
+        );
+      }
+
+      if (
+        parsed &&
         parsed.type === "root_status" &&
         typeof store.persistRootStatus === "function"
       ) {
@@ -2363,7 +2433,40 @@ wss.on("connection", async (ws, req) => {
   });
 
   ws.on("close", () => {
-    console.log(`[ws] client disconnected (còn ${wss.clients.size})`);
+    console.log(`[ws] client disconnected ${ip} (còn ${wss.clients.size})`);
+    if (ws.isDeviceClient && state.gwId) {
+      const offlineAt = new Date();
+      if (typeof store.markGatewayOffline === "function") {
+        Promise.resolve(store.markGatewayOffline(state.gwId, offlineAt)).catch((err) =>
+          console.error("[db] markGatewayOffline failed:", err.message)
+        );
+      }
+      if (typeof store.recordGatewayConnectionEvent === "function") {
+        Promise.resolve(
+          store.recordGatewayConnectionEvent({
+            gw_id: state.gwId,
+            mesh_id: state.meshId || "mesh-default",
+            mac: state.gwMac || "",
+            event_type: "disconnected",
+            reason: "WS_CLOSED",
+            source_ip: ip,
+            created_at: offlineAt.toISOString(),
+          })
+        ).catch((err) =>
+          console.error("[db] recordGatewayConnectionEvent (close) failed:", err.message)
+        );
+      }
+      broadcastToDashboards(
+        {
+          type: "gateway_disconnected",
+          gw_id: state.gwId,
+          mesh_id: state.meshId || "mesh-default",
+          mac: state.gwMac || "",
+          at: offlineAt.toISOString(),
+        },
+        ws
+      );
+    }
   });
 
   // Only send welcome if socket is still open

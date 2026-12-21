@@ -39,6 +39,9 @@ const char *get_ws_url(void);
 bool websocket_is_connected(void);
 bool websocket_send_binary_frame(const uint8_t *data, size_t len);
 uint32_t websocket_get_reconnect_count(void);
+void ws_send_gateway_outage_event(const char *start_iso, const char *end_iso,
+                                  uint32_t duration_s, const char *reason,
+                                  uint32_t buffered_frames);
 void ws_send_time_sync_request(void);
 bool websocket_is_time_synced(void);
 

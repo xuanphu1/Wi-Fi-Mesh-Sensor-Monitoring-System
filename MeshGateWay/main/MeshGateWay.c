@@ -77,6 +77,14 @@ static bool gw_sd_replay_send_cb(const uint8_t *frame, size_t len, void *ctx) {
   return websocket_send_binary_frame(frame, len);
 }
 
+static void gw_sd_outage_cb(const char *start_iso, const char *end_iso,
+                            uint32_t duration_s, const char *reason,
+                            uint32_t buffered_frames, void *ctx) {
+  (void)ctx;
+  ws_send_gateway_outage_event(start_iso, end_iso, duration_s, reason,
+                               buffered_frames);
+}
+
 void app_main(void) {
   power_manager_screen_set_state(true);
 
@@ -159,6 +167,7 @@ void app_main(void) {
   system_monitor_start(&g_hw, &g_cpu, &g_lvgl, &g_metrics, &g_telemetry, 5, 0);
 
   if (sd_ret == ESP_OK) {
+    sd_storage_set_outage_cb(gw_sd_outage_cb, NULL);
     sd_storage_start(&g_ws, gw_sd_replay_send_cb, NULL);
   }
 
