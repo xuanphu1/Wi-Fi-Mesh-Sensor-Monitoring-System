@@ -41,19 +41,18 @@ static esp_err_t ssd1306_write_data(ssd1306_handle_t dev,
   ssd1306_dev_t *device = (ssd1306_dev_t *)dev;
   esp_err_t ret;
 
-  i2c_cmd_handle_t cmd = i2c_cmd_link_create();
+  uint8_t cmd_buf[I2C_LINK_RECOMMENDED_SIZE(2)];
+  i2c_cmd_handle_t cmd = i2c_cmd_link_create_static(cmd_buf, sizeof(cmd_buf));
+  if (cmd == NULL) {
+    return ESP_ERR_NO_MEM;
+  }
   ret = i2c_master_start(cmd);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write_byte(cmd, device->dev_addr | I2C_MASTER_WRITE, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write_byte(cmd, SSD1306_WRITE_DAT, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write(cmd, data, data_len, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_stop(cmd);
-  assert(ESP_OK == ret);
-  ret = i2c_master_cmd_begin(device->bus, cmd, pdMS_TO_TICKS(2000));
-  i2c_cmd_link_delete(cmd);
+  if (ret == ESP_OK) ret = i2c_master_write_byte(cmd, device->dev_addr | I2C_MASTER_WRITE, true);
+  if (ret == ESP_OK) ret = i2c_master_write_byte(cmd, SSD1306_WRITE_DAT, true);
+  if (ret == ESP_OK) ret = i2c_master_write(cmd, data, data_len, true);
+  if (ret == ESP_OK) ret = i2c_master_stop(cmd);
+  if (ret == ESP_OK) ret = i2c_master_cmd_begin(device->bus, cmd, pdMS_TO_TICKS(2000));
+  i2c_cmd_link_delete_static(cmd);
 
   return ret;
 }
@@ -64,19 +63,18 @@ static esp_err_t ssd1306_write_cmd(ssd1306_handle_t dev,
   ssd1306_dev_t *device = (ssd1306_dev_t *)dev;
   esp_err_t ret;
 
-  i2c_cmd_handle_t cmd = i2c_cmd_link_create();
+  uint8_t cmd_buf[I2C_LINK_RECOMMENDED_SIZE(2)];
+  i2c_cmd_handle_t cmd = i2c_cmd_link_create_static(cmd_buf, sizeof(cmd_buf));
+  if (cmd == NULL) {
+    return ESP_ERR_NO_MEM;
+  }
   ret = i2c_master_start(cmd);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write_byte(cmd, device->dev_addr | I2C_MASTER_WRITE, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write_byte(cmd, SSD1306_WRITE_CMD, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_write(cmd, data, data_len, true);
-  assert(ESP_OK == ret);
-  ret = i2c_master_stop(cmd);
-  assert(ESP_OK == ret);
-  ret = i2c_master_cmd_begin(device->bus, cmd, pdMS_TO_TICKS(2000));
-  i2c_cmd_link_delete(cmd);
+  if (ret == ESP_OK) ret = i2c_master_write_byte(cmd, device->dev_addr | I2C_MASTER_WRITE, true);
+  if (ret == ESP_OK) ret = i2c_master_write_byte(cmd, SSD1306_WRITE_CMD, true);
+  if (ret == ESP_OK) ret = i2c_master_write(cmd, data, data_len, true);
+  if (ret == ESP_OK) ret = i2c_master_stop(cmd);
+  if (ret == ESP_OK) ret = i2c_master_cmd_begin(device->bus, cmd, pdMS_TO_TICKS(2000));
+  i2c_cmd_link_delete_static(cmd);
 
   return ret;
 }

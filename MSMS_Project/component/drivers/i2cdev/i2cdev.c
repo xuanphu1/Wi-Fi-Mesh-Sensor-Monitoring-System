@@ -300,23 +300,33 @@ static esp_err_t i2c_setup_port(const i2c_dev_t *dev)
     return ESP_OK;
 }
 
+static uint8_t s_i2c_cmd_buf[I2C_NUM_MAX][I2C_LINK_RECOMMENDED_SIZE(2)];
+
 esp_err_t i2c_dev_probe(const i2c_dev_t *dev, i2c_dev_type_t operation_type)
 {
-    if (!dev) return ESP_ERR_INVALID_ARG;
+    if (!dev || dev->port >= I2C_NUM_MAX) return ESP_ERR_INVALID_ARG;
 
     SEMAPHORE_TAKE(dev->port);
 
     esp_err_t res = i2c_setup_port(dev);
     if (res == ESP_OK)
     {
-        i2c_cmd_handle_t cmd = i2c_cmd_link_create();
-        i2c_master_start(cmd);
-        i2c_master_write_byte(cmd, dev->addr << 1 | (operation_type == I2C_DEV_READ ? 1 : 0), true);
-        i2c_master_stop(cmd);
+        i2c_cmd_handle_t cmd = i2c_cmd_link_create_static(
+            s_i2c_cmd_buf[dev->port], sizeof(s_i2c_cmd_buf[dev->port]));
+        if (cmd == NULL)
+        {
+            res = ESP_ERR_NO_MEM;
+        }
+        else
+        {
+            i2c_master_start(cmd);
+            i2c_master_write_byte(cmd, dev->addr << 1 | (operation_type == I2C_DEV_READ ? 1 : 0), true);
+            i2c_master_stop(cmd);
 
-        res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
+            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
 
-        i2c_cmd_link_delete(cmd);
+            i2c_cmd_link_delete_static(cmd);
+        }
     }
 
     SEMAPHORE_GIVE(dev->port);
@@ -326,30 +336,38 @@ esp_err_t i2c_dev_probe(const i2c_dev_t *dev, i2c_dev_type_t operation_type)
 
 esp_err_t i2c_dev_read(const i2c_dev_t *dev, const void *out_data, size_t out_size, void *in_data, size_t in_size)
 {
-    if (!dev || !in_data || !in_size) return ESP_ERR_INVALID_ARG;
+    if (!dev || dev->port >= I2C_NUM_MAX || !in_data || !in_size) return ESP_ERR_INVALID_ARG;
 
     SEMAPHORE_TAKE(dev->port);
 
     esp_err_t res = i2c_setup_port(dev);
     if (res == ESP_OK)
     {
-        i2c_cmd_handle_t cmd = i2c_cmd_link_create();
-        if (out_data && out_size)
+        i2c_cmd_handle_t cmd = i2c_cmd_link_create_static(
+            s_i2c_cmd_buf[dev->port], sizeof(s_i2c_cmd_buf[dev->port]));
+        if (cmd == NULL)
         {
-            i2c_master_start(cmd);
-            i2c_master_write_byte(cmd, dev->addr << 1, true);
-            i2c_master_write(cmd, (void *)out_data, out_size, true);
+            res = ESP_ERR_NO_MEM;
         }
-        i2c_master_start(cmd);
-        i2c_master_write_byte(cmd, (dev->addr << 1) | 1, true);
-        i2c_master_read(cmd, in_data, in_size, I2C_MASTER_LAST_NACK);
-        i2c_master_stop(cmd);
+        else
+        {
+            if (out_data && out_size)
+            {
+                i2c_master_start(cmd);
+                i2c_master_write_byte(cmd, dev->addr << 1, true);
+                i2c_master_write(cmd, (void *)out_data, out_size, true);
+            }
+            i2c_master_start(cmd);
+            i2c_master_write_byte(cmd, (dev->addr << 1) | 1, true);
+            i2c_master_read(cmd, in_data, in_size, I2C_MASTER_LAST_NACK);
+            i2c_master_stop(cmd);
 
-        res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
-        if (res != ESP_OK)
-            ESP_LOGE(TAG, "Could not read from device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
+            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
+            if (res != ESP_OK)
+                ESP_LOGE(TAG, "Could not read from device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
 
-        i2c_cmd_link_delete(cmd);
+            i2c_cmd_link_delete_static(cmd);
+        }
     }
 
     SEMAPHORE_GIVE(dev->port);
@@ -358,24 +376,32 @@ esp_err_t i2c_dev_read(const i2c_dev_t *dev, const void *out_data, size_t out_si
 
 esp_err_t i2c_dev_write(const i2c_dev_t *dev, const void *out_reg, size_t out_reg_size, const void *out_data, size_t out_size)
 {
-    if (!dev || !out_data || !out_size) return ESP_ERR_INVALID_ARG;
+    if (!dev || dev->port >= I2C_NUM_MAX || !out_data || !out_size) return ESP_ERR_INVALID_ARG;
 
     SEMAPHORE_TAKE(dev->port);
 
     esp_err_t res = i2c_setup_port(dev);
     if (res == ESP_OK)
     {
-        i2c_cmd_handle_t cmd = i2c_cmd_link_create();
-        i2c_master_start(cmd);
-        i2c_master_write_byte(cmd, dev->addr << 1, true);
-        if (out_reg && out_reg_size)
-            i2c_master_write(cmd, (void *)out_reg, out_reg_size, true);
-        i2c_master_write(cmd, (void *)out_data, out_size, true);
-        i2c_master_stop(cmd);
-        res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
-        if (res != ESP_OK)
-            ESP_LOGE(TAG, "Could not write to device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
-        i2c_cmd_link_delete(cmd);
+        i2c_cmd_handle_t cmd = i2c_cmd_link_create_static(
+            s_i2c_cmd_buf[dev->port], sizeof(s_i2c_cmd_buf[dev->port]));
+        if (cmd == NULL)
+        {
+            res = ESP_ERR_NO_MEM;
+        }
+        else
+        {
+            i2c_master_start(cmd);
+            i2c_master_write_byte(cmd, dev->addr << 1, true);
+            if (out_reg && out_reg_size)
+                i2c_master_write(cmd, (void *)out_reg, out_reg_size, true);
+            i2c_master_write(cmd, (void *)out_data, out_size, true);
+            i2c_master_stop(cmd);
+            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
+            if (res != ESP_OK)
+                ESP_LOGE(TAG, "Could not write to device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
+            i2c_cmd_link_delete_static(cmd);
+        }
     }
 
     SEMAPHORE_GIVE(dev->port);

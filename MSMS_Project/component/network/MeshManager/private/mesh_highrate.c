@@ -14,7 +14,7 @@
 
 static const char *TAG = "MeshFreq";
 
-#define HIGHRATE_BATCH_QUEUE_DEPTH 16
+#define HIGHRATE_BATCH_QUEUE_DEPTH 8
 
 static gptimer_handle_t s_gptimer = NULL;
 static QueueHandle_t s_batch_queue = NULL;

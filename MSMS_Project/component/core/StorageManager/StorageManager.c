@@ -20,8 +20,8 @@
 
 static const char *TAG = "STORAGE_MANAGER";
 
-#define SD_FRAME_MAX_LEN 900U
-#define SD_QUEUE_DEPTH 16
+#define SD_FRAME_MAX_LEN 128U
+#define SD_QUEUE_DEPTH 12
 #define SD_FLUSH_BYTES_THRESH 4096U
 #define SD_FLUSH_INTERVAL_MS 2000U
 #define SD_QUOTA_CHECK_BYTES (1024U * 1024U)
@@ -599,7 +599,7 @@ void StorageManager_StartTask(DataManager_t *data) {
       return;
     }
   }
-  if (xTaskCreate(sd_storage_task, "sd_storage", 6144, data, 2, NULL) == pdPASS) {
+  if (xTaskCreate(sd_storage_task, "sd_storage", 4096, data, 2, NULL) == pdPASS) {
     s_task_started = true;
   }
 }

@@ -184,7 +184,7 @@ typedef enum {
 /** Kích thước tối đa của một frame telemetry (JSON hoặc MSBIN v1 binary). */
 #define MESH_TELEMETRY_FRAME_SIZE 900
 /** Độ sâu queue telemetry nội bộ từ mesh root tới UART gateway. */
-#define MESH_GATEWAY_QUEUE_DEPTH 24
+#define MESH_GATEWAY_QUEUE_DEPTH 16
 /** Chu kỳ heartbeat "No node" khi queue rỗng (root, ms). */
 #define MESH_ROOT_UART_NO_NODE_MS 1000
 /** Phiên bản schema JSON telemetry do MeshManager tạo. */
