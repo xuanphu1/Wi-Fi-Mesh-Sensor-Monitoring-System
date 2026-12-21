@@ -57,6 +57,11 @@ enum
     DS3231_REPLACE
 };
 
+static bool is_valid_bcd(uint8_t val)
+{
+    return ((val & 0x0f) <= 9) && ((val >> 4) <= 9);
+}
+
 static uint8_t bcd2dec(uint8_t val)
 {
     return (val >> 4) * 10 + (val & 0x0f);
@@ -384,37 +389,75 @@ esp_err_t ds3231_get_time(i2c_dev_t *dev, struct tm *time)
     I2C_DEV_CHECK(dev, i2c_dev_read_reg(dev, DS3231_ADDR_TIME, data, 7));
     I2C_DEV_GIVE_MUTEX(dev);
 
-    /* convert to unix time structure */
-    time->tm_sec = bcd2dec(data[0]);
-    time->tm_min = bcd2dec(data[1]);
+    uint8_t raw_sec = data[0] & 0x7f;
+    uint8_t raw_min = data[1] & 0x7f;
+    uint8_t raw_mday = data[4] & 0x3f;
+    uint8_t raw_mon = data[5] & DS3231_MONTH_MASK;
+    uint8_t raw_year = data[6];
+
+    if (!is_valid_bcd(raw_sec) || !is_valid_bcd(raw_min) ||
+        !is_valid_bcd(raw_mday) || !is_valid_bcd(raw_mon) ||
+        !is_valid_bcd(raw_year))
+    {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    int sec = bcd2dec(raw_sec);
+    int min = bcd2dec(raw_min);
+    int hour = 0;
     if (data[2] & DS3231_12HOUR_FLAG)
     {
         /* 12H */
-        time->tm_hour = bcd2dec(data[2] & DS3231_12HOUR_MASK) - 1;
-        /* AM/PM? */
-        if (data[2] & DS3231_PM_FLAG)
-            time->tm_hour += 12;
+        uint8_t raw_hr12 = data[2] & DS3231_12HOUR_MASK;
+        if (!is_valid_bcd(raw_hr12))
+            return ESP_ERR_INVALID_RESPONSE;
+        int hr12 = bcd2dec(raw_hr12);
+        if (hr12 < 1 || hr12 > 12)
+            return ESP_ERR_INVALID_RESPONSE;
+        hour = (hr12 % 12) + ((data[2] & DS3231_PM_FLAG) ? 12 : 0);
     }
     else
-        time->tm_hour = bcd2dec(data[2]); /* 24H */
-    time->tm_wday = bcd2dec(data[3]) - 1;
-    time->tm_mday = bcd2dec(data[4]);
-    time->tm_mon = bcd2dec(data[5] & DS3231_MONTH_MASK) - 1;
-    time->tm_year = bcd2dec(data[6]) + 2000;
-    time->tm_isdst = 0;
+    {
+        uint8_t raw_hr24 = data[2] & 0x3f;
+        if (!is_valid_bcd(raw_hr24))
+            return ESP_ERR_INVALID_RESPONSE;
+        hour = bcd2dec(raw_hr24); /* 24H */
+    }
+    int wday = bcd2dec(data[3] & 0x07) - 1;
+    int mday = bcd2dec(raw_mday);
+    int mon = bcd2dec(raw_mon) - 1;
+    int year = bcd2dec(raw_year) + 2000;
 
-    // apply a time zone (if you are not using localtime on the rtc or you want to check/apply DST)
-    // applyTZ(time);
+    if (sec < 0 || sec > 59 || min < 0 || min > 59 || hour < 0 || hour > 23 ||
+        mday < 1 || mday > 31 || mon < 0 || mon > 11 || year < 2000 || year > 2099)
+    {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
+    time->tm_sec = sec;
+    time->tm_min = min;
+    time->tm_hour = hour;
+    time->tm_wday = (wday >= 0 && wday <= 6) ? wday : 0;
+    time->tm_mday = mday;
+    time->tm_mon = mon;
+    time->tm_year = year;
+    time->tm_isdst = 0;
 
     return ESP_OK;
 }
 // 2020-04-16T18:34:56
 void ds3231_get_time_str(struct tm *time, char *buf, size_t buf_size)
 {
+    if (!time || !buf || buf_size == 0)
+        return;
 
-    snprintf(buf, buf_size, "%04d-%02d-%02dT%02d:%02d:%02d",
-             time->tm_year + 12, time->tm_mon + 1, time->tm_mday,
-             time->tm_hour, time->tm_min, time->tm_sec);
+    struct tm std_tm = *time;
+    if (std_tm.tm_year >= 1900)
+        std_tm.tm_year -= 1900;
+    if (strftime(buf, buf_size, "%Y-%m-%dT%H:%M:%S", &std_tm) == 0)
+    {
+        buf[0] = '\0';
+    }
 }
 
 const char *getWeekDay(uint8_t weekDay)

@@ -124,20 +124,34 @@ void app_main(void) {
   g_hw.rtc_ready = (rtc_ret == ESP_OK);
   if (g_hw.rtc_ready) {
     struct tm rtc_tm = {0};
-    if (ds3231_get_time(&g_hw.rtc_dev, &rtc_tm) == ESP_OK) {
+    esp_err_t get_ret = ESP_FAIL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      get_ret = ds3231_get_time(&g_hw.rtc_dev, &rtc_tm);
+      if (get_ret == ESP_OK) {
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (get_ret == ESP_OK) {
+      int rtc_year = rtc_tm.tm_year + 1900;
       time_t rtc_sec = mktime(&rtc_tm);
-      if (rtc_sec > 1000000000) {
+      if (rtc_year >= 2024 && rtc_year <= 2099 && rtc_sec >= 1704067200) {
         struct timeval tv = {.tv_sec = rtc_sec, .tv_usec = 0};
         settimeofday(&tv, NULL);
         ESP_LOGI(TAG,
                  "ESP32 system time initialized from DS3231 RTC: "
                  "%04d-%02d-%02d %02d:%02d:%02d",
-                 rtc_tm.tm_year + 1900, rtc_tm.tm_mon + 1, rtc_tm.tm_mday,
+                 rtc_year, rtc_tm.tm_mon + 1, rtc_tm.tm_mday,
                  rtc_tm.tm_hour, rtc_tm.tm_min, rtc_tm.tm_sec);
       } else {
         ESP_LOGW(TAG,
-                 "DS3231 time is not set yet, waiting for WebSocket time sync");
+                 "DS3231 time is invalid/not set yet (%04d-%02d-%02d), waiting "
+                 "for WebSocket time sync",
+                 rtc_year, rtc_tm.tm_mon + 1, rtc_tm.tm_mday);
       }
+    } else {
+      ESP_LOGW(TAG, "DS3231 read failed at boot (%s), waiting for WebSocket time sync",
+               esp_err_to_name(get_ret));
     }
   }
 

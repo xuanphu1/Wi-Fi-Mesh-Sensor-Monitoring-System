@@ -4,6 +4,7 @@
 #include "PinManager.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 
@@ -11,17 +12,58 @@ static const char *TAG_TIME = "TIME_MANAGER";
 static i2c_dev_t rtc;
 static bool is_rtc_initialized = false;
 
+static bool rtc_tm_to_epoch(const struct tm *rtc_tm, time_t *out_epoch) {
+    if (rtc_tm == NULL || out_epoch == NULL) {
+        return false;
+    }
+    int full_year = (rtc_tm->tm_year >= 1900) ? rtc_tm->tm_year : (rtc_tm->tm_year + 1900);
+    if (full_year < 2024 || full_year > 2099) {
+        return false;
+    }
+    struct tm std_tm = *rtc_tm;
+    std_tm.tm_year = full_year - 1900;
+    std_tm.tm_isdst = 0;
+    time_t ep = mktime(&std_tm);
+    if (ep < 1704067200) {
+        return false;
+    }
+    *out_epoch = ep;
+    return true;
+}
+
 esp_err_t TimeManager_Init(void) {
+    // Thiết lập múi giờ Việt Nam (UTC+7)
+    setenv("TZ", "ICT-7", 1);
+    tzset();
+
     memset(&rtc, 0, sizeof(rtc));
     
     esp_err_t ret = ds3231_init_desc(&rtc, PIN_I2C_PORT_NUM, PIN_I2C_SDA, PIN_I2C_SCL);
     if (ret == ESP_OK) {
-        struct tm timeinfo;
-        if (ds3231_get_time(&rtc, &timeinfo) == ESP_OK) {
+        struct tm timeinfo = {0};
+        esp_err_t read_ret = ESP_FAIL;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            read_ret = ds3231_get_time(&rtc, &timeinfo);
+            if (read_ret == ESP_OK) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        if (read_ret == ESP_OK) {
             is_rtc_initialized = true;
-            ESP_LOGI(TAG_TIME, "DS3231 RTC initialized successfully");
+            time_t rtc_sec = 0;
+            if (rtc_tm_to_epoch(&timeinfo, &rtc_sec)) {
+                struct timeval tv = {.tv_sec = rtc_sec, .tv_usec = 0};
+                settimeofday(&tv, NULL);
+                ESP_LOGI(TAG_TIME, "DS3231 RTC initialized & system time set: %04d-%02d-%02d %02d:%02d:%02d",
+                         timeinfo.tm_year, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+                         timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+            } else {
+                ESP_LOGW(TAG_TIME, "DS3231 RTC found but time not set yet (%04d-%02d-%02d), waiting for sync",
+                         timeinfo.tm_year, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+            }
         } else {
-            ESP_LOGE(TAG_TIME, "DS3231 RTC not found or not responding");
+            ESP_LOGE(TAG_TIME, "DS3231 RTC not found or not responding (%s)", esp_err_to_name(read_ret));
             ret = ESP_FAIL;
         }
     } else {
@@ -31,10 +73,8 @@ esp_err_t TimeManager_Init(void) {
 }
 
 esp_err_t TimeManager_WaitForSync(uint32_t timeout_ms) {
-    if (is_rtc_initialized) return ESP_OK;
-    time_t now = time(NULL);
-    if (now > 1600000000) return ESP_OK;
-    return ESP_FAIL;
+    (void)timeout_ms;
+    return (TimeManager_GetEpochTime() >= 1704067200U) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t TimeManager_GetTimestampStr(char *buf, size_t max_len) {
@@ -42,7 +82,8 @@ esp_err_t TimeManager_GetTimestampStr(char *buf, size_t max_len) {
     
     if (is_rtc_initialized) {
         struct tm now = {0};
-        if (ds3231_get_time(&rtc, &now) == ESP_OK) {
+        time_t rtc_sec = 0;
+        if (ds3231_get_time(&rtc, &now) == ESP_OK && rtc_tm_to_epoch(&now, &rtc_sec)) {
             ds3231_get_time_str(&now, buf, max_len);
             return ESP_OK;
         }
@@ -50,31 +91,33 @@ esp_err_t TimeManager_GetTimestampStr(char *buf, size_t max_len) {
     
     // Fallback to ESP32 system time
     time_t now = time(NULL);
-    if (now > 1600000000) {
-        struct tm local_time;
-        if (localtime_r(&now, &local_time) != NULL) {
-            snprintf(buf, max_len, "%04d-%02d-%02dT%02d:%02d:%02d",
-                     local_time.tm_year + 1900, local_time.tm_mon + 1, local_time.tm_mday,
-                     local_time.tm_hour, local_time.tm_min, local_time.tm_sec);
-            return ESP_OK;
+    if (now >= 1704067200) {
+        struct tm local_time = {0};
+        if (localtime_r(&now, &local_time) != NULL &&
+            (local_time.tm_year + 1900) >= 2024 &&
+            (local_time.tm_year + 1900) <= 2099) {
+            if (strftime(buf, max_len, "%Y-%m-%dT%H:%M:%S", &local_time) > 0) {
+                return ESP_OK;
+            }
         }
     }
     
-    strncpy(buf, "NO_TIME", max_len);
+    snprintf(buf, max_len, "NO_TIME");
     return ESP_FAIL;
 }
 
 uint32_t TimeManager_GetEpochTime(void) {
     if (is_rtc_initialized) {
         struct tm now = {0};
-        if (ds3231_get_time(&rtc, &now) == ESP_OK) {
-            return (uint32_t)mktime(&now);
+        time_t rtc_sec = 0;
+        if (ds3231_get_time(&rtc, &now) == ESP_OK && rtc_tm_to_epoch(&now, &rtc_sec)) {
+            return (uint32_t)rtc_sec;
         }
     }
     
     // Fallback to ESP32 system time
     time_t now = time(NULL);
-    if (now > 1600000000) {
+    if (now >= 1704067200) {
         return (uint32_t)now;
     }
     return 0;
@@ -84,19 +127,27 @@ esp_err_t TimeManager_GetTime(struct tm *timeinfo) {
     if (timeinfo == NULL) return ESP_FAIL;
     
     if (is_rtc_initialized) {
-        if (ds3231_get_time(&rtc, timeinfo) == ESP_OK) {
-            return ESP_OK;
+        struct tm rtc_now = {0};
+        if (ds3231_get_time(&rtc, &rtc_now) == ESP_OK) {
+            if (rtc_now.tm_year >= 2024 && rtc_now.tm_year <= 2099) {
+                *timeinfo = rtc_now;
+                return ESP_OK;
+            }
         }
     }
     
     // Fallback to ESP32 system time
     time_t now = time(NULL);
-    if (now > 1600000000) {
+    if (now >= 1704067200) {
         if (localtime_r(&now, timeinfo) != NULL) {
-            timeinfo->tm_year += 1900; // Match DS3231 full year convention if expected by caller
-            timeinfo->tm_mon += 1;
+            timeinfo->tm_year += 1900; // Match DS3231 full year convention (tm_mon stays 0..11)
             return ESP_OK;
         }
+    }
+
+    // If neither is synced to >= 2024, still return raw RTC reading for UI clock if available
+    if (is_rtc_initialized && ds3231_get_time(&rtc, timeinfo) == ESP_OK) {
+        return ESP_OK;
     }
     return ESP_FAIL;
 }

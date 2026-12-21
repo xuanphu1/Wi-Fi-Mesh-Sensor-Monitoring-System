@@ -91,13 +91,12 @@ static void get_now_day_hour_iso(char day_out[12], char hour_out[4], char iso_ou
   struct tm tmv = {0};
   uint32_t epoch = TimeManager_GetEpochTime();
   time_t now = (epoch >= 1577836800U) ? (time_t)epoch : time(NULL);
-  if (now >= 1577836800 && localtime_r(&now, &tmv) != NULL && (tmv.tm_year + 1900) >= 2024) {
-    snprintf(day_out, 12, "%04d%02d%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
-    snprintf(hour_out, 4, "%02d", tmv.tm_hour);
+  if (now >= 1577836800 && localtime_r(&now, &tmv) != NULL &&
+      (tmv.tm_year + 1900) >= 2024 && (tmv.tm_year + 1900) <= 2099) {
+    strftime(day_out, 12, "%Y%m%d", &tmv);
+    strftime(hour_out, 4, "%H", &tmv);
     if (iso_out != NULL) {
-      snprintf(iso_out, 24, "%04d-%02d-%02dT%02d:%02d:%02d",
-               tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-               tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+      strftime(iso_out, 24, "%Y-%m-%dT%H:%M:%S", &tmv);
     }
   } else {
     snprintf(day_out, 12, "00000000");
