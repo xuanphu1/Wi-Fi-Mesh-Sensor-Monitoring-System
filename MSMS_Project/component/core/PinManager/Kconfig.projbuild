@@ -152,3 +152,24 @@ menu "PinManager — Power"
 
 endmenu
 
+menu "PinManager — RTC 1-PPS"
+
+    config PIN_RTC_PPS
+        int "DS3231 1-PPS (INT/SQW) GPIO (-1 to disable)"
+        default 26 if IDF_TARGET_ESP32
+        default -1
+        help
+            Chân GPIO nhận xung 1 Hz (1 PPS) từ chân INT/SQW của DS3231.
+            Hệ thống tự động dò xung 1 Hz trong thời gian startup; nếu không có tín hiệu
+            sẽ tự động gỡ ngắt và giải phóng chân GPIO này cho cảm biến khác (VD: PIN_PULSE_1).
+
+    config RTC_PPS_DETECT_TIMEOUT_MS
+        int "1-PPS startup auto-detect window (ms)"
+        range 2000 30000
+        default 10000
+        help
+            Thời gian chờ phát hiện xung 1 Hz từ DS3231 sau khi khởi động (mặc định 10000 ms = 10s).
+            Nếu quá thời gian này không nhận đủ xung chuẩn 1 Hz, chân PIN_RTC_PPS sẽ được trả về tự do.
+
+endmenu
+

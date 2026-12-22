@@ -1378,3 +1378,47 @@ system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
   }
   return (ret == ESP_OK) ? MRS_OK : MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
 }
+
+system_err_t ScreenShowSdEjectModal(uint8_t stage, const char *detail_line) {
+  if (oled == NULL) {
+    return MRS_ERR_SCREENMANAGER_NOT_INIT;
+  }
+  if (oled_mutex != NULL &&
+      xSemaphoreTake(oled_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+    return MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
+  }
+
+  ssd1306_clear_screen(oled, 0);
+
+  if (stage == 0U) {
+    my_draw_small_string(oled, 10, 2, "== SD SAFE EJECT ==");
+    ssd1306_draw_line(oled, 0, 12, 127, 12);
+    my_draw_small_string(oled, 2, 18, "Unmount SD an toan?");
+    my_draw_small_string(oled, 2, 28, detail_line ? detail_line : "Flush & close files");
+    my_draw_small_string(oled, 2, 44, "[SEL]  Unmount SD");
+    my_draw_small_string(oled, 2, 54, "[BACK] Huy bo");
+  } else if (stage == 1U) {
+    my_draw_small_string(oled, 10, 2, "== SD SAFE EJECT ==");
+    ssd1306_draw_line(oled, 0, 12, 127, 12);
+    my_draw_small_string(oled, 4, 24, "Dang ghi du lieu...");
+    my_draw_small_string(oled, 4, 38, "KHONG RUT THE!");
+  } else if (stage == 2U) {
+    my_draw_small_string(oled, 12, 2, "== SD UNMOUNTED ==");
+    ssd1306_draw_line(oled, 0, 12, 127, 12);
+    my_draw_small_string(oled, 2, 18, "Da ngat the an toan!");
+    my_draw_small_string(oled, 2, 28, "Co the rut the SD.");
+    my_draw_small_string(oled, 2, 44, "[SEL]  Gan lai (Mount)");
+    my_draw_small_string(oled, 2, 54, "[BACK] Thoat");
+  } else {
+    my_draw_small_string(oled, 16, 2, "== SD STATUS ==");
+    ssd1306_draw_line(oled, 0, 12, 127, 12);
+    my_draw_small_string(oled, 2, 24, detail_line ? detail_line : "Done");
+    my_draw_small_string(oled, 2, 52, "[BACK/SEL] Thoat");
+  }
+
+  esp_err_t ret = oled_refresh_gram_i2c_safe(oled);
+  if (oled_mutex != NULL) {
+    xSemaphoreGive(oled_mutex);
+  }
+  return (ret == ESP_OK) ? MRS_OK : MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
+}

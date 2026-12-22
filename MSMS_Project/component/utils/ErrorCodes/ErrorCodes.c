@@ -176,6 +176,18 @@ const char *system_err_to_name(system_err_t err)
         case MRS_ERR_LEDRGB_RMT_FAILED:
             return "MRS_ERR_LEDRGB_RMT_FAILED";
 
+        /* SD Card */
+        case MRS_ERR_SDCARD_INIT_FAILED:
+            return "MRS_ERR_SDCARD_INIT_FAILED";
+        case MRS_ERR_SDCARD_WRITE_FAILED:
+            return "MRS_ERR_SDCARD_WRITE_FAILED";
+        case MRS_ERR_SDCARD_LOW_SPACE:
+            return "MRS_ERR_SDCARD_LOW_SPACE";
+        case MRS_ERR_SDCARD_FULL:
+            return "MRS_ERR_SDCARD_FULL";
+        case MRS_ERR_SDCARD_EJECTED:
+            return "MRS_ERR_SDCARD_EJECTED";
+
         /* Utils Module */
         case MRS_ERR_UTILS_INVALID_OPERATION:
             return "MRS_ERR_UTILS_INVALID_OPERATION";
@@ -243,6 +255,25 @@ void ErrorCodes_PushError(uint16_t *error_buffer, size_t capacity, system_err_t 
     }
     error_buffer[capacity - 1] = code;
     ESP_LOGI(TAG_ERR, "Push error: 0x%04X (buffer full, rotate left)", (unsigned)code);
+}
+
+void ErrorCodes_ClearRange(uint16_t *error_buffer, size_t capacity,
+                           uint16_t min_code, uint16_t max_code)
+{
+    if (error_buffer == NULL || capacity == 0) {
+        return;
+    }
+    size_t write_idx = 0;
+    for (size_t i = 0; i < capacity; i++) {
+        uint16_t c = error_buffer[i];
+        if (c == 0U || (c >= min_code && c <= max_code)) {
+            continue;
+        }
+        error_buffer[write_idx++] = c;
+    }
+    while (write_idx < capacity) {
+        error_buffer[write_idx++] = 0U;
+    }
 }
 
 

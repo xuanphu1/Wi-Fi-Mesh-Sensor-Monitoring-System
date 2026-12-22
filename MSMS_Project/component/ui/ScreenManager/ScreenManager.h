@@ -143,6 +143,12 @@ system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
                                   bool stress_test);
 
 /**
+ * @brief Render SD Safe Eject / Unmount / Remount confirmation modal on SSD1306 OLED.
+ * @param stage 0=Confirm Unmount, 1=Flushing/Busy, 2=Unmounted (Safe to Remove), 3=Status Info
+ */
+system_err_t ScreenShowSdEjectModal(uint8_t stage, const char *detail_line);
+
+/**
  * @brief Suspend or resume background menu/dashboard rendering.
  *        Used during OTA to give full exclusive access to the display.
  */

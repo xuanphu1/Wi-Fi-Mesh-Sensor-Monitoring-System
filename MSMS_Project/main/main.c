@@ -125,6 +125,15 @@ void app_main(void) {
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
 #else
+  // Initialize TimeManager early (before FunctionManager/SensorScanner/MeshManager)
+  // so DS3231 1-PPS auto-detect starts immediately and guards PIN_RTC_PPS.
+#if defined(CONFIG_IDF_TARGET_ESP32)
+  if (TimeManager_Init() != ESP_OK) {
+    ErrorCodes_PushError(DataManager.error_code, DATA_MANAGER_ERROR_CAPACITY,
+                         MRS_ERR_DS3231_INIT_FAILED);
+  }
+#endif
+
   ESP_ERROR_CHECK(FunctionManager_Init(&DataManager));
   FunctionManager_SetSensorBusGuard(app_sensor_bus_lock,
                                     app_sensor_bus_unlock, NULL);
@@ -137,19 +146,12 @@ void app_main(void) {
 
   SystemPerformance_Init();
 
-  // Time and Storage Manager Init (Only on ESP32)
+  // Storage Manager Init (Only on ESP32)
+  // Always start task & bind DataManager even if SD card is missing at boot,
+  // so later Remount/SafeEject clears error codes and immediately starts logging.
 #if defined(CONFIG_IDF_TARGET_ESP32)
-  if (TimeManager_Init() != ESP_OK) {
-    ErrorCodes_PushError(DataManager.error_code, DATA_MANAGER_ERROR_CAPACITY,
-                         MRS_ERR_DS3231_INIT_FAILED);
-  }
-
-  if (StorageManager_Init() == ESP_OK) {
-    StorageManager_StartTask(&DataManager);
-  } else {
-    ErrorCodes_PushError(DataManager.error_code, DATA_MANAGER_ERROR_CAPACITY,
-                         MRS_ERR_SDCARD_INIT_FAILED);
-  }
+  (void)StorageManager_Init();
+  StorageManager_StartTask(&DataManager);
 #endif
 
   if (ScreenManager_IsReady()) {

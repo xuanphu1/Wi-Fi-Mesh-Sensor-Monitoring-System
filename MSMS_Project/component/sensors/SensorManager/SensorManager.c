@@ -1,4 +1,5 @@
 #include "SensorManager.h"
+#include "TimeManager.h"
 #include "UartResourceManager.h"
 #include "PinManager.h"
 
@@ -327,7 +328,7 @@ static void sensor_sample_task(void *parameter) {
       continue;
     }
 
-    int64_t now_us = esp_timer_get_time();
+    int64_t now_us = TimeManager_GetDisciplinedUptimeUs();
     bool any_assigned = false;
     bool any_read = false;
     int64_t earliest_due_us = INT64_MAX;
@@ -399,8 +400,18 @@ static void sensor_sample_task(void *parameter) {
         give_state_lock();
       }
 
-      int64_t after_us = esp_timer_get_time();
-      next_port_read_us[port] = after_us + port_period_us;
+      /* Fixed-phase disciplined scheduling: advance by exact port_period_us so
+       * I2C/UART driver latency does not accumulate as sampling-rate drift. */
+      int64_t after_us = TimeManager_GetDisciplinedUptimeUs();
+      if (next_port_read_us[port] == 0) {
+        next_port_read_us[port] = now_us + port_period_us;
+      } else {
+        next_port_read_us[port] += port_period_us;
+      }
+      if (next_port_read_us[port] < after_us - port_period_us) {
+        /* Catch up cleanly if driver read took longer than 2 periods */
+        next_port_read_us[port] = after_us + port_period_us;
+      }
       if (next_port_read_us[port] < earliest_due_us) {
         earliest_due_us = next_port_read_us[port];
       }
@@ -424,7 +435,7 @@ static void sensor_sample_task(void *parameter) {
 
     uint32_t interval_ms = 50U;
     if (earliest_due_us != INT64_MAX) {
-      int64_t rem_us = earliest_due_us - esp_timer_get_time();
+      int64_t rem_us = earliest_due_us - TimeManager_GetDisciplinedUptimeUs();
       if (rem_us <= 0) {
         interval_ms = any_read ? 10U : 20U;
       } else {

@@ -181,11 +181,15 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
   gw_sd_status_t sd_st = {0};
   sd_storage_get_status(&sd_st);
   cJSON_AddBoolToObject(root, "sd_ready", sd_st.mounted ? 1 : 0);
+  cJSON_AddStringToObject(root, "sd_state", sd_storage_state_to_str(sd_st.state));
   cJSON_AddNumberToObject(root, "sd_total_mb", (double)sd_st.total_kb / 1024.0);
   cJSON_AddNumberToObject(root, "sd_free_mb", (double)sd_st.free_kb / 1024.0);
   cJSON_AddNumberToObject(root, "sd_used_pct", (double)sd_st.used_pct);
   cJSON_AddBoolToObject(root, "sd_replaying", sd_st.replaying ? 1 : 0);
   cJSON_AddNumberToObject(root, "sd_replayed_frames", (double)sd_st.replayed_frames);
+  cJSON_AddNumberToObject(root, "sd_boot_cnt", (double)sd_st.boot_cnt);
+  cJSON_AddStringToObject(root, "sd_cur_dir", sd_st.cur_dir);
+  cJSON_AddStringToObject(root, "sd_cur_file", sd_st.cur_file);
   cJSON_AddNumberToObject(root, "outage_count", (double)sd_st.outage_count);
 
   if (s_ws_telemetry != NULL) {
@@ -238,6 +242,141 @@ void ws_send_gateway_outage_event(const char *start_iso, const char *end_iso,
   if (json_str != NULL) {
     ws_send_text_locked(json_str, strlen(json_str), pdMS_TO_TICKS(3000));
     free(json_str);
+  }
+}
+
+void ws_handle_sd_command(cJSON *root, const char *raw_json) {
+  if (root == NULL) {
+    return;
+  }
+  const cJSON *j_scope = cJSON_GetObjectItem(root, "scope");
+  const char *scope = (cJSON_IsString(j_scope) && j_scope->valuestring)
+                          ? j_scope->valuestring
+                          : "gateway";
+  if (strcmp(scope, "node") == 0) {
+    if (raw_json != NULL && raw_json[0] != '\0') {
+      uart_to_node_send_raw_json(raw_json);
+    }
+    return;
+  }
+
+  char mac_buf[20] = "";
+  wifi_manager_get_mac_info(mac_buf, sizeof(mac_buf));
+  char gw_id_buf[20] = "";
+  ws_derive_gw_id_from_mac(mac_buf, gw_id_buf, sizeof(gw_id_buf));
+
+  const cJSON *j_gw = cJSON_GetObjectItem(root, "gw_id");
+  if (cJSON_IsString(j_gw) && j_gw->valuestring && j_gw->valuestring[0] != '\0' &&
+      strcasecmp(j_gw->valuestring, "all") != 0 &&
+      strcasecmp(j_gw->valuestring, gw_id_buf) != 0 &&
+      strcasecmp(j_gw->valuestring, mac_buf) != 0) {
+    return;
+  }
+
+  const cJSON *j_act = cJSON_GetObjectItem(root, "action");
+  const cJSON *j_req = cJSON_GetObjectItem(root, "req_id");
+  const char *action = (cJSON_IsString(j_act) && j_act->valuestring)
+                           ? j_act->valuestring
+                           : "status";
+  const char *req_id = (cJSON_IsString(j_req) && j_req->valuestring)
+                           ? j_req->valuestring
+                           : "";
+
+  if (strcmp(action, "download") == 0) {
+    const cJSON *j_path = cJSON_GetObjectItem(root, "path");
+    const cJSON *j_off = cJSON_GetObjectItem(root, "offset");
+    const cJSON *j_sz = cJSON_GetObjectItem(root, "chunk_size");
+    const char *rel_path = (cJSON_IsString(j_path) && j_path->valuestring)
+                               ? j_path->valuestring
+                               : "";
+    uint32_t offset = (cJSON_IsNumber(j_off) && j_off->valuedouble >= 0)
+                          ? (uint32_t)j_off->valuedouble
+                          : 0U;
+    uint16_t chunk_sz = (cJSON_IsNumber(j_sz) && j_sz->valueint > 0)
+                            ? (uint16_t)j_sz->valueint
+                            : 1800U;
+    if (chunk_sz > 1800U) chunk_sz = 1800U;
+
+    static char s_gw_b64[2500];
+    static char s_gw_chunk_resp[3100];
+    uint32_t fsize = 0;
+    uint16_t raw_rd = 0;
+    bool eof = true;
+    esp_err_t rd_err = sd_storage_read_chunk_b64(
+        rel_path, offset, chunk_sz, s_gw_b64, sizeof(s_gw_b64), &fsize, &raw_rd, &eof);
+    int n = snprintf(
+        s_gw_chunk_resp, sizeof(s_gw_chunk_resp),
+        "{\"type\":\"sd_chunk\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
+        "\"req_id\":\"%s\",\"ok\":%s,\"path\":\"%s\",\"offset\":%lu,\"size\":%lu,"
+        "\"len\":%u,\"eof\":%s,\"b64\":\"%s\"}",
+        gw_id_buf, mac_buf, req_id, (rd_err == ESP_OK) ? "true" : "false",
+        rel_path, (unsigned long)offset, (unsigned long)fsize,
+        (unsigned)raw_rd, eof ? "true" : "false",
+        (rd_err == ESP_OK) ? s_gw_b64 : "");
+    if (n > 0 && (size_t)n < sizeof(s_gw_chunk_resp)) {
+      ws_send_text_locked(s_gw_chunk_resp, (size_t)n, pdMS_TO_TICKS(5000));
+    }
+    return;
+  }
+
+  if (strcmp(action, "list") == 0) {
+    const cJSON *j_page = cJSON_GetObjectItem(root, "page");
+    int page = cJSON_IsNumber(j_page) ? j_page->valueint : 0;
+    static char s_gw_files[2400];
+    static char s_gw_list_resp[3000];
+    bool has_more = false;
+    int total = 0;
+    esp_err_t lerr = sd_storage_list_files_json(
+        s_gw_files, sizeof(s_gw_files), page, 24, &has_more, &total);
+    gw_sd_status_t st = {0};
+    sd_storage_get_status(&st);
+    int n = snprintf(
+        s_gw_list_resp, sizeof(s_gw_list_resp),
+        "{\"type\":\"sd_resp\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
+        "\"req_id\":\"%s\",\"action\":\"list\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
+        "\"total_kb\":%lu,\"free_kb\":%lu,\"used_pct\":%u,\"boot_cnt\":%lu,"
+        "\"cur_dir\":\"%s\",\"cur_file\":\"%s\",\"page\":%d,\"has_more\":%s,"
+        "\"total\":%d,\"files\":%s}",
+        gw_id_buf, mac_buf, req_id, (lerr == ESP_OK) ? "true" : "false",
+        sd_storage_state_to_str(st.state), st.mounted ? "true" : "false",
+        (unsigned long)st.total_kb, (unsigned long)st.free_kb, (unsigned)st.used_pct,
+        (unsigned long)st.boot_cnt, st.cur_dir, st.cur_file,
+        page, has_more ? "true" : "false", total,
+        (lerr == ESP_OK) ? s_gw_files : "[]");
+    if (n > 0 && (size_t)n < sizeof(s_gw_list_resp)) {
+      ws_send_text_locked(s_gw_list_resp, (size_t)n, pdMS_TO_TICKS(5000));
+    }
+    return;
+  }
+
+  esp_err_t op_err = ESP_OK;
+  uint32_t deleted = 0;
+  if (strcmp(action, "eject") == 0) {
+    op_err = sd_storage_safe_eject();
+  } else if (strcmp(action, "mount") == 0) {
+    op_err = sd_storage_remount();
+  } else if (strcmp(action, "reset") == 0) {
+    op_err = sd_storage_reset_card(&deleted);
+  }
+
+  gw_sd_status_t st = {0};
+  sd_storage_get_status(&st);
+  static char s_gw_resp[512];
+  int n = snprintf(
+      s_gw_resp, sizeof(s_gw_resp),
+      "{\"type\":\"sd_resp\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
+      "\"req_id\":\"%s\",\"action\":\"%s\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
+      "\"total_kb\":%lu,\"free_kb\":%lu,\"used_pct\":%u,\"boot_cnt\":%lu,"
+      "\"outage_count\":%lu,\"replayed_frames\":%lu,\"cur_dir\":\"%s\",\"cur_file\":\"%s\","
+      "\"deleted\":%lu}",
+      gw_id_buf, mac_buf, req_id, action, (op_err == ESP_OK) ? "true" : "false",
+      sd_storage_state_to_str(st.state), st.mounted ? "true" : "false",
+      (unsigned long)st.total_kb, (unsigned long)st.free_kb, (unsigned)st.used_pct,
+      (unsigned long)st.boot_cnt, (unsigned long)st.outage_count,
+      (unsigned long)st.replayed_frames, st.cur_dir, st.cur_file,
+      (unsigned long)deleted);
+  if (n > 0 && (size_t)n < sizeof(s_gw_resp)) {
+    ws_send_text_locked(s_gw_resp, (size_t)n, pdMS_TO_TICKS(5000));
   }
 }
 

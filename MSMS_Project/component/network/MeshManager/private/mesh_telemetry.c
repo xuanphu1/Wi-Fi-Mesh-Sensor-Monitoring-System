@@ -434,11 +434,8 @@ int mesh_telemetry_build_sensor_v4_float(
     mesh_level = 255;
   }
 
-  uint64_t t0_ms = 0;
-  uint32_t epoch_s = TimeManager_GetEpochTime();
-  if (epoch_s >= 1577836800U) {
-    t0_ms = (uint64_t)epoch_s * 1000ULL;
-  } else {
+  uint64_t t0_ms = TimeManager_GetEpochTimeMs();
+  if (t0_ms < 1577836800000ULL) {
     struct timeval tv;
     if (gettimeofday(&tv, NULL) == 0 && tv.tv_sec >= 1577836800) {
       t0_ms = (uint64_t)tv.tv_sec * 1000ULL + (uint64_t)(tv.tv_usec / 1000ULL);
@@ -519,6 +516,12 @@ int mesh_telemetry_build_node_status_v5(
   }
   if (event_triggered) {
     flags |= MESH_V5_FLAG_EVENT;
+  }
+  if (TimeManager_IsPpsEnabled()) {
+    flags |= MESH_V5_FLAG_PPS_ENABLED;
+  }
+  if (TimeManager_IsPpsActive()) {
+    flags |= MESH_V5_FLAG_PPS_ACTIVE;
   }
 
   int mesh_level = esp_mesh_lite_get_level();

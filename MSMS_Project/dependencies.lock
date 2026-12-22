@@ -62,7 +62,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.2.7
+    version: 5.2.5
 direct_dependencies:
 - espressif/cmake_utilities
 - espressif/iot_bridge

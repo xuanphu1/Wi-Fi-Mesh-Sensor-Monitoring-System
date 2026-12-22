@@ -5,6 +5,7 @@
 #include "PowerManager.h"
 #include "FOTAManager.h"
 #include "SD_Card.h"
+#include "SdStorage.h"
 #include "SystemMonitor.h"
 #include "stress_monitor.h"
 #include "esp_err.h"
@@ -148,13 +149,20 @@ static void system_monitor_task(void *arg) {
       m.battery_pack_mv = 0;
     }
 
-    if (getSD_CardSpaceKB(&m.sd_total_kb, &m.sd_free_kb) != ESP_OK) {
-      m.sd_total_kb = 0;
-      m.sd_free_kb = 0;
-      m.sd_used_percent = 0;
-    } else if (m.sd_total_kb > 0) {
-      m.sd_used_percent =
-          (uint32_t)(((m.sd_total_kb - m.sd_free_kb) * 100ULL) / m.sd_total_kb);
+    {
+      /* Đọc dung lượng SD từ cache non-blocking của SdStorage để không bao giờ
+       * block system_monitor/màn hình khi không có thẻ hoặc thẻ lỗi/không đọc được. */
+      gw_sd_status_t sd_st = {0};
+      sd_storage_get_status(&sd_st);
+      if (sd_st.mounted && sd_st.total_kb > 0U) {
+        m.sd_total_kb = sd_st.total_kb;
+        m.sd_free_kb = sd_st.free_kb;
+        m.sd_used_percent = sd_st.used_pct;
+      } else {
+        m.sd_total_kb = 0;
+        m.sd_free_kb = 0;
+        m.sd_used_percent = 0;
+      }
     }
 
     {

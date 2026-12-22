@@ -19,6 +19,7 @@ import { IoArrowBackOutline, IoRefreshOutline } from "react-icons/io5";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import SdCardManagerPanel from "components/SdCardManagerPanel";
 import { useMeshNodesFromWebSocket } from "hooks/useMeshNodesFromWebSocket";
 import { useMeshRealtime } from "context/meshRealtime";
 import { useLanguage } from "context/language";
@@ -300,6 +301,9 @@ function NodeDetail() {
   const [batteryPercent, setBatteryPercent] = useState(85);
   const [batteryVoltage, setBatteryVoltage] = useState(4.12);
   const [isCharging, setIsCharging] = useState(false);
+  const [ppsEnabled, setPpsEnabled] = useState(true);
+  const [ppsActive, setPpsActive] = useState(false);
+  const [ppsInfo, setPpsInfo] = useState(null);
 
   useEffect(() => {
     if (node) {
@@ -314,7 +318,42 @@ function NodeDetail() {
       }
     }
 
-    const pState = nodePowerStates[nodeKey];
+    const pState =
+      nodePowerStates[nodeKey] ||
+      nodePowerStates[String(nodeKey || "").toUpperCase()];
+
+    // Always prefer the freshest source between MSBIN v5 (node.ppsUpdatedAtMs)
+    // and node_power_status (pState._receivedAtMs) so stale PPS=1/0 replies
+    // never overwrite a subsequent LOCKED state.
+    const nodePpsTs = Number(node?.ppsUpdatedAtMs || 0);
+    const pStateTs = Number(pState?._receivedAtMs || 0);
+    const hasNodePps = typeof node?.ppsEnabled === "boolean";
+    const hasPStatePps = Boolean(pState?.pps && typeof pState.pps === "object");
+
+    if (hasPStatePps) {
+      setPpsInfo((prev) => {
+        if (hasNodePps && nodePpsTs > pStateTs) {
+          return {
+            ...pState.pps,
+            enabled: node.ppsEnabled,
+            active: Boolean(node.ppsActive),
+            state: node.ppsActive ? 2 : (node.ppsEnabled ? (pState.pps.state ?? 1) : 0),
+          };
+        }
+        return pState.pps;
+      });
+    }
+
+    if (hasNodePps && (!hasPStatePps || nodePpsTs >= pStateTs)) {
+      setPpsEnabled(node.ppsEnabled);
+      if (typeof node.ppsActive === "boolean") {
+        setPpsActive(node.ppsActive);
+      }
+    } else if (hasPStatePps) {
+      if (typeof pState.pps.enabled === "boolean") setPpsEnabled(pState.pps.enabled);
+      if (typeof pState.pps.active === "boolean") setPpsActive(pState.pps.active);
+    }
+
     if (pState) {
       if (pState.battery) {
         if (typeof pState.battery.percent === "number" && node?.b === undefined && node?.rawPayload?.b === undefined) {
@@ -397,6 +436,66 @@ function NodeDetail() {
       onConfirm: () => executeToggleRail(railName, nextVal),
     });
   };
+
+  const handleTogglePpsMode = (nextVal) => {
+    setPpsEnabled(nextVal);
+    if (!nextVal) {
+      setPpsActive(false);
+      setPpsInfo((prev) => (prev ? { ...prev, enabled: false, active: false, state: 0 } : prev));
+    } else {
+      setPpsActive(false);
+      setPpsInfo((prev) => (prev ? { ...prev, enabled: true, active: false, state: 1 } : { enabled: true, active: false, state: 1 }));
+    }
+    const payload = {
+      type: "node_power_cmd",
+      targetMac: node?.mac || node?.ip || decodedNodeId,
+      targetIp: node?.ip || "",
+      command: "set_pps_mode",
+      data: { pps_enable: nextVal ? 1 : 0 },
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    sendMessage(payload);
+    setLastActionStatus({
+      time: new Date().toLocaleTimeString([], { hour12: false }),
+      text: `DS3231 1-PPS calibration ${nextVal ? "ENABLED (scanning GPIO 26)" : "DISABLED (free-running ESP32 XO, GPIO 26 released)"}`,
+      payload,
+    });
+  };
+
+  const handleQueryPpsStatus = () => {
+    const payload = {
+      type: "node_power_cmd",
+      targetMac: node?.mac || node?.ip || decodedNodeId,
+      targetIp: node?.ip || "",
+      command: "get_pps_status",
+      data: {},
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    sendMessage(payload);
+  };
+
+  // While 1-PPS is in scanning state (enabled but not yet locked and not timed out),
+  // automatically poll get_pps_status so the button flips to ON/LOCKED with live drift_ppm
+  // as soon as DS3231 locks (~2s), or shows No Signal after 10s.
+  useEffect(() => {
+    const isScanning = ppsEnabled && !ppsActive && ppsInfo?.state !== 3;
+    if (!isScanning || !nodeKey) return undefined;
+    const t1 = setTimeout(() => handleQueryPpsStatus(), 2500);
+    const t2 = setTimeout(() => handleQueryPpsStatus(), 5500);
+    const t3 = setTimeout(() => handleQueryPpsStatus(), 11000);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [ppsEnabled, ppsActive, ppsInfo?.state, nodeKey]);
+
+  // Fetch initial PPS diagnostics when entering Sampling tab
+  useEffect(() => {
+    if (activeTab === "sampling" && nodeKey) {
+      handleQueryPpsStatus();
+    }
+  }, [activeTab, nodeKey]);
 
   const handleSaveIp5306Config = () => {
     const payload = {
@@ -676,6 +775,7 @@ function NodeDetail() {
                   <Tab label={tr("Sampling Config", "Cấu hình tần số gửi")} value="sampling" />
                   <Tab label={tr("Power Manager (IP5306)", "Quản lý nguồn (IP5306)")} value="power" />
                   <Tab label={tr("Actuators (3 Channels)", "Điều khiển Actuator (3 kênh)")} value="actuator" />
+                  <Tab label={tr("SD Card", "Thẻ nhớ SD")} value="sdcard" />
                 </Tabs>
               </Box>
 
@@ -843,6 +943,113 @@ function NodeDetail() {
                           </Typography>
                         </Box>
                       </Box>
+                    </Box>
+                  </Box>
+
+                  {/* DS3231 1-PPS Hardware Clock Discipline Control */}
+                  <Box sx={panelSx}>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1.5, mb: 1.5 }}>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography component="h3" sx={sectionTitleSx}>
+                          {tr("DS3231 1-PPS Clock Calibration", "Hiệu chuẩn đồng hồ DS3231 1-PPS")}
+                        </Typography>
+                        <Box
+                          component="span"
+                          sx={statusBadgeSx(
+                            !ppsEnabled
+                              ? "neutral"
+                              : ppsActive
+                                ? "success"
+                                : ppsInfo?.state === 3
+                                  ? "warning"
+                                  : "info"
+                          )}
+                        >
+                          {!ppsEnabled
+                            ? tr("OFF · Free-running XO", "TẮT · Thạch anh ESP32 tự chạy")
+                            : ppsActive
+                              ? tr("LOCKED · 1-PPS Active", "ĐÃ KHÓA · 1-PPS Hoạt động")
+                              : ppsInfo?.state === 3
+                                ? tr("No 1-PPS Signal", "Không có tín hiệu 1-PPS")
+                                : tr("Detecting (10s)...", "Đang dò 1-PPS (10s)...")}
+                        </Box>
+                      </Box>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <Button
+                          size="small"
+                          startIcon={<IoRefreshOutline size={14} />}
+                          onClick={handleQueryPpsStatus}
+                          sx={secondaryBtnSx}
+                        >
+                          {tr("Refresh", "Làm mới")}
+                        </Button>
+                        <Button
+                          size="small"
+                          onClick={() => handleTogglePpsMode(!ppsEnabled)}
+                          sx={
+                            ppsEnabled && ppsActive
+                              ? {
+                                  ...primaryBtnSx,
+                                  minWidth: 108,
+                                  px: 2.25,
+                                  py: 0.65,
+                                  fontWeight: 700,
+                                }
+                              : ppsEnabled && ppsInfo?.state === 3
+                                ? {
+                                    ...secondaryBtnSx,
+                                    minWidth: 108,
+                                    px: 2,
+                                    py: 0.65,
+                                    borderColor: TOKENS.warning,
+                                    color: TOKENS.warning,
+                                  }
+                                : ppsEnabled
+                                  ? {
+                                      ...secondaryBtnSx,
+                                      minWidth: 116,
+                                      px: 2,
+                                      py: 0.65,
+                                      borderColor: TOKENS.accent,
+                                      color: TOKENS.accent,
+                                      backgroundColor: TOKENS.accentSoft,
+                                    }
+                                  : {
+                                      ...secondaryBtnSx,
+                                      minWidth: 108,
+                                      px: 2.25,
+                                      py: 0.65,
+                                    }
+                          }
+                        >
+                          {!ppsEnabled
+                            ? tr("OFF", "Tắt")
+                            : ppsActive
+                              ? tr("ON", "Bật")
+                              : ppsInfo?.state === 3
+                                ? tr("No Signal", "Không có xung")
+                                : "Scanning..."}
+                        </Button>
+                      </Box>
+                    </Box>
+
+                    <Box sx={{ ...wellSx, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1.5 }}>
+                      <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
+                        {ppsEnabled
+                          ? tr(
+                              "Disciplines ESP32 timestamp & 1–10 kHz sampling rate via DS3231 1 Hz TCXO (±2 ppm). Claims GPIO 26 while active.",
+                              "Đồng bộ timestamp & tần số lấy mẫu 1–10 kHz theo DS3231 1 Hz TCXO (±2 ppm). Chiếm chân GPIO 26 khi đang khóa."
+                            )
+                          : tr(
+                              "1-PPS disabled: Node uses raw ESP32 crystal and releases GPIO 26 for PIN_PULSE_1 (DHT11/DHT22).",
+                              "Đã tắt 1-PPS: Node dùng thạch anh ESP32 tự do và giải phóng chân GPIO 26 cho PIN_PULSE_1 (DHT11/DHT22)."
+                            )}
+                      </Typography>
+                      {ppsInfo && (
+                        <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, ...monoSx }}>
+                          {`GPIO ${ppsInfo.gpio ?? 26} · Drift: ${Number.isFinite(Number(ppsInfo.drift_ppm)) ? `${Number(ppsInfo.drift_ppm) >= 0 ? "+" : ""}${Number(ppsInfo.drift_ppm).toFixed(2)}` : "0.00"} ppm · Pulses: ${ppsInfo.pulses ?? 0}`}
+                        </Typography>
+                      )}
                     </Box>
                   </Box>
 
@@ -1262,6 +1469,18 @@ function NodeDetail() {
                     </Box>
                   )}
                 </>
+              )}
+
+              {/* TAB 4: SD CARD STORAGE MANAGER */}
+              {activeTab === "sdcard" && (
+                <SdCardManagerPanel
+                  scope="node"
+                  gwId={node?.gw_id || ""}
+                  targetMac={nodeKey}
+                  deviceLabel={node?.nodeName || ""}
+                  online={Boolean(node?.online)}
+                  title={tr(`Node SD Card (${nodeKey})`, `Quản lý thẻ nhớ SD Node (${nodeKey})`)}
+                />
               )}
             </Box>
           </Grid>

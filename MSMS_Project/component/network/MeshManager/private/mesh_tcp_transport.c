@@ -6,6 +6,7 @@
 #include "PowerManager.h"
 #include "SensorManager.h"
 #include "SensorRegistry.h"
+#include "StorageManager.h"
 #include "TimeManager.h"
 #include "cJSON.h"
 #include "esp_event.h"
@@ -477,9 +478,19 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
   const char *type_str = type_item->valuestring;
   bool is_power = (strcmp(type_str, "node_power_cmd") == 0);
   bool is_actuator = (strcmp(type_str, "node_actuator_cmd") == 0);
-  if (!is_power && !is_actuator) {
+  bool is_sd_cmd = (strcmp(type_str, "sd_cmd") == 0);
+  if (!is_power && !is_actuator && !is_sd_cmd) {
     cJSON_Delete(root);
     return false;
+  }
+
+  if (is_sd_cmd) {
+    cJSON *scope_item = cJSON_GetObjectItem(root, "scope");
+    if (scope_item != NULL && cJSON_IsString(scope_item) &&
+        strcmp(scope_item->valuestring, "gateway") == 0) {
+      cJSON_Delete(root);
+      return true;
+    }
   }
 
   cJSON *target_item = cJSON_GetObjectItem(root, "targetMac");
@@ -514,25 +525,47 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
         bool en3 = cJSON_IsBool(r3) ? cJSON_IsTrue(r3) : (r3->valueint != 0);
         (void)PowerManager_SetState(POWER_CHANNEL_3V3, en3);
       }
+    } else if (strcmp(cmd, "set_pps_mode") == 0 && data_obj != NULL &&
+               cJSON_IsObject(data_obj)) {
+      cJSON *pps_item = cJSON_GetObjectItem(data_obj, "pps_enable");
+      if (pps_item == NULL) {
+        pps_item = cJSON_GetObjectItem(data_obj, "enabled");
+      }
+      if (pps_item != NULL &&
+          (cJSON_IsBool(pps_item) || cJSON_IsNumber(pps_item))) {
+        bool en_pps = cJSON_IsBool(pps_item) ? cJSON_IsTrue(pps_item)
+                                             : (pps_item->valueint != 0);
+        (void)TimeManager_SetPpsEnabled(en_pps);
+      }
     }
 
     bool state_5v = PowerManager_GetState(POWER_CHANNEL_5V);
     bool state_3v3 = PowerManager_GetState(POWER_CHANNEL_3V3);
     uint8_t bat_pct = (data != NULL) ? data->objectInfo.batteryInfo.levelPercent : 0;
     bool charging = (data != NULL) ? data->objectInfo.batteryInfo.is_charging : false;
+    time_calib_info_t pps_info;
+    TimeManager_GetCalibInfo(&pps_info);
+    bool pps_enabled = TimeManager_IsPpsEnabled();
+    bool pps_active = TimeManager_IsPpsActive();
 
-    char resp[256];
+    char resp[384];
     int resp_len = snprintf(
         resp, sizeof(resp),
         "{\"type\":\"node_power_status\",\"mac\":\"%s\","
         "\"rails\":{\"rail_5v\":%s,\"rail_3v3\":%s},"
-        "\"battery\":{\"percent\":%u,\"is_charging\":%s}}",
+        "\"battery\":{\"percent\":%u,\"is_charging\":%s},"
+        "\"pps\":{\"enabled\":%s,\"active\":%s,\"state\":%d,"
+        "\"gpio\":%d,\"drift_ppm\":%.2f,\"pulses\":%" PRIu32 "}}",
         self_mac, state_5v ? "true" : "false", state_3v3 ? "true" : "false",
-        (unsigned)bat_pct, charging ? "true" : "false");
+        (unsigned)bat_pct, charging ? "true" : "false",
+        pps_enabled ? "true" : "false", pps_active ? "true" : "false",
+        (int)pps_info.state, pps_info.pps_gpio, pps_info.drift_ppm,
+        pps_info.pulse_count);
     if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
       emit_upstream_control_frame(transport, resp, (size_t)resp_len);
-      ESP_LOGI(TAG, "Executed node_power_cmd on %s (5V=%d, 3V3=%d)", self_mac,
-               (int)state_5v, (int)state_3v3);
+      ESP_LOGI(TAG, "Executed node_power_cmd (%s) on %s (5V=%d, 3V3=%d, PPS=%d/%d)",
+               cmd, self_mac, (int)state_5v, (int)state_3v3,
+               (int)pps_enabled, (int)pps_active);
     }
   } else if (is_actuator) {
     (void)ActuatorManager_Init();
@@ -583,6 +616,101 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
       emit_upstream_control_frame(transport, resp, (size_t)resp_len);
       ESP_LOGI(TAG, "Executed node_actuator_cmd (%s) on %s [1=%d,2=%d,3=%d]",
                action, self_mac, (int)s1, (int)s2, (int)s3);
+    }
+  } else if (is_sd_cmd) {
+    static char s_sd_work[600];
+    static char s_sd_resp[860];
+    cJSON *act_item = cJSON_GetObjectItem(root, "action");
+    cJSON *req_item = cJSON_GetObjectItem(root, "req_id");
+    const char *action = (act_item != NULL && cJSON_IsString(act_item))
+                             ? act_item->valuestring
+                             : "status";
+    const char *req_id = (req_item != NULL && cJSON_IsString(req_item))
+                             ? req_item->valuestring
+                             : "";
+
+    if (strcmp(action, "download") == 0) {
+      cJSON *path_item = cJSON_GetObjectItem(root, "path");
+      cJSON *off_item = cJSON_GetObjectItem(root, "offset");
+      cJSON *sz_item = cJSON_GetObjectItem(root, "chunk_size");
+      const char *rel_path = (path_item != NULL && cJSON_IsString(path_item))
+                                 ? path_item->valuestring
+                                 : "";
+      uint32_t offset = (off_item != NULL && cJSON_IsNumber(off_item) && off_item->valuedouble >= 0)
+                            ? (uint32_t)off_item->valuedouble
+                            : 0U;
+      uint16_t chunk_sz = (sz_item != NULL && cJSON_IsNumber(sz_item) && sz_item->valueint > 0)
+                              ? (uint16_t)sz_item->valueint
+                              : 420U;
+      if (chunk_sz > 420U) chunk_sz = 420U;
+
+      uint32_t fsize = 0;
+      uint16_t raw_rd = 0;
+      bool eof = true;
+      esp_err_t rd_err = StorageManager_ReadChunkB64(
+          rel_path, offset, chunk_sz, s_sd_work, sizeof(s_sd_work), &fsize, &raw_rd, &eof);
+      int n = snprintf(
+          s_sd_resp, sizeof(s_sd_resp),
+          "{\"type\":\"sd_chunk\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"%s\","
+          "\"ok\":%s,\"path\":\"%s\",\"offset\":%" PRIu32 ",\"size\":%" PRIu32
+          ",\"len\":%u,\"eof\":%s,\"b64\":\"%s\"}",
+          self_mac, req_id, (rd_err == ESP_OK) ? "true" : "false",
+          rel_path, offset, fsize, (unsigned)raw_rd, eof ? "true" : "false",
+          (rd_err == ESP_OK) ? s_sd_work : "");
+      if (n > 0 && (size_t)n < sizeof(s_sd_resp)) {
+        emit_upstream_control_frame(transport, s_sd_resp, (size_t)n);
+      }
+    } else if (strcmp(action, "list") == 0) {
+      cJSON *page_item = cJSON_GetObjectItem(root, "page");
+      int page = (page_item != NULL && cJSON_IsNumber(page_item)) ? page_item->valueint : 0;
+      bool has_more = false;
+      int total = 0;
+      esp_err_t lerr = StorageManager_ListFilesJson(
+          s_sd_work, sizeof(s_sd_work), page, 6, &has_more, &total);
+      sd_storage_status_t st;
+      StorageManager_GetStatus(&st);
+      int n = snprintf(
+          s_sd_resp, sizeof(s_sd_resp),
+          "{\"type\":\"sd_resp\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"%s\","
+          "\"action\":\"list\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
+          "\"total_kb\":%" PRIu32 ",\"free_kb\":%" PRIu32 ",\"used_pct\":%u,"
+          "\"page\":%d,\"has_more\":%s,\"total\":%d,\"files\":%s}",
+          self_mac, req_id, (lerr == ESP_OK) ? "true" : "false",
+          StorageManager_StateToStr(st.state), st.mounted ? "true" : "false",
+          st.total_kb, st.free_kb, (unsigned)st.used_pct,
+          page, has_more ? "true" : "false", total,
+          (lerr == ESP_OK) ? s_sd_work : "[]");
+      if (n > 0 && (size_t)n < sizeof(s_sd_resp)) {
+        emit_upstream_control_frame(transport, s_sd_resp, (size_t)n);
+      }
+    } else {
+      esp_err_t op_err = ESP_OK;
+      uint32_t deleted = 0;
+      if (strcmp(action, "eject") == 0) {
+        op_err = StorageManager_SafeEject();
+      } else if (strcmp(action, "mount") == 0) {
+        op_err = StorageManager_Remount();
+      } else if (strcmp(action, "reset") == 0) {
+        op_err = StorageManager_ResetCard(&deleted);
+      }
+      sd_storage_status_t st;
+      StorageManager_GetStatus(&st);
+      char resp[384];
+      int n = snprintf(
+          resp, sizeof(resp),
+          "{\"type\":\"sd_resp\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"%s\","
+          "\"action\":\"%s\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
+          "\"total_kb\":%" PRIu32 ",\"free_kb\":%" PRIu32 ",\"used_pct\":%u,"
+          "\"boot_cnt\":%" PRIu32 ",\"outage_count\":%" PRIu32 ",\"replayed_frames\":%" PRIu32
+          ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\",\"deleted\":%" PRIu32 "}",
+          self_mac, req_id, action, (op_err == ESP_OK) ? "true" : "false",
+          StorageManager_StateToStr(st.state), st.mounted ? "true" : "false",
+          st.total_kb, st.free_kb, (unsigned)st.used_pct,
+          st.boot_cnt, st.outage_count, st.replayed_frames,
+          st.cur_dir, st.cur_file, deleted);
+      if (n > 0 && (size_t)n < sizeof(resp)) {
+        emit_upstream_control_frame(transport, resp, (size_t)n);
+      }
     }
   }
 
@@ -1058,7 +1186,8 @@ static bool node_handle_incoming_frame(const uint8_t *frame, size_t length,
         mesh_tcp_transport_notify_freq_status(transport);
       }
     } else if (strcmp(type_item->valuestring, "node_power_cmd") == 0 ||
-               strcmp(type_item->valuestring, "node_actuator_cmd") == 0) {
+               strcmp(type_item->valuestring, "node_actuator_cmd") == 0 ||
+               strcmp(type_item->valuestring, "sd_cmd") == 0) {
       (void)mesh_tcp_transport_handle_control_cmd(
           transport, transport ? transport->data : NULL, json_str, length);
     } else if (strcmp(type_item->valuestring, "sensor_schema_query") == 0) {
@@ -1336,6 +1465,31 @@ static void run_node(mesh_tcp_transport_t *transport) {
         transport->tx_since_ack++;
       }
     }
+
+    /* Proactive SD state sync upstream whenever hardware button or storage changes state */
+    sd_storage_status_t sd_st;
+    StorageManager_GetStatus(&sd_st);
+    if (transport->has_sd_state && (uint8_t)sd_st.state != transport->last_sd_state) {
+      char self_mac[18] = {0};
+      get_self_sta_mac_str(self_mac);
+      char sd_sync[384];
+      int sn = snprintf(
+          sd_sync, sizeof(sd_sync),
+          "{\"type\":\"sd_resp\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"\","
+          "\"action\":\"sync\",\"ok\":true,\"state\":\"%s\",\"mounted\":%s,"
+          "\"total_kb\":%" PRIu32 ",\"free_kb\":%" PRIu32 ",\"used_pct\":%u,"
+          "\"boot_cnt\":%" PRIu32 ",\"outage_count\":%" PRIu32 ",\"replayed_frames\":%" PRIu32
+          ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\"}\n",
+          self_mac, StorageManager_StateToStr(sd_st.state),
+          sd_st.mounted ? "true" : "false", sd_st.total_kb, sd_st.free_kb,
+          (unsigned)sd_st.used_pct, sd_st.boot_cnt, sd_st.outage_count,
+          sd_st.replayed_frames, sd_st.cur_dir, sd_st.cur_file);
+      if (sn > 0 && (size_t)sn < sizeof(sd_sync)) {
+        (void)send_all(transport->node_socket, (const uint8_t *)sd_sync, (size_t)sn);
+      }
+    }
+    transport->last_sd_state = (uint8_t)sd_st.state;
+    transport->has_sd_state = true;
   }
 
   /* In Stress Test mode, send ONLY the pure stress waveform stream. */

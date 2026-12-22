@@ -1,9 +1,11 @@
 #include "mesh_highrate.h"
 
+#include "TimeManager.h"
 #include "driver/gptimer.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_mesh_lite.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include <inttypes.h>
@@ -15,6 +17,10 @@
 static const char *TAG = "MeshFreq";
 
 #define HIGHRATE_BATCH_QUEUE_DEPTH 8
+/* 10 MHz gptimer resolution (0.1 us/tick, exact divisor of 80 MHz APB & 40 MHz XTAL) */
+#define HIGHRATE_GPTIMER_RES_HZ 10000000ULL
+#define HIGHRATE_GPTIMER_TICKS_PER_US 10.0
+#define HIGHRATE_TRIM_WINDOW_US 100000LL /* Re-evaluate fractional phase trim every 100 ms */
 
 static gptimer_handle_t s_gptimer = NULL;
 static QueueHandle_t s_batch_queue = NULL;
@@ -42,6 +48,12 @@ static volatile uint16_t s_batch_size = 1;
 static volatile bool s_timer_active = false;
 static volatile uint32_t s_batch_seq = 0;
 static volatile uint32_t s_dropped_batches = 0;
+
+/* 1-PPS Sample-Rate Discipline state (task context only, zero ISR overhead) */
+static uint64_t s_nominal_alarm_ticks = 10000ULL;
+static uint64_t s_current_alarm_ticks = 10000ULL;
+static int64_t s_last_trim_esp_us = 0;
+static double s_rate_phase_err_ticks = 0.0;
 
 /* Per-port cached latest real sensor values (Port 1..3, pushed by SensorManager, ISR-safe reads) */
 #define MESH_HIGHRATE_MAX_PORTS 3U
@@ -319,6 +331,7 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
       }
 
       if (pb->count == 0U) {
+        pb->t0_esp_us = esp_timer_get_time();
         pb->t0_ms = 0;
         pb->rate_hz = p_freq;
         pb->scale = eff_scale;
@@ -403,7 +416,8 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
   }
 
   if (s_building_batch.count == 0) {
-    s_building_batch.t0_ms = 0; /* Stamped on pop in task context (IRAM-safe) */
+    s_building_batch.t0_esp_us = esp_timer_get_time(); /* Sample[0] exact capture (IRAM-safe) */
+    s_building_batch.t0_ms = 0; /* Converted via TimeManager_EspUsToEpochUs on pop */
     s_building_batch.rate_hz = cur_freq;
     s_building_batch.scale = scale;
     s_building_batch.peak = stress ? ((wave == MESH_STRESS_WAVE_SINE)
@@ -469,7 +483,7 @@ esp_err_t mesh_highrate_init(mesh_highrate_wake_fn wake_cb,
     gptimer_config_t timer_cfg = {
         .clk_src = GPTIMER_CLK_SRC_DEFAULT,
         .direction = GPTIMER_COUNT_UP,
-        .resolution_hz = 1000000, /* 1 MHz => 1 us tick */
+        .resolution_hz = (uint32_t)HIGHRATE_GPTIMER_RES_HZ, /* 10 MHz => 0.1 us tick */
     };
     esp_err_t err = gptimer_new_timer(&timer_cfg, &s_gptimer);
     if (err != ESP_OK) {
@@ -580,13 +594,24 @@ static esp_err_t apply_timer_config(mesh_stress_wave_t wave,
       (!stress_test && max_hr_hz > MESH_BATCH_THRESHOLD_HZ) ||
       (stress_test && s_freq_hz > 0U);
   if (need_timer && base_hz > 0U) {
-    uint64_t period_us = 1000000ULL / (uint64_t)base_hz;
-    if (period_us < 100ULL) {
-      period_us = 100ULL; /* Hard floor: 10,000 Hz */
+    uint32_t dt_q10 = TimeManager_GetSecondTicksUsQ10();
+    double sec_ticks = ((double)dt_q10 * HIGHRATE_GPTIMER_TICKS_PER_US) / 1024.0;
+    uint64_t nominal_ticks = HIGHRATE_GPTIMER_RES_HZ / (uint64_t)base_hz;
+    uint64_t period_ticks = (uint64_t)llround(sec_ticks / (double)base_hz);
+    if (nominal_ticks < 1000ULL) {
+      nominal_ticks = 1000ULL; /* Hard floor: 10,000 Hz (100 us = 1000 ticks @ 10 MHz) */
+    }
+    if (period_ticks < 950ULL) {
+      period_ticks = 950ULL;
     }
 
+    s_nominal_alarm_ticks = nominal_ticks;
+    s_current_alarm_ticks = period_ticks;
+    s_last_trim_esp_us = esp_timer_get_time();
+    s_rate_phase_err_ticks = 0.0;
+
     gptimer_alarm_config_t alarm_cfg = {
-        .alarm_count = period_us,
+        .alarm_count = period_ticks,
         .reload_count = 0,
         .flags.auto_reload_on_alarm = true,
     };
@@ -748,6 +773,81 @@ void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid) {
   s_port_valid[idx] = true;
 }
 
+/**
+ * @brief First-order fractional phase-accumulator rate trim (task context).
+ *        Adjusts 10 MHz gptimer alarm_count by +/-1 tick (0.1 us) only when
+ *        accumulated crystal drift reaches one trim window, eliminating
+ *        long-term sample-count slip with zero ISR overhead.
+ */
+static void highrate_disciplined_rate_trim(void) {
+  if (!s_timer_active || s_gptimer == NULL || s_timer_base_hz == 0U ||
+      !TimeManager_IsPpsActive()) {
+    return;
+  }
+
+  int64_t now_us = esp_timer_get_time();
+  int64_t elapsed_us = now_us - s_last_trim_esp_us;
+  if (elapsed_us < HIGHRATE_TRIM_WINDOW_US) {
+    return;
+  }
+  s_last_trim_esp_us = now_us;
+
+  if (elapsed_us > 5000000LL) {
+    /* Reset accumulator after long pause */
+    s_rate_phase_err_ticks = 0.0;
+    return;
+  }
+
+  uint32_t dt_q10 = TimeManager_GetSecondTicksUsQ10();
+  double ideal_ticks =
+      (((double)dt_q10 * HIGHRATE_GPTIMER_TICKS_PER_US) / 1024.0) /
+      (double)s_timer_base_hz;
+  double cycles_in_win =
+      ((double)elapsed_us * HIGHRATE_GPTIMER_TICKS_PER_US) /
+      (double)s_current_alarm_ticks;
+  s_rate_phase_err_ticks +=
+      (ideal_ticks - (double)s_current_alarm_ticks) * cycles_in_win;
+
+  int64_t base_rounded = (int64_t)llround(ideal_ticks);
+  int64_t target_ticks = base_rounded;
+  double next_win_cycles =
+      ((double)HIGHRATE_TRIM_WINDOW_US * HIGHRATE_GPTIMER_TICKS_PER_US) /
+      (double)base_rounded;
+  if (next_win_cycles < 1.0) {
+    next_win_cycles = 1.0;
+  }
+
+  if (s_rate_phase_err_ticks >= next_win_cycles) {
+    target_ticks = base_rounded + 1;
+  } else if (s_rate_phase_err_ticks <= -next_win_cycles) {
+    target_ticks = base_rounded - 1;
+  }
+
+  /* Safety clamp within +/-0.2% of nominal period */
+  int64_t margin = (int64_t)(s_nominal_alarm_ticks / 500ULL) + 2;
+  int64_t min_t = (int64_t)s_nominal_alarm_ticks - margin;
+  int64_t max_t = (int64_t)s_nominal_alarm_ticks + margin;
+  if (min_t < 950) {
+    min_t = 950;
+  }
+  if (target_ticks < min_t) {
+    target_ticks = min_t;
+  } else if (target_ticks > max_t) {
+    target_ticks = max_t;
+  }
+
+  if ((uint64_t)target_ticks != s_current_alarm_ticks) {
+    gptimer_alarm_config_t alarm_cfg = {
+        .alarm_count = (uint64_t)target_ticks,
+        .reload_count = 0,
+        .flags.auto_reload_on_alarm = true,
+    };
+    if (gptimer_set_alarm_action(s_gptimer, &alarm_cfg) == ESP_OK) {
+      s_current_alarm_ticks = (uint64_t)target_ticks;
+    }
+  }
+}
+
 bool mesh_highrate_pop_batch(mesh_highrate_batch_t *out_batch) {
   if (out_batch == NULL || s_batch_queue == NULL) {
     return false;
@@ -755,8 +855,20 @@ bool mesh_highrate_pop_batch(mesh_highrate_batch_t *out_batch) {
   if (xQueueReceive(s_batch_queue, out_batch, 0) != pdTRUE) {
     return false;
   }
+  highrate_disciplined_rate_trim();
   if (out_batch->t0_ms == 0) {
-    out_batch->t0_ms = current_epoch_ms();
+    if (out_batch->t0_esp_us > 0) {
+      uint64_t ep_us = TimeManager_EspUsToEpochUs(out_batch->t0_esp_us);
+      if (ep_us >= 1577836800000000ULL) {
+        out_batch->t0_ms = ep_us / 1000ULL;
+      }
+    }
+    if (out_batch->t0_ms == 0) {
+      out_batch->t0_ms = TimeManager_GetEpochTimeMs();
+    }
+    if (out_batch->t0_ms == 0) {
+      out_batch->t0_ms = current_epoch_ms();
+    }
   }
   return true;
 }

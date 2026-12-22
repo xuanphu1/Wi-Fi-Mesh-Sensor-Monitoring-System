@@ -20,9 +20,13 @@
 #define BUTTON_GPIO_ACTIVE_LEVEL CONFIG_BUTTON_DIGITAL_ACTIVE_LEVEL
 #define BUTTON_GPIO_DEBOUNCE_MS CONFIG_BUTTON_DIGITAL_DEBOUNCE_MS
 
+#define BUTTON_BACK_LONG_PRESS_MS 3000U
+
 static button_type_t s_last_gpio_sample = BTN_NONE;
 static button_type_t s_last_gpio_stable = BTN_NONE;
 static TickType_t s_gpio_sample_tick = 0;
+static TickType_t s_gpio_back_press_tick = 0;
+static bool s_gpio_back_long_fired = false;
 
 static const char *button_to_name(button_type_t btn) {
   switch (btn) {
@@ -34,6 +38,8 @@ static const char *button_to_name(button_type_t btn) {
     return "BTN_SEL";
   case BTN_BACK:
     return "BTN_BACK";
+  case BTN_BACK_LONG:
+    return "BTN_BACK_LONG";
   default:
     return "BTN_NONE";
   }
@@ -98,8 +104,26 @@ button_type_t ReadButtonStatus(void) {
 
   button_type_t result = BTN_NONE;
   if (s_last_gpio_stable == BTN_NONE && raw != BTN_NONE) {
-    result = raw;
-    ESP_LOGD(TAG_BUTTON_MANAGER, "Button pressed: %s", button_to_name(result));
+    if (raw == BTN_BACK) {
+      s_gpio_back_press_tick = now;
+      s_gpio_back_long_fired = false;
+    } else {
+      result = raw;
+      ESP_LOGD(TAG_BUTTON_MANAGER, "Button pressed: %s", button_to_name(result));
+    }
+  } else if (s_last_gpio_stable == BTN_BACK && raw == BTN_BACK) {
+    if (!s_gpio_back_long_fired &&
+        (now - s_gpio_back_press_tick) >= pdMS_TO_TICKS(BUTTON_BACK_LONG_PRESS_MS)) {
+      s_gpio_back_long_fired = true;
+      result = BTN_BACK_LONG;
+      ESP_LOGI(TAG_BUTTON_MANAGER, "Button long-pressed (>=3s): BTN_BACK_LONG");
+    }
+  } else if (s_last_gpio_stable == BTN_BACK && raw != BTN_BACK) {
+    if (!s_gpio_back_long_fired) {
+      result = BTN_BACK;
+      ESP_LOGD(TAG_BUTTON_MANAGER, "Button short-pressed: BTN_BACK");
+    }
+    s_gpio_back_long_fired = false;
   }
 
   s_last_gpio_stable = raw;
@@ -255,11 +279,31 @@ button_type_t ReadButtonStatus(void) {
     s_last_status_log_tick = now;
   }
 
+  static TickType_t s_adc_back_press_tick = 0;
+  static bool s_adc_back_long_fired = false;
+
   button_type_t result = BTN_NONE;
   if (s_last_zone == ZONE_NONE && z != ZONE_NONE) {
-    result = zone_to_button(z);
-    ESP_LOGD(TAG_BUTTON_MANAGER, "Button pressed: raw=%d zone=%d", s_last_adc_raw,
-             (int)z);
+    if (z == ZONE_BACK) {
+      s_adc_back_press_tick = now;
+      s_adc_back_long_fired = false;
+    } else {
+      result = zone_to_button(z);
+      ESP_LOGD(TAG_BUTTON_MANAGER, "Button pressed: raw=%d zone=%d", s_last_adc_raw,
+               (int)z);
+    }
+  } else if (s_last_zone == ZONE_BACK && z == ZONE_BACK) {
+    if (!s_adc_back_long_fired &&
+        (now - s_adc_back_press_tick) >= pdMS_TO_TICKS(3000U)) {
+      s_adc_back_long_fired = true;
+      result = BTN_BACK_LONG;
+      ESP_LOGI(TAG_BUTTON_MANAGER, "ADC Button long-pressed (>=3s): BTN_BACK_LONG");
+    }
+  } else if (s_last_zone == ZONE_BACK && z != ZONE_BACK) {
+    if (!s_adc_back_long_fired) {
+      result = BTN_BACK;
+    }
+    s_adc_back_long_fired = false;
   }
 
   s_last_zone = z;

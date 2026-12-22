@@ -39,4 +39,21 @@
 #define PIN_POWER_3V3 ((gpio_num_t)CONFIG_PIN_POWER_3V3)
 #define PIN_POWER_5V ((gpio_num_t)CONFIG_PIN_POWER_5V)
 
+/* RTC 1-PPS — menu "PinManager — RTC 1-PPS" */
+#ifdef CONFIG_PIN_RTC_PPS
+#define PIN_RTC_PPS ((gpio_num_t)CONFIG_PIN_RTC_PPS)
+#else
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define PIN_RTC_PPS ((gpio_num_t)26)
+#else
+#define PIN_RTC_PPS ((gpio_num_t)-1)
+#endif
+#endif
+
+#ifdef CONFIG_RTC_PPS_DETECT_TIMEOUT_MS
+#define PIN_RTC_PPS_DETECT_TIMEOUT_MS CONFIG_RTC_PPS_DETECT_TIMEOUT_MS
+#else
+#define PIN_RTC_PPS_DETECT_TIMEOUT_MS 10000
+#endif
+
 #endif /* PIN_MANAGER_H */

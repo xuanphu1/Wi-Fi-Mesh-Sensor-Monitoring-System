@@ -173,8 +173,11 @@ extern "C" {
 
 /* SD Card errors */
 #define MRS_ERR_SDCARD_BASE         (MRS_ERR_DRIVERS_BASE + 0x50)
-#define MRS_ERR_SDCARD_INIT_FAILED      (MRS_ERR_SDCARD_BASE + 0x01)  ///< SD Card initialization failed
-#define MRS_ERR_SDCARD_WRITE_FAILED     (MRS_ERR_SDCARD_BASE + 0x02)  ///< SD Card write failed
+#define MRS_ERR_SDCARD_INIT_FAILED      (MRS_ERR_SDCARD_BASE + 0x01)  ///< SD Card initialization failed (0x5051)
+#define MRS_ERR_SDCARD_WRITE_FAILED     (MRS_ERR_SDCARD_BASE + 0x02)  ///< SD Card write failed (0x5052)
+#define MRS_ERR_SDCARD_LOW_SPACE        (MRS_ERR_SDCARD_BASE + 0x03)  ///< SD Card free space < 10% (0x5053)
+#define MRS_ERR_SDCARD_FULL             (MRS_ERR_SDCARD_BASE + 0x04)  ///< SD Card free space < 2%, logging paused (0x5054)
+#define MRS_ERR_SDCARD_EJECTED          (MRS_ERR_SDCARD_BASE + 0x05)  ///< SD Card safely unmounted (0x5055)
 
 /* ============================================================================
  * UTILS MODULE ERROR CODES (0x06xx)
@@ -298,6 +301,8 @@ uint16_t system_err_get_code(system_err_t err);
  * @param err          Error code cần lưu.
  */
 void ErrorCodes_PushError(uint16_t *error_buffer, size_t capacity, system_err_t err);
+void ErrorCodes_ClearRange(uint16_t *error_buffer, size_t capacity,
+                           uint16_t min_code, uint16_t max_code);
 
 #ifdef __cplusplus
 }

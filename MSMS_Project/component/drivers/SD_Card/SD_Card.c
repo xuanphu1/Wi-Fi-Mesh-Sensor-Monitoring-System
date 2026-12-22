@@ -1,48 +1,130 @@
 #include "SD_Card.h"
+#include "driver/gpio.h"
+#include "driver/spi_common.h"
+#include "esp_log.h"
 
-sdmmc_card_t *sdcard; // Global handle for SD API wrappers
-esp_err_t initSDCard(void)
+sdmmc_card_t *sdcard = NULL; // Global handle for SD API wrappers
+static bool s_sd_bus_ready = false;
+
+static void sd_set_cs_idle_high(void)
 {
+    gpio_config_t cs_cfg = {
+        .pin_bit_mask = 1ULL << CONFIG_CS_SDCARD,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&cs_cfg);
+    gpio_set_level(CONFIG_CS_SDCARD, 1);
+}
+
+static esp_err_t init_sd_card_internal(bool quiet)
+{
+    if (sdcard != NULL)
+    {
+        return ESP_OK;
+    }
+
     esp_vfs_fat_sdmmc_mount_config_t mount_config = {
         .format_if_mount_failed = false,
-        .max_files = 5,
+        .max_files = 4,
         .allocation_unit_size = 16 * 1024};
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = CONFIG_SPI_HOST_SDCARD; 
+    host.slot = CONFIG_SPI_HOST_SDCARD;
 
-    spi_bus_config_t bus_cfg = {
-        .mosi_io_num = CONFIG_MOSI_SDCARD,
-        .miso_io_num = CONFIG_MISO_SDCARD,
-        .sclk_io_num = CONFIG_CLK_SDCARD,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = 4000,
-    };
+    sd_set_cs_idle_high();
+    gpio_set_pull_mode(CONFIG_MISO_SDCARD, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
 
-    // DMA channel 2 for SPI host (see IDF SD SPI examples)
-    esp_err_t ret = spi_bus_initialize(host.slot, &bus_cfg, 2); 
-    if (ret != ESP_OK)
+    if (!s_sd_bus_ready)
     {
-        printf("Failed to initialize VSPI bus (DMA ch 2). Err: 0x%x\n", ret);
-        return ret;
+        spi_bus_config_t bus_cfg = {
+            .mosi_io_num = CONFIG_MOSI_SDCARD,
+            .miso_io_num = CONFIG_MISO_SDCARD,
+            .sclk_io_num = CONFIG_CLK_SDCARD,
+            .quadwp_io_num = -1,
+            .quadhd_io_num = -1,
+            .max_transfer_sz = 4000,
+        };
+
+        // DMA channel 2 for SPI host (see IDF SD SPI examples)
+        esp_err_t bus_ret = spi_bus_initialize(host.slot, &bus_cfg, 2);
+        if (bus_ret != ESP_OK && bus_ret != ESP_ERR_INVALID_STATE)
+        {
+            if (!quiet)
+            {
+                printf("Failed to initialize VSPI bus (DMA ch 2). Err: 0x%x\n", bus_ret);
+            }
+            return bus_ret;
+        }
+        s_sd_bus_ready = true;
     }
 
     sdspi_device_config_t slot_config = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot_config.gpio_cs = CONFIG_CS_SDCARD;
     slot_config.host_id = host.slot;
 
-    ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_config, &mount_config, &sdcard);
+    if (quiet)
+    {
+        esp_log_level_set("sdmmc_cmd", ESP_LOG_NONE);
+        esp_log_level_set("sdspi_transaction", ESP_LOG_NONE);
+        esp_log_level_set("sdmmc_common", ESP_LOG_NONE);
+        esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);
+        esp_log_level_set("diskio_sdmmc", ESP_LOG_NONE);
+    }
+
+    esp_err_t ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_config, &mount_config, &sdcard);
+
+    if (quiet)
+    {
+        esp_log_level_set("sdmmc_cmd", ESP_LOG_ERROR);
+        esp_log_level_set("sdspi_transaction", ESP_LOG_ERROR);
+        esp_log_level_set("sdmmc_common", ESP_LOG_ERROR);
+        esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_ERROR);
+        esp_log_level_set("diskio_sdmmc", ESP_LOG_ERROR);
+    }
+
     if (ret != ESP_OK)
     {
-        printf("Failed to mount filesystem. err: 0x%x\n", ret);
-        spi_bus_free(host.slot);
+        sdcard = NULL;
+        sd_set_cs_idle_high();
+        if (!quiet)
+        {
+            printf("Failed to mount filesystem. err: 0x%x\n", ret);
+        }
         return ret;
     }
 
     printf("SD Card mounted successfully on VSPI (DMA ch 2)!\n");
     sdmmc_card_print_info(stdout, sdcard);
     return ESP_OK;
+}
+
+esp_err_t initSDCard(void)
+{
+    return init_sd_card_internal(false);
+}
+
+esp_err_t initSDCardQuiet(void)
+{
+    return init_sd_card_internal(true);
+}
+
+void deinitSDCard(void)
+{
+    if (sdcard != NULL)
+    {
+        esp_vfs_fat_sdcard_unmount(MOUNT_POINT, sdcard);
+        sdcard = NULL;
+    }
+    sd_set_cs_idle_high();
+}
+
+bool isSD_CardMounted(void)
+{
+    return (sdcard != NULL);
 }
 
 esp_err_t writeSD_Card(const char *filename, const char *data)
@@ -136,11 +218,13 @@ esp_err_t renameSD_Card(const char *oldname, const char *newname)
 
 esp_err_t getSD_CardSpaceKB(uint32_t *total_kb, uint32_t *free_kb)
 {
-    if (sdcard == NULL) return ESP_FAIL;
     if (total_kb == NULL || free_kb == NULL)
     {
         return ESP_ERR_INVALID_ARG;
     }
+    *total_kb = 0;
+    *free_kb = 0;
+    if (sdcard == NULL) return ESP_FAIL;
 
     uint64_t total_bytes = 0;
     uint64_t free_bytes = 0;

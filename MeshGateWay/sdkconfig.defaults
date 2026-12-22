@@ -35,4 +35,9 @@ CONFIG_LV_MEM_SIZE_KILOBYTES=32
 # Higher TCP send buffer for sustained 10 kHz MSBIN WSS uplink without poll_write stalls
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=11520
 
+# Enable FatFS Long File Names (LFN) and 512B sector buffer (SD card native; saves ~20KB heap)
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=64
+CONFIG_FATFS_SECTOR_512=y
+
  

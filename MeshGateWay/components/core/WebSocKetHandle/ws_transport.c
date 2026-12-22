@@ -232,6 +232,8 @@ void ws_transport_event_handler(void *arg, esp_event_base_t base,
                        strcmp(t_str, "node_actuator_cmd") == 0 ||
                        strcmp(t_str, "sensor_schema_query") == 0) {
               uart_to_node_send_raw_json(json_buf);
+            } else if (strcmp(t_str, "sd_cmd") == 0) {
+              ws_handle_sd_command(root, json_buf);
             }
           }
           if (cJSON_IsString(j_version)) {

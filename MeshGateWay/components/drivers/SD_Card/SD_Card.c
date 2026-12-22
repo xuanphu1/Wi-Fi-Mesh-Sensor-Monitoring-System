@@ -3,27 +3,38 @@
 #include "SD_Card.h"
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
+#include "esp_log.h"
 
-sdmmc_card_t *sdcard; // Toàn cục để hàm nào cũng dùng được
-esp_err_t initSDCard(void)
+sdmmc_card_t *sdcard = NULL; // Toàn cục để hàm nào cũng dùng được
+static bool s_sd_bus_ready = false;
+static int s_sd_host_slot = SPI2_HOST;
+
+static void sd_card_set_cs_idle_high(void)
 {
-    esp_vfs_fat_sdmmc_mount_config_t mount_config = {
-        .format_if_mount_failed = false,
-        .max_files = 5,
-        .allocation_unit_size = 16 * 1024};
+    gpio_config_t cs_cfg = {
+        .pin_bit_mask = 1ULL << CONFIG_CS_SDCARD,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&cs_cfg);
+    gpio_set_level(CONFIG_CS_SDCARD, 1);
+}
 
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+esp_err_t sd_card_init_bus(void)
+{
+    if (s_sd_bus_ready)
+    {
+        return ESP_OK;
+    }
 
-    // Theo cấu hình của bạn: SD dùng SPI host 2.
-    // Trên ESP32-C3 cũng chỉ nên dùng SPI2_HOST (SPI3 thường invalid).
 #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || \
     defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
-    host.slot = SPI2_HOST;
+    s_sd_host_slot = SPI2_HOST;
 #else
-    host.slot = CONFIG_SPI_HOST_SDCARD;
+    s_sd_host_slot = CONFIG_SPI_HOST_SDCARD;
 #endif
-
-    host.max_freq_khz = 4000; // giảm tốc độ để dễ bắt tay hơn
 
     spi_bus_config_t bus_cfg = {
         .mosi_io_num = CONFIG_MOSI_SDCARD,
@@ -34,51 +45,96 @@ esp_err_t initSDCard(void)
         .max_transfer_sz = 4000,
     };
 
-    printf("[SD ] initSDCard: host.slot=%d (CS=%d, MISO=%d MOSI=%d CLK=%d)\n",
-           host.slot, CONFIG_CS_SDCARD, CONFIG_MISO_SDCARD, CONFIG_MOSI_SDCARD, CONFIG_CLK_SDCARD);
+    // Đảm bảo CS idle HIGH và bật pull-up MISO/MOSI để tránh MISO thả nổi đọc 0x00 (busy)
+    // gây treo/chờ timeout dài khi không cắm thẻ SD.
+    sd_card_set_cs_idle_high();
+    gpio_set_pull_mode(CONFIG_MISO_SDCARD, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
 
-    // Đảm bảo CS idle HIGH trước khi init/mount
-    gpio_config_t cs_cfg = {
-        .pin_bit_mask = 1ULL << CONFIG_CS_SDCARD,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&cs_cfg);
-    gpio_set_level(CONFIG_CS_SDCARD, 1);
-
-    // DMA auto-alloc
-    bool bus_initialized_by_us = false;
-    esp_err_t ret = spi_bus_initialize(host.slot, &bus_cfg, SPI_DMA_CH_AUTO);
+    esp_err_t ret = spi_bus_initialize(s_sd_host_slot, &bus_cfg, SPI_DMA_CH_AUTO);
     if (ret == ESP_OK)
     {
-        bus_initialized_by_us = true;
+        s_sd_bus_ready = true;
+        return ESP_OK;
     }
-    else if (ret == ESP_ERR_INVALID_STATE)
+    if (ret == ESP_ERR_INVALID_STATE)
     {
-        // LVGL/display có thể đã init bus trước đó. Cho phép reuse.
         printf("[SD ] spi bus already initialized, reuse it.\n");
-        ret = ESP_OK;
+        s_sd_bus_ready = true;
+        return ESP_OK;
     }
-    else
+
+    printf("[SD ] Failed to initialize SPI bus. Err: 0x%x\n", ret);
+    return ret;
+}
+
+static esp_err_t init_sd_card_internal(bool quiet)
+{
+    if (sdcard != NULL)
     {
-        printf("[SD ] Failed to initialize SPI bus. Err: 0x%x\n", ret);
+        return ESP_OK;
+    }
+
+    esp_err_t ret = sd_card_init_bus();
+    if (ret != ESP_OK)
+    {
         return ret;
     }
+
+    esp_vfs_fat_sdmmc_mount_config_t mount_config = {
+        .format_if_mount_failed = false,
+        .max_files = 5,
+        .allocation_unit_size = 16 * 1024};
+
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = s_sd_host_slot;
+    host.max_freq_khz = 4000; // giảm tốc độ để dễ bắt tay hơn
+
+    if (!quiet)
+    {
+        printf("[SD ] initSDCard: host.slot=%d (CS=%d, MISO=%d MOSI=%d CLK=%d)\n",
+               host.slot, CONFIG_CS_SDCARD, CONFIG_MISO_SDCARD, CONFIG_MOSI_SDCARD, CONFIG_CLK_SDCARD);
+    }
+
+    sd_card_set_cs_idle_high();
 
     sdspi_device_config_t slot_config = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot_config.gpio_cs = CONFIG_CS_SDCARD;
     slot_config.host_id = host.slot;
 
+    if (quiet)
+    {
+        esp_log_level_set("sdmmc_cmd", ESP_LOG_NONE);
+        esp_log_level_set("sdspi_transaction", ESP_LOG_NONE);
+        esp_log_level_set("sdmmc_common", ESP_LOG_NONE);
+        esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);
+        esp_log_level_set("diskio_sdmmc", ESP_LOG_NONE);
+    }
+
     ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_config, &mount_config, &sdcard);
+
+    if (quiet)
+    {
+        esp_log_level_set("sdmmc_cmd", ESP_LOG_ERROR);
+        esp_log_level_set("sdspi_transaction", ESP_LOG_ERROR);
+        esp_log_level_set("sdmmc_common", ESP_LOG_ERROR);
+        esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_ERROR);
+        esp_log_level_set("diskio_sdmmc", ESP_LOG_ERROR);
+    }
+
     if (ret != ESP_OK)
     {
         sdcard = NULL;
-        printf("[SD ] Failed to mount filesystem (no SD card detected). err: 0x%x\n", ret);
-        if (bus_initialized_by_us)
+        sd_card_set_cs_idle_high();
+        /*
+         * QUAN TRỌNG (ESP32 + ESP-IDF 5.2): KHÔNG gọi spi_bus_free(host.slot) ở đây!
+         * Trong spi_common.c / spi_ll.h trên ESP32, spi_bus_free() tắt bit
+         * DPORT_SPI_DMA_CLK_EN dùng chung cho CẢ SPI2 (SD) và SPI3 (màn hình TFT),
+         * khiến SPI3 DMA của màn hình bị treo/đơ vĩnh viễn ngay khi mount SD thất bại.
+         */
+        if (!quiet)
         {
-            spi_bus_free(host.slot);
+            printf("[SD ] Failed to mount filesystem (no SD card detected or unreadable). err: 0x%x\n", ret);
         }
         return ret;
     }
@@ -86,6 +142,32 @@ esp_err_t initSDCard(void)
     printf("[SD ] SD Card mounted successfully (host.slot=%d)\n", host.slot);
     sdmmc_card_print_info(stdout, sdcard);
     return ESP_OK;
+}
+
+esp_err_t initSDCard(void)
+{
+    return init_sd_card_internal(false);
+}
+
+esp_err_t initSDCardQuiet(void)
+{
+    return init_sd_card_internal(true);
+}
+
+void deinitSDCard(void)
+{
+    if (sdcard != NULL)
+    {
+        esp_vfs_fat_sdcard_unmount(MOUNT_POINT, sdcard);
+        sdcard = NULL;
+    }
+    /* Giữ nguyên SPI2 bus (không gọi spi_bus_free) để không tắt DPORT_SPI_DMA_CLK_EN của TFT SPI3. */
+    sd_card_set_cs_idle_high();
+}
+
+bool isSD_CardMounted(void)
+{
+    return (sdcard != NULL);
 }
 
 esp_err_t writeSD_Card(const char *filename, const char *data)
@@ -183,11 +265,13 @@ esp_err_t renameSD_Card(const char *oldname, const char *newname)
 
 esp_err_t getSD_CardSpaceKB(uint32_t *total_kb, uint32_t *free_kb)
 {
-    if (sdcard == NULL) return ESP_FAIL;
     if (total_kb == NULL || free_kb == NULL)
     {
         return ESP_ERR_INVALID_ARG;
     }
+    *total_kb = 0;
+    *free_kb = 0;
+    if (sdcard == NULL) return ESP_FAIL;
 
     uint64_t total_bytes = 0;
     uint64_t free_bytes = 0;

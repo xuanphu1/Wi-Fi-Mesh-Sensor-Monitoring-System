@@ -51,6 +51,8 @@ typedef struct {
   uint32_t node_status_seq;
   uint32_t last_status_sig;
   bool has_status_sig;
+  uint8_t last_sd_state;
+  bool has_sd_state;
   uint32_t reconnect_backoff_ms;
   TickType_t next_connect_tick;
   TickType_t next_send_tick;

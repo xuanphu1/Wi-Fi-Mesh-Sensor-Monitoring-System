@@ -872,6 +872,8 @@ function decodeBinaryNodeStatusV5(raw) {
     rail_3v3: Boolean(flags & 0x08),
     event_triggered: Boolean(flags & 0x10),
     replayed: Boolean(flags & 0x20),
+    pps_enabled: Boolean(flags & 0x40),
+    pps_active: Boolean(flags & 0x80),
     parent_rssi: parentRssi,
     io_mask: ioMask,
     uptime_s: uptimeS,
@@ -1986,6 +1988,33 @@ function broadcastToDashboards(data, except) {
   });
 }
 
+function sendToDeviceClients(data, targetGwId = "") {
+  const payload = typeof data === "string" ? data : JSON.stringify(data);
+  const wantGw = String(targetGwId || "").trim().toLowerCase();
+  let matched = 0;
+
+  if (wantGw && wantGw !== "all" && wantGw !== "gw-default") {
+    wss.clients.forEach((client) => {
+      if (!client.isDeviceClient || client.readyState !== 1) return;
+      const cGw = String(client.gwId || "").trim().toLowerCase();
+      const cMac = String(client.gwMac || "").trim().toLowerCase();
+      if (cGw === wantGw || cMac === wantGw) {
+        client.send(payload);
+        matched++;
+      }
+    });
+  }
+
+  if (matched > 0) return matched;
+
+  wss.clients.forEach((client) => {
+    if (!client.isDeviceClient || client.readyState !== 1) return;
+    client.send(payload);
+    matched++;
+  });
+  return matched;
+}
+
 /**
  * Split 1 or more concatenated MSBIN frames (0xAA 0x55 <len:u16_le> <payload> <crc16:u16_le>)
  * sent inside a single coalesced WebSocket binary packet.
@@ -2143,8 +2172,9 @@ wss.on("connection", async (ws, req) => {
       return;
     }
     const text = raw.toString();
-    const isBurstRaw = text.includes('"type":"burst"');
-    if (!isBurstRaw) {
+    const isQuietRaw =
+      text.includes('"type":"burst"') || text.includes('"type":"sd_chunk"');
+    if (!isQuietRaw) {
       console.log(`[ws] RX text from ${ip}: ${text}`);
     }
 
@@ -2161,7 +2191,7 @@ wss.on("connection", async (ws, req) => {
       parsed && typeof parsed === "object"
         ? parsed.type || "unknown"
         : "non-object";
-    if (msgType !== "burst") {
+    if (msgType !== "burst" && msgType !== "sd_chunk") {
       console.log(`[ws] Parsed JSON from ${ip}: type=${msgType}`);
     }
 
@@ -2176,12 +2206,18 @@ wss.on("connection", async (ws, req) => {
       if (parsed.type === "register" || parsed.type === "gateway_status") {
         ws.isDeviceClient = true;
         const macStr = String(parsed.mac || parsed.sta_mac || "").trim();
-        if (macStr) state.gwMac = macStr;
+        if (macStr) {
+          state.gwMac = macStr;
+          ws.gwMac = macStr;
+        }
         const explicitGwId = String(parsed.gw_id || parsed.gwId || "").trim();
         if (explicitGwId) {
           state.gwId = explicitGwId;
         } else if (macStr) {
           state.gwId = deriveGwIdFromMac(macStr);
+        }
+        if (state.gwId) {
+          ws.gwId = state.gwId;
         }
         const explicitMeshId = String(parsed.mesh_id || parsed.meshId || "").trim();
         if (explicitMeshId) {
@@ -2236,6 +2272,34 @@ wss.on("connection", async (ws, req) => {
             `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz${pfText} (stress=${Boolean(parsed.stress_test)})`
           );
         }
+      }
+
+      // Remote SD Card Management relay (Dashboard <-> Gateway / Mesh Node)
+      if (parsed.type === "sd_cmd") {
+        const targetGwId = String(parsed.gw_id || parsed.gwId || "").trim();
+        const sentCount = sendToDeviceClients(parsed, targetGwId);
+        if (sentCount === 0 && ws.readyState === 1) {
+          ws.send(
+            JSON.stringify({
+              type: "sd_resp",
+              scope: parsed.scope || "gateway",
+              gw_id: targetGwId,
+              mac: parsed.target || "",
+              req_id: parsed.req_id || "",
+              action: parsed.action || "status",
+              ok: false,
+              error: "NO_GATEWAY_CONNECTED",
+            })
+          );
+        }
+        return;
+      }
+
+      if (parsed.type === "sd_resp" || parsed.type === "sd_chunk") {
+        ws.isDeviceClient = true;
+        stampGatewayContext(parsed, state);
+        broadcastToDashboards(parsed, ws);
+        return;
       }
 
       // Dynamic sensor catalog response from Root / Child Node

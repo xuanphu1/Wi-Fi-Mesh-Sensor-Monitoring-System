@@ -116,13 +116,13 @@ void app_main(void) {
   g_metrics.mutex = xSemaphoreCreateMutex();
   g_lvgl.loop_counter = 0;
   g_lvgl.prev_loop_counter = 0;
-  
-  screen_manager_start(&g_metrics, &g_lvgl, &g_telemetry, &g_hw, 4, 1);
 
-  esp_err_t sd_ret = initSDCard();
-  if (sd_ret != ESP_OK)
-    printf("[SD ] initSDCard() failed: %s (0x%x)\n", esp_err_to_name(sd_ret),
-           (unsigned)sd_ret);
+  // Khởi tạo SPI2 bus cho thẻ SD TRƯỚC màn hình TFT (SPI3) để tránh
+  // DPORT_SPI_DMA_RST (dùng chung SPI2/SPI3 trên ESP32) reset DMA khi TFT đang vẽ.
+  // Hàm này chỉ cấu hình bus (<1ms), không giao tiếp thẻ SD nên không bao giờ block.
+  (void)sd_card_init_bus();
+
+  screen_manager_start(&g_metrics, &g_lvgl, &g_telemetry, &g_hw, 4, 1);
 
   // Thiết lập múi giờ Việt Nam (UTC+7)
   setenv("TZ", "ICT-7", 1);
@@ -166,11 +166,6 @@ void app_main(void) {
   power_manager_battery_adc_init(&g_hw);
   system_monitor_start(&g_hw, &g_cpu, &g_lvgl, &g_metrics, &g_telemetry, 5, 0);
 
-  if (sd_ret == ESP_OK) {
-    sd_storage_set_outage_cb(gw_sd_outage_cb, NULL);
-    sd_storage_start(&g_ws, gw_sd_replay_send_cb, NULL);
-  }
-
   wifi_init_sta();
 
   const uint32_t ws_stack = 4096;
@@ -185,6 +180,11 @@ void app_main(void) {
   uart_to_node_attach_ws_state(&g_ws);
   uart_to_node_attach_telemetry(&g_telemetry);
   uart_to_node_start();
+
+  // Mount & khởi chạy SD Storage bất đồng bộ trên task nền ưu tiên thấp
+  // để thẻ SD thiếu/lỗi/không đọc được không bao giờ block màn hình hay mạng.
+  sd_storage_set_outage_cb(gw_sd_outage_cb, NULL);
+  sd_storage_start(&g_ws, gw_sd_replay_send_cb, NULL);
 
   // Tách rời thời điểm bắt tay mạng để tránh nghẽn mbedTLS và băng thông
   vTaskDelay(pdMS_TO_TICKS(10000));

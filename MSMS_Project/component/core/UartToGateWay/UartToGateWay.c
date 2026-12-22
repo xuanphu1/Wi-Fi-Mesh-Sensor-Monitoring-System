@@ -205,7 +205,8 @@ static void handle_gateway_line(char *line) {
         return;
       } else if (type_item != NULL && cJSON_IsString(type_item) &&
                  (strcmp(type_item->valuestring, "node_power_cmd") == 0 ||
-                  strcmp(type_item->valuestring, "node_actuator_cmd") == 0)) {
+                  strcmp(type_item->valuestring, "node_actuator_cmd") == 0 ||
+                  strcmp(type_item->valuestring, "sd_cmd") == 0)) {
         s_last_connected_tick = xTaskGetTickCount();
         ESP_LOGI(TAG_UART_GATEWAY, "Handling/forwarding %s: %s",
                  type_item->valuestring, line);

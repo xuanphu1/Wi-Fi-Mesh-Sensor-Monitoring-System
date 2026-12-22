@@ -1,5 +1,6 @@
 #include "SensorConfig.h"
 #include "PinManager.h"
+#include "TimeManager.h"
 #include "aht.h"
 #include "bme280.h"
 #include "dht.h"
@@ -278,6 +279,21 @@ system_err_t mhz14aDeinitialize(void) {
 static uint32_t last_dht_read_time = 0;
 static float cached_dht_temp = 0.0f;
 static float cached_dht_hum = 0.0f;
+static bool s_dht_pps_warn_logged = false;
+
+static bool dht_pin_blocked_by_pps(const char *tag) {
+  if (TimeManager_IsPpsPinClaimed((int)PIN_PULSE_1)) {
+    if (!s_dht_pps_warn_logged) {
+      ESP_LOGW(tag,
+               "GPIO %d is claimed/detecting DS3231 1-PPS (state=%d); DHT11/DHT22 skipped until 1-PPS is disabled",
+               (int)PIN_PULSE_1, (int)TimeManager_GetPpsState());
+      s_dht_pps_warn_logged = true;
+    }
+    return true;
+  }
+  s_dht_pps_warn_logged = false;
+  return false;
+}
 
 static system_err_t dht_read_common(dht_sensor_type_t type,
                                     SensorData_t *data) {
@@ -293,6 +309,9 @@ static system_err_t dht_read_common(dht_sensor_type_t type,
 
   float temp = 0.0f, hum = 0.0f;
   gpio_num_t pin = PIN_PULSE_1;
+  if (dht_pin_blocked_by_pps("sensor_dht")) {
+    return MRS_ERR_DATAMANAGER_PORT_IN_USE;
+  }
   esp_err_t ret = dht_read_float_data(type, pin, &hum, &temp);
   if (ret != ESP_OK) {
     return MRS_ERR_SENSORS_READ_FAILED;
@@ -308,13 +327,23 @@ static system_err_t dht_read_common(dht_sensor_type_t type,
   return MRS_OK;
 }
 
-system_err_t dht11Initialize(void) { return MRS_OK; }
+system_err_t dht11Initialize(void) {
+  if (dht_pin_blocked_by_pps("sensor_dht")) {
+    return MRS_ERR_DATAMANAGER_PORT_IN_USE;
+  }
+  return MRS_OK;
+}
 system_err_t dht11ReadData(SensorData_t *data) {
   return dht_read_common(DHT_TYPE_DHT11, data);
 }
 system_err_t dht11Deinitialize(void) { return MRS_OK; }
 
-system_err_t dht22Initialize(void) { return MRS_OK; }
+system_err_t dht22Initialize(void) {
+  if (dht_pin_blocked_by_pps("sensor_dht")) {
+    return MRS_ERR_DATAMANAGER_PORT_IN_USE;
+  }
+  return MRS_OK;
+}
 system_err_t dht22ReadData(SensorData_t *data) {
   return dht_read_common(DHT_TYPE_AM2301, data);
 }

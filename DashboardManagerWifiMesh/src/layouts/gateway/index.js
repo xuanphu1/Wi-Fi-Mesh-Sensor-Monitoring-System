@@ -22,6 +22,7 @@ import {
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import SdCardManagerPanel from "components/SdCardManagerPanel";
 import { useMeshRealtime } from "context/meshRealtime";
 import { useLanguage } from "context/language";
 import { resolveMrrErrorCode } from "utils/mrsErrorCodes";
@@ -798,6 +799,15 @@ function Gateway() {
               </Box>
             </Grid>
           </Grid>
+
+          <SdCardManagerPanel
+            scope="gateway"
+            gwId={selectedGatewayId}
+            deviceLabel={selectedGateway?.name || selectedGatewayId}
+            initialStatus={g}
+            online={Boolean(selectedGateway?.status === "online" || g)}
+            title={tr("Gateway SD Card Storage", "Quản lý thẻ nhớ SD Gateway")}
+          />
 
           <GatewayEventLogs logs={gatewayLogs || []} />
         </Box>

@@ -56,6 +56,8 @@
 #define MESH_V5_FLAG_RAIL_3V3 0x08U
 #define MESH_V5_FLAG_EVENT 0x10U
 #define MESH_V5_FLAG_REPLAY 0x20U
+#define MESH_V5_FLAG_PPS_ENABLED 0x40U
+#define MESH_V5_FLAG_PPS_ACTIVE 0x80U
 #define MESH_BIN_MIN_PAYLOAD_LEN 24U
 #define MESH_BIN_PAYLOAD_HDR_LEN 30U
 #define MESH_BIN_V2_HDR_LEN 24U
@@ -84,6 +86,7 @@
 typedef struct {
   uint32_t seq;
   uint64_t t0_ms;
+  int64_t t0_esp_us; /* Raw esp_timer_get_time() captured in ISR at sample[0] */
   uint16_t rate_hz;
   uint16_t scale;
   uint16_t peak;

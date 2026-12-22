@@ -36,7 +36,7 @@
  * DataManager vÃ  bundle tham sá»‘ task.
  */
 
-typedef enum { BTN_UP, BTN_DOWN, BTN_SEL, BTN_BACK, BTN_NONE } button_type_t;
+typedef enum { BTN_UP, BTN_DOWN, BTN_SEL, BTN_BACK, BTN_BACK_LONG, BTN_NONE } button_type_t;
 
 typedef enum {
   IMAGE_BATTERY_0,

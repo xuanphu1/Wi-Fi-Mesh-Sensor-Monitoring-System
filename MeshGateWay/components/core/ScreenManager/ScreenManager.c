@@ -598,16 +598,12 @@ static void tft_screen_task(void *arg) {
                          sizeof(c_ram_rest_free), buf, TFT_GREENYELLOW,
                          TFT_BG_MAIN, 1);
 
-    // SD Card
-    if (m.sd_total_kb == 0) {
-      snprintf(buf, sizeof(buf), "SD : NOT DETECTED");
-    } else {
-      uint32_t mb_tot = m.sd_total_kb / 1024U;
-      uint32_t mb_free = m.sd_free_kb / 1024U;
-      snprintf(buf, sizeof(buf), "SD : %lu.%02luGB (%luMB Free)",
-               (unsigned long)(mb_tot / 1000U),
-               (unsigned long)((mb_tot % 1000U) / 10U), (unsigned long)mb_free);
-    }
+    // SD Card: luôn hiển thị dung lượng (0 khi không có thẻ hoặc thẻ không đọc được)
+    uint32_t mb_tot = m.sd_total_kb / 1024U;
+    uint32_t mb_free = m.sd_free_kb / 1024U;
+    snprintf(buf, sizeof(buf), "SD : %lu.%02luGB (%luMB Free)",
+             (unsigned long)(mb_tot / 1000U),
+             (unsigned long)((mb_tot % 1000U) / 10U), (unsigned long)mb_free);
     draw_text_cached_box(8, 131, 224, 8, c_sd, sizeof(c_sd), buf,
                          (m.sd_total_kb > 0) ? TFT_GREENYELLOW : TFT_RED,
                          TFT_BG_MAIN, 1);

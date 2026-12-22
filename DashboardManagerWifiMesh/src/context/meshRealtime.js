@@ -125,6 +125,17 @@ function normalizeGatewayStatus(msg) {
     wifiRssi: numberOrNull(msg.wifi_rssi),
     staIp: msg.sta_ip ? String(msg.sta_ip) : "",
     staGateway: msg.sta_gateway ? String(msg.sta_gateway) : "",
+    sdReady: Boolean(msg.sd_ready),
+    sdState: msg.sd_state ? String(msg.sd_state) : (msg.sd_ready ? "mounted" : "error"),
+    sdTotalMb: numberOrNull(msg.sd_total_mb),
+    sdFreeMb: numberOrNull(msg.sd_free_mb),
+    sdUsedPct: numberOrNull(msg.sd_used_pct),
+    sdReplaying: Boolean(msg.sd_replaying),
+    sdReplayedFrames: numberOrNull(msg.sd_replayed_frames),
+    sdBootCnt: numberOrNull(msg.sd_boot_cnt),
+    sdCurDir: msg.sd_cur_dir ? String(msg.sd_cur_dir) : "",
+    sdCurFile: msg.sd_cur_file ? String(msg.sd_cur_file) : "",
+    outageCount: numberOrNull(msg.outage_count),
     receivedAtIso: new Date().toISOString(),
     raw: msg,
   };
@@ -277,6 +288,18 @@ function ingestParsedMesh(registry, data) {
     hasLiveWsSeen: true,
     rtcIso: nextRtcIso,
     latencyMs: nextLatencyMs,
+    ppsEnabled:
+      isStatusOnly && typeof rawObj.pps_enabled === "boolean"
+        ? rawObj.pps_enabled
+        : prev.ppsEnabled,
+    ppsActive:
+      isStatusOnly && typeof rawObj.pps_active === "boolean"
+        ? rawObj.pps_active
+        : prev.ppsActive,
+    ppsUpdatedAtMs:
+      isStatusOnly && typeof rawObj.pps_enabled === "boolean"
+        ? nowMs
+        : prev.ppsUpdatedAtMs,
     ports: mergedPorts,
     rawPayload: isStatusOnly ? (prev.rawPayload || rawObj) : (data.raw && typeof data.raw === "object" ? data.raw : null),
     reconnectCount: newReconnectCount,
@@ -395,6 +418,7 @@ export function MeshRealtimeProvider({ children }) {
   const uartTextCarryRef = useRef("");
   const lastBurstUpdateByMacRef = useRef(new Map());
   const burstListenersRef = useRef(new Set());
+  const sdListenersRef = useRef(new Set());
 
   const subscribeBurst = useMemo(
     () => (listener) => {
@@ -402,6 +426,17 @@ export function MeshRealtimeProvider({ children }) {
       burstListenersRef.current.add(listener);
       return () => {
         burstListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
+
+  const subscribeSdEvents = useMemo(
+    () => (listener) => {
+      if (typeof listener !== "function") return () => {};
+      sdListenersRef.current.add(listener);
+      return () => {
+        sdListenersRef.current.delete(listener);
       };
     },
     []
@@ -700,6 +735,48 @@ export function MeshRealtimeProvider({ children }) {
           }
         }
 
+        if (msg && (msg.type === "sd_resp" || msg.type === "sd_chunk")) {
+          if (msg.type === "sd_resp" && msg.scope === "node" && msg.mac) {
+            const macTarget = String(msg.mac).trim().toUpperCase();
+            const sdState = String(msg.state || "").toLowerCase();
+            if (sdState === "mounted" || sdState === "ejected") {
+              setRegistry((prev) => {
+                let changed = false;
+                const next = new Map(prev);
+                for (const [k, node] of next.entries()) {
+                  if (String(k).trim().toUpperCase() === macTarget && Array.isArray(node.runtimeErrors)) {
+                    const filtered = node.runtimeErrors.filter((code) => {
+                      const c = String(code).trim().toUpperCase();
+                      return (
+                        c !== "0X5051" &&
+                        c !== "0X5052" &&
+                        c !== "0X5053" &&
+                        c !== "0X5054" &&
+                        c !== "0X5055"
+                      );
+                    });
+                    if (filtered.length !== node.runtimeErrors.length) {
+                      next.set(k, { ...node, runtimeErrors: filtered });
+                      changed = true;
+                    }
+                  }
+                }
+                return changed ? next : prev;
+              });
+            }
+          }
+          if (sdListenersRef.current.size > 0) {
+            sdListenersRef.current.forEach((fn) => {
+              try {
+                fn(msg);
+              } catch {
+                // Isolate subscriber errors
+              }
+            });
+          }
+          return;
+        }
+
         if (msg && msg.type === "burst" && (msg.mac || msg.M)) {
           const mac = String(msg.mac || msg.M).trim();
           const nowBurstMs = Date.now();
@@ -982,9 +1059,14 @@ export function MeshRealtimeProvider({ children }) {
         }
 
         if (msg && (msg.type === "node_power_status" || msg.type === "power_status")) {
-          const key = msg.mac || msg.ip || msg.target || msg.targetMac || "";
+          const key = String(msg.mac || msg.ip || msg.target || msg.targetMac || "").trim();
           if (key) {
-            setNodePowerStates((prev) => ({ ...prev, [key]: msg }));
+            const stamped = { ...msg, _receivedAtMs: Date.now() };
+            setNodePowerStates((prev) => ({
+              ...prev,
+              [key]: stamped,
+              [key.toUpperCase()]: stamped,
+            }));
           }
         }
 
@@ -1579,6 +1661,7 @@ export function MeshRealtimeProvider({ children }) {
       sendTimeSync,
       sendMessage,
       subscribeBurst,
+      subscribeSdEvents,
       nodePowerStates,
       nodeActuatorStates,
       nodeFreqStates,

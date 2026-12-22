@@ -8,5 +8,5 @@ idf_component_register(
         "private/mesh_telemetry.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "private"
-    REQUIRES espressif__mesh_lite espressif__iot_bridge DataManager SensorManager SensorRegistry TimeManager PowerManager ActuatorManager json esp_timer driver
+    REQUIRES espressif__mesh_lite espressif__iot_bridge DataManager SensorManager SensorRegistry TimeManager PowerManager ActuatorManager StorageManager json esp_timer driver
 )

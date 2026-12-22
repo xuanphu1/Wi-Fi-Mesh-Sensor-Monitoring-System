@@ -4,6 +4,8 @@
 #include "FunctionManager.h"
 #include "ScreenManager.h"
 #include "SensorTypes.h"
+#include "StorageManager.h"
+#include "TimeManager.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -49,6 +51,9 @@ static char auto_scan_on_label[20] = "Turn ON";
 static char auto_scan_off_label[20] = "Turn OFF";
 static char send_freq_label[24] = "Freq: 1Hz";
 static char stress_test_label[24] = "Test: OFF";
+static char pps_mode_label[24] = "1PPS: ON";
+static char pps_on_label[20] = "Turn ON";
+static char pps_off_label[20] = "Turn OFF";
 
 static const uint16_t FREQ_PRESETS_HZ[] = {0,   1,    10,   50,   100,  200,
                                            500, 1000, 2000, 5000, 10000};
@@ -59,6 +64,8 @@ static void menu_auto_scan_enable_cb(void *ctx);
 static void menu_auto_scan_disable_cb(void *ctx);
 static void menu_select_freq_preset_cb(void *ctx);
 static void menu_select_stress_wave_cb(void *ctx);
+static void menu_pps_enable_cb(void *ctx);
+static void menu_pps_disable_cb(void *ctx);
 static void menu_wifi_config_callback(void *ctx);
 static void menu_mesh_node_callback(void *ctx);
 static void menu_information_callback(void *ctx);
@@ -323,9 +330,23 @@ menu_list_t Wave_Select_Menu = {
     .port_index = -1,
 };
 
+menu_item_t Pps_Mode_Items[] = {
+    {pps_on_label, MENU_ACTION, menu_pps_enable_cb, NULL, NULL},
+    {pps_off_label, MENU_ACTION, menu_pps_disable_cb, NULL, NULL},
+};
+
+menu_list_t Pps_Mode_Menu = {
+    .items = Pps_Mode_Items,
+    .object = OBJECT_NONE,
+    .count = ARRAY_SIZE(Pps_Mode_Items),
+    .parent = NULL,
+    .port_index = -1,
+};
+
 menu_item_t Application_Items[] = {
     {send_freq_label, MENU_SUBMENU, NULL, NULL, &Freq_Select_Menu},
     {stress_test_label, MENU_SUBMENU, NULL, NULL, &Wave_Select_Menu},
+    {pps_mode_label, MENU_SUBMENU, NULL, NULL, &Pps_Mode_Menu},
 };
 
 menu_list_t Application_Menu = {
@@ -422,6 +443,7 @@ __attribute__((constructor)) static void link_menus(void) {
   Auto_Scan_Menu.parent = &Sensor_Menu;
   Freq_Select_Menu.parent = &Application_Menu;
   Wave_Select_Menu.parent = &Application_Menu;
+  Pps_Mode_Menu.parent = &Application_Menu;
   for (int p = 0; p < NUM_PORTS; p++) {
     PortMenus[p].parent = &Sensor_Menu;
     for (int i = 0; i < NUM_INTERFACES; i++) {
@@ -651,8 +673,32 @@ static void update_sampling_mode_menu_names(void) {
            (unsigned)freq_hz);
   snprintf(stress_test_label, sizeof(stress_test_label), "Test: %s",
            wave_short);
+
+  bool pps_en = TimeManager_IsPpsEnabled();
+  time_pps_state_t pps_st = TimeManager_GetPpsState();
+  const char *pps_short = "OFF";
+  if (pps_en) {
+    if (pps_st == TIME_PPS_STATE_ACTIVE) {
+      pps_short = "LOCK";
+    } else if (pps_st == TIME_PPS_STATE_DETECTING) {
+      pps_short = "SCAN";
+    } else if (pps_st == TIME_PPS_STATE_UNAVAILABLE) {
+      pps_short = "N/A";
+    } else {
+      pps_short = "ON";
+    }
+  }
+  snprintf(pps_mode_label, sizeof(pps_mode_label), "1PPS: %s", pps_short);
+  snprintf(pps_on_label, sizeof(pps_on_label), "Turn ON %s",
+           pps_en ? "(v)" : "");
+  snprintf(pps_off_label, sizeof(pps_off_label), "Turn OFF %s",
+           !pps_en ? "(v)" : "");
+
   Application_Items[0].name = send_freq_label;
   Application_Items[1].name = stress_test_label;
+  Application_Items[2].name = pps_mode_label;
+  Pps_Mode_Items[0].name = pps_on_label;
+  Pps_Mode_Items[1].name = pps_off_label;
 
   for (size_t i = 0; i < ARRAY_SIZE(FREQ_PRESETS_HZ); i++) {
     uint16_t p = FREQ_PRESETS_HZ[i];
@@ -686,6 +732,18 @@ static void menu_select_freq_preset_cb(void *ctx) {
 static void menu_select_stress_wave_cb(void *ctx) {
   uint8_t wave = (uint8_t)(uintptr_t)ctx;
   (void)FunctionManager_SetStressWave(wave);
+  update_sampling_mode_menu_names();
+}
+
+static void menu_pps_enable_cb(void *ctx) {
+  (void)ctx;
+  (void)TimeManager_SetPpsEnabled(true);
+  update_sampling_mode_menu_names();
+}
+
+static void menu_pps_disable_cb(void *ctx) {
+  (void)ctx;
+  (void)TimeManager_SetPpsEnabled(false);
   update_sampling_mode_menu_names();
 }
 
@@ -939,10 +997,64 @@ void MenuNavigation_Task(void *pvParameter) {
 
   uint32_t last_interaction_time = xTaskGetTickCount();
   TickType_t last_label_sync_tick = 0;
+  /* SD Safe Eject OLED modal state: 0=inactive, 1=confirm_unmount, 2=unmounted_wait, 3=result */
+  uint8_t sd_eject_modal = 0;
 
   while (1) {
     /* Sample hardware buttons first at strict 10ms cadence with zero blocking */
     button_type_t btn = ReadButtonStatus();
+
+    /* Hold BACK >= 3s anywhere (outside OTA) opens SD Safe Eject / Remount modal */
+    if (btn == BTN_BACK_LONG && sd_eject_modal == 0) {
+      last_interaction_time = xTaskGetTickCount();
+      ScreenManager_SetSuspended(true);
+      sd_storage_status_t st;
+      StorageManager_GetStatus(&st);
+      if (st.mounted) {
+        char cap_line[24];
+        snprintf(cap_line, sizeof(cap_line), "Free: %luMB (%u%%)",
+                 (unsigned long)(st.free_kb / 1024U),
+                 (unsigned)(100U - st.used_pct));
+        sd_eject_modal = 1;
+        ScreenShowSdEjectModal(0, cap_line);
+      } else {
+        sd_eject_modal = 2;
+        ScreenShowSdEjectModal(2, NULL);
+      }
+      btn = BTN_NONE;
+    }
+
+    if (sd_eject_modal != 0) {
+      if (btn != BTN_NONE) {
+        last_interaction_time = xTaskGetTickCount();
+        if (sd_eject_modal == 1) {
+          if (btn == BTN_SEL) {
+            ScreenShowSdEjectModal(1, NULL);
+            (void)StorageManager_SafeEject();
+            sd_eject_modal = 2;
+            ScreenShowSdEjectModal(2, NULL);
+          } else if (btn == BTN_BACK) {
+            sd_eject_modal = 0;
+            ScreenManager_SetSuspended(false);
+          }
+        } else if (sd_eject_modal == 2) {
+          if (btn == BTN_SEL) {
+            ScreenShowSdEjectModal(1, NULL);
+            esp_err_t mret = StorageManager_Remount();
+            sd_eject_modal = 3;
+            ScreenShowSdEjectModal(3, (mret == ESP_OK) ? "Mount SD thanh cong!" : "Loi: Khong thay SD!");
+          } else if (btn == BTN_BACK) {
+            sd_eject_modal = 0;
+            ScreenManager_SetSuspended(false);
+          }
+        } else {
+          sd_eject_modal = 0;
+          ScreenManager_SetSuspended(false);
+        }
+      }
+      vTaskDelay(10 / portTICK_PERIOD_MS);
+      continue;
+    }
 
     uint32_t notified_events = 0;
     bool labels_dirty = false;

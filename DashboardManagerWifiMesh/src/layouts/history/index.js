@@ -8,11 +8,18 @@ import InputLabel from "@mui/material/InputLabel";
 import Select from "@mui/material/Select";
 import TextField from "@mui/material/TextField";
 import Button from "@mui/material/Button";
-import { IoDownloadOutline, IoRefreshOutline, IoRadioOutline, IoTimeOutline } from "react-icons/io5";
+import {
+  IoDownloadOutline,
+  IoRefreshOutline,
+  IoRadioOutline,
+  IoTimeOutline,
+  IoCloudUploadOutline,
+} from "react-icons/io5";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import LineChart from "examples/Charts/LineCharts/LineChart";
+import MsbImportDialog from "layouts/history/MsbImportDialog";
 import { useMeshRealtime } from "context/meshRealtime";
 import { useLanguage } from "context/language";
 import { getWebSocketUrl, getHttpUrl } from "utils/wsConfig";
@@ -113,6 +120,7 @@ function History() {
   const [error, setError] = useState("");
   const [retryCnt, setRetryCnt] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
+  const [msbDialogOpen, setMsbDialogOpen] = useState(false);
 
   const wsRef = useRef(null);
   const selectionRef = useRef({
@@ -764,6 +772,24 @@ function History() {
             >
               {tr("Export All Device CSV", "Xuất toàn bộ CSV thiết bị")}
             </Button>
+            <Button
+              size="small"
+              onClick={() => setMsbDialogOpen(true)}
+              startIcon={<IoCloudUploadOutline size={14} />}
+              sx={{
+                ...secondaryBtnSx,
+                color: TOKENS.accent,
+                borderColor: TOKENS.accentBorder,
+                backgroundColor: TOKENS.accentTint,
+                "&:hover": {
+                  backgroundColor: "rgba(56, 189, 248, 0.2)",
+                  borderColor: TOKENS.accent,
+                  color: TOKENS.textPrimary,
+                },
+              }}
+            >
+              {tr("Import SD (.msb) → CSV", "Import file SD (.msb) → CSV")}
+            </Button>
           </Box>
         </Box>
 
@@ -820,6 +846,8 @@ function History() {
           ))}
         </Grid>
       </Box>
+
+      <MsbImportDialog open={msbDialogOpen} onClose={() => setMsbDialogOpen(false)} />
     </DashboardLayout>
   );
 }
