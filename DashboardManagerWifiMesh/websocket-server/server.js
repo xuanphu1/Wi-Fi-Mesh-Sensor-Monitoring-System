@@ -3,7 +3,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const os = require("os");
 const multer = require("multer");
-const { WebSocketServer } = require("ws");
+const { WebSocket, WebSocketServer } = require("ws");
 const si = require("systeminformation");
 const express = require("express");
 const cors = require("cors");
@@ -1526,6 +1526,51 @@ app.get("/api/gateways/metrics", async (req, res) => {
   }
 });
 
+// --- Local ESP32 SoftAP Direct WebSocket Bridge API ---
+app.get("/api/connection/mode", (req, res) => {
+  res.json(getLocalBridgeSnapshot());
+});
+
+app.post("/api/connection/mode", (req, res) => {
+  const body = req.body || {};
+  const nextMode =
+    body.mode !== undefined ? String(body.mode).trim().toLowerCase() : localBridgeConfig.mode;
+  if (!["off", "auto", "local_ap"].includes(nextMode)) {
+    return res.status(400).json({ error: "Invalid mode. Use 'off', 'auto', or 'local_ap'." });
+  }
+
+  let nextUrl = localBridgeConfig.url;
+  if (body.url !== undefined) {
+    const rawUrl = String(body.url).trim();
+    if (!/^wss?:\/\/.+/i.test(rawUrl)) {
+      return res.status(400).json({ error: "Invalid WebSocket URL (must start with ws:// or wss://)." });
+    }
+    nextUrl = rawUrl;
+  }
+
+  const changed = nextMode !== localBridgeConfig.mode || nextUrl !== localBridgeConfig.url;
+  localBridgeConfig.mode = nextMode;
+  localBridgeConfig.url = nextUrl;
+  saveLocalBridgeConfig();
+
+  if (changed) {
+    console.log(`[local-bridge] Mode updated -> mode=${nextMode}, url=${nextUrl}`);
+    restartLocalBridge();
+  } else {
+    reconcileLocalBridge();
+  }
+  res.json(getLocalBridgeSnapshot());
+});
+
+app.post("/api/connection/reconnect", (req, res) => {
+  if (localBridgeConfig.mode === "off") {
+    localBridgeConfig.mode = "local_ap";
+    saveLocalBridgeConfig();
+  }
+  restartLocalBridge();
+  res.json(getLocalBridgeSnapshot());
+});
+
 app.put("/api/gateways/:gwId", async (req, res) => {
   try {
     const updated = await store.updateGatewayMeta(req.params.gwId, req.body || {});
@@ -1956,8 +2001,246 @@ server.listen(PORT, HOST, () => {
   startMdns(PORT);
 });
 
+const LOCAL_BRIDGE_CONFIG_FILE = path.join(__dirname, "local-bridge-config.json");
+const DEFAULT_LOCAL_BRIDGE_URL = process.env.LOCAL_GATEWAY_WS || "ws://192.168.4.1/ws";
+
+function loadLocalBridgeConfig() {
+  const fallback = {
+    mode: process.env.LOCAL_GATEWAY_WS ? "local_ap" : "auto",
+    url: DEFAULT_LOCAL_BRIDGE_URL,
+  };
+  try {
+    if (fs.existsSync(LOCAL_BRIDGE_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_BRIDGE_CONFIG_FILE, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        const m = String(parsed.mode || "").trim().toLowerCase();
+        const u = String(parsed.url || "").trim();
+        return {
+          mode: ["off", "auto", "local_ap"].includes(m) ? m : fallback.mode,
+          url: /^wss?:\/\/.+/i.test(u) ? u : fallback.url,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("[local-bridge] Failed to read config file:", err.message);
+  }
+  return fallback;
+}
+
+const localBridgeConfig = loadLocalBridgeConfig();
+let localBridgeWs = null;
+let localBridgeTimer = null;
+let localBridgeMonitorInterval = null;
+const localBridgeRuntime = {
+  connected: false,
+  status: "disabled",
+  detectedApIp: "",
+  gwId: "",
+  gwMac: "",
+  lastConnectedAt: "",
+  lastError: "",
+};
+
+function saveLocalBridgeConfig() {
+  try {
+    fs.writeFileSync(
+      LOCAL_BRIDGE_CONFIG_FILE,
+      JSON.stringify(localBridgeConfig, null, 2),
+      "utf8"
+    );
+  } catch (err) {
+    console.warn("[local-bridge] Failed to save config file:", err.message);
+  }
+}
+
+function detectLaptopGatewayApIp() {
+  try {
+    const addrs = listIPv4Addresses();
+    const match = addrs.find((x) => /^192\.168\.4\./.test(x.address) && x.address !== "192.168.4.1");
+    return match ? match.address : "";
+  } catch {
+    return "";
+  }
+}
+
+function getLocalBridgeSnapshot() {
+  const detectedApIp = detectLaptopGatewayApIp();
+  localBridgeRuntime.detectedApIp = detectedApIp;
+  return {
+    mode: localBridgeConfig.mode,
+    url: localBridgeConfig.url,
+    connected: Boolean(localBridgeWs && localBridgeWs.readyState === 1),
+    status: localBridgeRuntime.status,
+    detectedApIp,
+    gwId: localBridgeRuntime.gwId,
+    gwMac: localBridgeRuntime.gwMac,
+    lastConnectedAt: localBridgeRuntime.lastConnectedAt,
+    lastError: localBridgeRuntime.lastError,
+  };
+}
+
+function broadcastLocalBridgeStatus() {
+  broadcastToDashboards({
+    type: "local_bridge_status",
+    ...getLocalBridgeSnapshot(),
+  });
+}
+
+function closeLocalBridgeSocket(reason = "closed") {
+  if (localBridgeTimer) {
+    clearTimeout(localBridgeTimer);
+    localBridgeTimer = null;
+  }
+  const sock = localBridgeWs;
+  localBridgeWs = null;
+  localBridgeRuntime.connected = false;
+  if (sock) {
+    try {
+      sock._manualClose = true;
+      if (sock.readyState === 0 || sock.readyState === 1) {
+        sock.close(1000, reason);
+      } else {
+        sock.terminate();
+      }
+    } catch {}
+  }
+}
+
+function connectLocalBridgeNow() {
+  if (localBridgeConfig.mode === "off") {
+    localBridgeRuntime.status = "disabled";
+    broadcastLocalBridgeStatus();
+    return;
+  }
+  const detectedApIp = detectLaptopGatewayApIp();
+  localBridgeRuntime.detectedApIp = detectedApIp;
+  if (localBridgeConfig.mode === "auto" && !detectedApIp) {
+    closeLocalBridgeSocket("not_on_ap_subnet");
+    if (localBridgeRuntime.status !== "waiting_ap_wifi") {
+      localBridgeRuntime.status = "waiting_ap_wifi";
+      localBridgeRuntime.lastError = "";
+      broadcastLocalBridgeStatus();
+    }
+    return;
+  }
+
+  if (localBridgeWs && (localBridgeWs.readyState === 0 || localBridgeWs.readyState === 1)) {
+    return;
+  }
+
+  const targetUrl = localBridgeConfig.url;
+  localBridgeRuntime.status = "connecting";
+  localBridgeRuntime.lastError = "";
+  broadcastLocalBridgeStatus();
+  console.log(`[local-bridge] Connecting to Gateway SoftAP at ${targetUrl}...`);
+
+  let ws;
+  try {
+    ws = new WebSocket(targetUrl, { handshakeTimeout: 4000 });
+  } catch (err) {
+    localBridgeRuntime.status = "reconnecting";
+    localBridgeRuntime.lastError = err.message;
+    broadcastLocalBridgeStatus();
+    scheduleLocalBridgeReconnect();
+    return;
+  }
+
+  localBridgeWs = ws;
+  ws.isOutboundBridge = true;
+  ws.isDeviceClient = true;
+  ws.isAlive = true;
+
+  ws.on("open", () => {
+    if (localBridgeWs !== ws) return;
+    localBridgeRuntime.connected = true;
+    localBridgeRuntime.status = "connected";
+    localBridgeRuntime.lastConnectedAt = new Date().toISOString();
+    localBridgeRuntime.lastError = "";
+    console.log(`[local-bridge] Connected to Gateway SoftAP (${targetUrl})`);
+    broadcastLocalBridgeStatus();
+  });
+
+  ws.on("error", (err) => {
+    if (localBridgeWs !== ws) return;
+    localBridgeRuntime.lastError = err && err.message ? err.message : "Connection error";
+    if (localBridgeRuntime.status !== "reconnecting") {
+      console.warn(`[local-bridge] Socket error (${targetUrl}): ${localBridgeRuntime.lastError}`);
+    }
+  });
+
+  attachWsSession(ws, targetUrl, { isOutboundBridge: true });
+
+  ws.on("close", () => {
+    if (localBridgeWs === ws) {
+      localBridgeWs = null;
+    }
+    localBridgeRuntime.connected = false;
+    if (ws._manualClose || localBridgeConfig.mode === "off") {
+      localBridgeRuntime.status = localBridgeConfig.mode === "off" ? "disabled" : "waiting_ap_wifi";
+      broadcastLocalBridgeStatus();
+      return;
+    }
+    localBridgeRuntime.status = "reconnecting";
+    broadcastLocalBridgeStatus();
+    scheduleLocalBridgeReconnect();
+  });
+}
+
+function scheduleLocalBridgeReconnect() {
+  if (localBridgeTimer) return;
+  if (localBridgeConfig.mode === "off") return;
+  localBridgeTimer = setTimeout(() => {
+    localBridgeTimer = null;
+    connectLocalBridgeNow();
+  }, 3000);
+}
+
+function reconcileLocalBridge() {
+  if (localBridgeConfig.mode === "off") {
+    closeLocalBridgeSocket("mode_off");
+    if (localBridgeRuntime.status !== "disabled") {
+      localBridgeRuntime.status = "disabled";
+      localBridgeRuntime.lastError = "";
+      broadcastLocalBridgeStatus();
+    }
+    return;
+  }
+
+  const detectedApIp = detectLaptopGatewayApIp();
+  localBridgeRuntime.detectedApIp = detectedApIp;
+
+  if (localBridgeConfig.mode === "auto") {
+    if (!detectedApIp) {
+      if (localBridgeWs) {
+        console.log("[local-bridge] Laptop left 192.168.4.x subnet -> closing AP bridge");
+        closeLocalBridgeSocket("left_ap_subnet");
+      }
+      if (localBridgeRuntime.status !== "waiting_ap_wifi") {
+        localBridgeRuntime.status = "waiting_ap_wifi";
+        localBridgeRuntime.lastError = "";
+        broadcastLocalBridgeStatus();
+      }
+      return;
+    }
+  }
+
+  if (!localBridgeWs || (localBridgeWs.readyState !== 0 && localBridgeWs.readyState !== 1)) {
+    connectLocalBridgeNow();
+  }
+}
+
+function restartLocalBridge() {
+  closeLocalBridgeSocket("restarting");
+  reconcileLocalBridge();
+}
+
 async function shutdown(signal) {
   console.log(`[server] ${signal} received, shutting down`);
+  if (localBridgeMonitorInterval) {
+    clearInterval(localBridgeMonitorInterval);
+    localBridgeMonitorInterval = null;
+  }
+  closeLocalBridgeSocket("shutdown");
   stopMdns();
   try {
     if (typeof store.flushHighRateBatches === "function") {
@@ -1966,6 +2249,15 @@ async function shutdown(signal) {
   } catch (e) {
     console.error("[db] Final high-rate flush failed:", e.message);
   }
+  try {
+    wss.clients.forEach((c) => {
+      try { c.terminate(); } catch (_) {}
+    });
+    if (typeof server.closeAllConnections === "function") {
+      server.closeAllConnections();
+    }
+  } catch (_) {}
+  setTimeout(() => process.exit(0), 1500).unref();
   server.close(() => process.exit(0));
 }
 
@@ -1978,6 +2270,9 @@ function broadcast(data, except) {
     if (client === except) return;
     if (client.readyState === 1) client.send(payload);
   });
+  if (localBridgeWs && localBridgeWs !== except && localBridgeWs.readyState === 1) {
+    localBridgeWs.send(payload);
+  }
 }
 
 function broadcastToDashboards(data, except) {
@@ -1991,27 +2286,34 @@ function broadcastToDashboards(data, except) {
 function sendToDeviceClients(data, targetGwId = "") {
   const payload = typeof data === "string" ? data : JSON.stringify(data);
   const wantGw = String(targetGwId || "").trim().toLowerCase();
-  let matched = 0;
+  const deviceSockets = [];
+  wss.clients.forEach((client) => {
+    if (client.isDeviceClient && client.readyState === 1) {
+      deviceSockets.push(client);
+    }
+  });
+  if (localBridgeWs && localBridgeWs.readyState === 1) {
+    deviceSockets.push(localBridgeWs);
+  }
 
+  let matched = 0;
   if (wantGw && wantGw !== "all" && wantGw !== "gw-default") {
-    wss.clients.forEach((client) => {
-      if (!client.isDeviceClient || client.readyState !== 1) return;
+    for (const client of deviceSockets) {
       const cGw = String(client.gwId || "").trim().toLowerCase();
       const cMac = String(client.gwMac || "").trim().toLowerCase();
       if (cGw === wantGw || cMac === wantGw) {
         client.send(payload);
         matched++;
       }
-    });
+    }
   }
 
   if (matched > 0) return matched;
 
-  wss.clients.forEach((client) => {
-    if (!client.isDeviceClient || client.readyState !== 1) return;
+  for (const client of deviceSockets) {
     client.send(payload);
     matched++;
-  });
+  }
   return matched;
 }
 
@@ -2038,20 +2340,21 @@ function splitMsbinFrames(raw) {
   return frames.length > 0 && offset === buf.length ? frames : [buf];
 }
 
-wss.on("connection", async (ws, req) => {
+function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
   ws.isAlive = true;
-  ws.isDeviceClient = false;
+  ws.lastRxMs = Date.now();
+  ws.isDeviceClient = Boolean(isOutboundBridge);
   ws.on('pong', () => {
     ws.isAlive = true;
+    ws.lastRxMs = Date.now();
   });
 
-  const ip = clientIpPretty(req.socket.remoteAddress || "");
-  console.log(`[ws] client connected ${ip} (tổng ${wss.clients.size})`);
-  const serverNet = getServerNetworkInfo();
   const state = { uartCarry: "", gwId: null, gwMac: null, meshId: null, clientType: null };
 
   // MUST attach listeners SYNCHRONOUSLY to avoid missing early messages
   ws.on("message", async (raw, isBinary) => {
+    ws.isAlive = true;
+    ws.lastRxMs = Date.now();
     if (isBinary) {
       ws.isDeviceClient = true;
       const receivedAt = new Date();
@@ -2220,6 +2523,20 @@ wss.on("connection", async (ws, req) => {
         }
         if (state.gwId) {
           ws.gwId = state.gwId;
+        }
+        if (isOutboundBridge) {
+          let identityChanged = false;
+          if (state.gwId && localBridgeRuntime.gwId !== state.gwId) {
+            localBridgeRuntime.gwId = state.gwId;
+            identityChanged = true;
+          }
+          if (state.gwMac && localBridgeRuntime.gwMac !== state.gwMac) {
+            localBridgeRuntime.gwMac = state.gwMac;
+            identityChanged = true;
+          }
+          if (identityChanged) {
+            broadcastLocalBridgeStatus();
+          }
         }
         const explicitMeshId = String(parsed.mesh_id || parsed.meshId || "").trim();
         if (explicitMeshId) {
@@ -2535,6 +2852,14 @@ wss.on("connection", async (ws, req) => {
       );
     }
   });
+}
+
+wss.on("connection", async (ws, req) => {
+  const ip = clientIpPretty(req.socket.remoteAddress || "");
+  console.log(`[ws] client connected ${ip} (tổng ${wss.clients.size})`);
+  const serverNet = getServerNetworkInfo();
+
+  attachWsSession(ws, ip, { isOutboundBridge: false });
 
   // Only send welcome if socket is still open
   if (ws.readyState === 1) {
@@ -2551,6 +2876,7 @@ wss.on("connection", async (ws, req) => {
         message: "Dashboard WS server",
         serverNet,
         gateways,
+        localBridge: getLocalBridgeSnapshot(),
         sensorCatalog: getSensorCatalogList(),
         nodeFreqStates: Object.fromEntries(nodeFreqStates),
       })
@@ -2558,16 +2884,38 @@ wss.on("connection", async (ws, req) => {
   }
 });
 
+// Start periodic Local AP Bridge watcher (auto-detects 192.168.4.x or direct local_ap mode)
+setTimeout(() => {
+  reconcileLocalBridge();
+  localBridgeMonitorInterval = setInterval(() => {
+    reconcileLocalBridge();
+  }, 3000);
+}, 1000);
+
 // --- WebSocket Heartbeat Interval ---
 const interval = setInterval(() => {
+  const nowMs = Date.now();
   wss.clients.forEach((ws) => {
-    if (ws.isAlive === false) {
+    const idleMs = nowMs - (ws.lastRxMs || 0);
+    if (ws.isAlive === false && idleMs > 45000) {
       console.log("[ws] Terminating zombie connection");
       return ws.terminate();
     }
-    ws.isAlive = false;
-    ws.ping();
+    if (idleMs >= 25000) {
+      ws.isAlive = false;
+      try { ws.ping(); } catch (_) {}
+    }
   });
+  if (localBridgeWs && localBridgeWs.readyState === 1) {
+    const bridgeIdleMs = nowMs - (localBridgeWs.lastRxMs || 0);
+    if (localBridgeWs.isAlive === false && bridgeIdleMs > 45000) {
+      console.log(`[local-bridge] Terminating unresponsive Gateway AP socket (idle ${Math.round(bridgeIdleMs / 1000)}s)`);
+      localBridgeWs.terminate();
+    } else if (bridgeIdleMs >= 25000) {
+      localBridgeWs.isAlive = false;
+      try { localBridgeWs.ping(); } catch (_) {}
+    }
+  }
 }, 30000);
 
 wss.on('close', () => {

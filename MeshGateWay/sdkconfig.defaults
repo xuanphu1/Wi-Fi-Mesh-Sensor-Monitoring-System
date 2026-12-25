@@ -40,4 +40,7 @@ CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=64
 CONFIG_FATFS_SECTOR_512=y
 
+# Enable WebSocket server on SoftAP HTTP server for direct offline Laptop/App connection (ws://192.168.4.1/ws)
+CONFIG_HTTPD_WS_SUPPORT=y
+
  

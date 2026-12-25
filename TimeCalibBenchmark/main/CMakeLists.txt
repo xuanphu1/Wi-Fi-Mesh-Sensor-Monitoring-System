@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "ds3231_hal.c"
         "pps_calib.c"
+        "scope_probe.c"
     INCLUDE_DIRS
         "."
     REQUIRES

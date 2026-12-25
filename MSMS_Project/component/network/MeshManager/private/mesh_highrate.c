@@ -51,9 +51,11 @@ static volatile bool s_timer_active = false;
 static volatile uint32_t s_batch_seq = 0;
 static volatile uint32_t s_dropped_batches = 0;
 
-/* 1-PPS Sample-Rate Discipline state (task context only, zero ISR overhead) */
+/* 1-PPS Sample-Rate Discipline state (trim computed in task, applied safely inside ISR) */
 static uint64_t s_nominal_alarm_ticks = 10000ULL;
-static uint64_t s_current_alarm_ticks = 10000ULL;
+static volatile uint64_t s_current_alarm_ticks = 10000ULL;
+static volatile uint32_t s_pending_alarm_ticks = 0U;
+static volatile int64_t s_last_isr_esp_us = 0;
 static int64_t s_last_trim_esp_us = 0;
 static double s_rate_phase_err_ticks = 0.0;
 
@@ -259,6 +261,27 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
 
   if (!s_timer_active || s_batch_queue == NULL) {
     return false;
+  }
+
+  /* Apply any pending 1-PPS alarm period trim HERE, immediately after hardware
+   * auto-reload to 0 (counter is ~0..3 us, far below alarm_count >= 950 ticks).
+   * Updating alarm_count from CPU0 task context risks writing a smaller alarm_count
+   * right as the 10 MHz counter passes it, causing ESP32 TIMG to miss the equality
+   * match and stall permanently until 64-bit wraparound! */
+  s_last_isr_esp_us = esp_timer_get_time();
+  uint32_t pending_ticks = s_pending_alarm_ticks;
+  if (pending_ticks != 0U) {
+    s_pending_alarm_ticks = 0U;
+    if ((uint64_t)pending_ticks != s_current_alarm_ticks) {
+      gptimer_alarm_config_t trim_cfg = {
+          .alarm_count = (uint64_t)pending_ticks,
+          .reload_count = 0,
+          .flags.auto_reload_on_alarm = true,
+      };
+      if (gptimer_set_alarm_action(timer, &trim_cfg) == ESP_OK) {
+        s_current_alarm_ticks = (uint64_t)pending_ticks;
+      }
+    }
   }
 
   uint16_t target_count = s_batch_size;
@@ -680,7 +703,9 @@ static esp_err_t apply_timer_config(mesh_stress_wave_t wave,
 
     s_nominal_alarm_ticks = nominal_ticks;
     s_current_alarm_ticks = period_ticks;
+    s_pending_alarm_ticks = 0U;
     s_last_trim_esp_us = esp_timer_get_time();
+    s_last_isr_esp_us = s_last_trim_esp_us;
     s_rate_phase_err_ticks = 0.0;
 
     gptimer_alarm_config_t alarm_cfg = {
@@ -910,14 +935,36 @@ static void highrate_disciplined_rate_trim(void) {
   }
 
   if ((uint64_t)target_ticks != s_current_alarm_ticks) {
+    /* Hand off to highrate_gptimer_isr_cb() so alarm_count is updated safely
+     * right after counter auto-reload to 0 (zero risk of missed equality match). */
+    s_pending_alarm_ticks = (uint32_t)target_ticks;
+  }
+}
+
+void mesh_highrate_check_health(void) {
+  if (!s_timer_active || s_gptimer == NULL) {
+    return;
+  }
+  int64_t now_us = esp_timer_get_time();
+  int64_t last_us = s_last_isr_esp_us;
+  if (last_us > 0 && (now_us - last_us) > 500000LL) {
+    uint64_t reload_alarm = s_current_alarm_ticks;
+    if (reload_alarm < 950ULL) {
+      reload_alarm = (s_nominal_alarm_ticks >= 950ULL) ? s_nominal_alarm_ticks : 10000ULL;
+    }
+    ESP_LOGW(TAG, "High-rate gptimer stalled (%lld ms), auto-recovering (alarm=%" PRIu64 ")",
+             (long long)((now_us - last_us) / 1000LL), reload_alarm);
+    s_pending_alarm_ticks = 0U;
+    (void)gptimer_stop(s_gptimer);
+    (void)gptimer_set_raw_count(s_gptimer, 0);
     gptimer_alarm_config_t alarm_cfg = {
-        .alarm_count = (uint64_t)target_ticks,
+        .alarm_count = reload_alarm,
         .reload_count = 0,
         .flags.auto_reload_on_alarm = true,
     };
-    if (gptimer_set_alarm_action(s_gptimer, &alarm_cfg) == ESP_OK) {
-      s_current_alarm_ticks = (uint64_t)target_ticks;
-    }
+    (void)gptimer_set_alarm_action(s_gptimer, &alarm_cfg);
+    s_last_isr_esp_us = esp_timer_get_time();
+    (void)gptimer_start(s_gptimer);
   }
 }
 

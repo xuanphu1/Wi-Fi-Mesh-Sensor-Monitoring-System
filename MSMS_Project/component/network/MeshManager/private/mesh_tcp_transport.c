@@ -1251,6 +1251,7 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
       !mesh_highrate_is_stream_active()) {
     return true;
   }
+  mesh_highrate_check_health();
 
   mesh_highrate_batch_t batch;
   uint8_t frame[MESH_TELEMETRY_FRAME_SIZE + 2];

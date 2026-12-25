@@ -91,7 +91,11 @@ static esp_err_t send_spiffs_file(httpd_req_t *req, const char *path, const char
         if (read_len > 0) {
             esp_err_t err = httpd_resp_send_chunk(req, chunk, read_len);
             if (err != ESP_OK) {
-                ESP_LOGE(WIFI_TAG, "Failed to send %s chunk: %s", path, esp_err_to_name(err));
+                if (err == ESP_ERR_HTTPD_RESP_SEND) {
+                    ESP_LOGD(WIFI_TAG, "Client closed connection while sending %s", path);
+                } else {
+                    ESP_LOGW(WIFI_TAG, "Failed to send %s chunk: %s", path, esp_err_to_name(err));
+                }
                 fclose(file);
                 return err;
             }
@@ -387,7 +391,294 @@ esp_err_t common_get_handler(httpd_req_t *req, httpd_err_code_t error)
 
 esp_err_t captive_portal_handler(httpd_req_t *req)
 {
-    return root_handler(req);
+    wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+    char loc[64];
+    snprintf(loc, sizeof(loc), "http://%s/", (ctx && ctx->ap_ip[0] != '\0') ? ctx->ap_ip : "192.168.4.1");
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", loc);
+    httpd_resp_set_hdr(req, "Connection", "close");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+/* ---------------- Local SoftAP WebSocket Server (ws://192.168.4.1/ws) ---------------- */
+#define LOCAL_WS_MAX_INFLIGHT 8
+#define LOCAL_WS_MAX_RX_BYTES 4096
+
+static wifi_local_ws_state_cb_t s_local_ws_state_cb = NULL;
+static wifi_local_ws_rx_cb_t s_local_ws_rx_cb = NULL;
+static SemaphoreHandle_t s_local_ws_mutex = NULL;
+static int s_local_ws_fd = -1;
+static int s_local_ws_inflight = 0;
+
+static void local_ws_ensure_mutex(void)
+{
+    if (s_local_ws_mutex == NULL) {
+        s_local_ws_mutex = xSemaphoreCreateMutex();
+    }
+}
+
+void wifi_manager_register_local_ws_callbacks(wifi_local_ws_state_cb_t state_cb,
+                                              wifi_local_ws_rx_cb_t rx_cb)
+{
+    local_ws_ensure_mutex();
+    s_local_ws_state_cb = state_cb;
+    s_local_ws_rx_cb = rx_cb;
+}
+
+bool wifi_manager_local_ws_is_connected(void)
+{
+    wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+    return (ctx != NULL && ctx->server != NULL && s_local_ws_fd >= 0);
+}
+
+static void local_ws_mark_disconnected(int fd_match)
+{
+    bool notify = false;
+    local_ws_ensure_mutex();
+    if (s_local_ws_mutex != NULL &&
+        xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        if (s_local_ws_fd >= 0 && (fd_match < 0 || s_local_ws_fd == fd_match)) {
+            s_local_ws_fd = -1;
+            notify = true;
+        }
+        xSemaphoreGive(s_local_ws_mutex);
+    } else if (s_local_ws_fd >= 0 && (fd_match < 0 || s_local_ws_fd == fd_match)) {
+        s_local_ws_fd = -1;
+        notify = true;
+    }
+
+    wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+    if (notify && ctx && ctx->ws_state) {
+        ctx->ws_state->local_ap_connected = false;
+    }
+    if (notify && s_local_ws_state_cb != NULL) {
+        s_local_ws_state_cb(false);
+    }
+}
+
+#if CONFIG_HTTPD_WS_SUPPORT
+typedef struct {
+    httpd_handle_t hd;
+    int fd;
+    httpd_ws_type_t type;
+    size_t len;
+    uint8_t payload[];
+} local_ws_async_pkt_t;
+
+static void local_ws_async_send_worker(void *arg)
+{
+    local_ws_async_pkt_t *pkt = (local_ws_async_pkt_t *)arg;
+    if (pkt == NULL) {
+        return;
+    }
+
+    bool should_send = false;
+    if (s_local_ws_mutex != NULL &&
+        xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        should_send = (s_local_ws_fd == pkt->fd);
+        xSemaphoreGive(s_local_ws_mutex);
+    }
+
+    esp_err_t err = ESP_OK;
+    if (should_send && pkt->hd != NULL) {
+        httpd_ws_frame_t frame;
+        memset(&frame, 0, sizeof(frame));
+        frame.final = true;
+        frame.fragmented = false;
+        frame.type = pkt->type;
+        frame.payload = pkt->payload;
+        frame.len = pkt->len;
+        err = httpd_ws_send_frame_async(pkt->hd, pkt->fd, &frame);
+    }
+
+    if (s_local_ws_mutex != NULL &&
+        xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (s_local_ws_inflight > 0) {
+            s_local_ws_inflight--;
+        }
+        xSemaphoreGive(s_local_ws_mutex);
+    }
+
+    if (err != ESP_OK) {
+        ESP_LOGW(WIFI_TAG, "Local AP WS send failed (fd=%d, err=%s) -> closing",
+                 pkt->fd, esp_err_to_name(err));
+        local_ws_mark_disconnected(pkt->fd);
+    }
+    free(pkt);
+}
+
+static int local_ws_enqueue_send(const uint8_t *data, size_t len, httpd_ws_type_t type)
+{
+    wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+    if (data == NULL || len == 0 || ctx == NULL || ctx->server == NULL) {
+        return -1;
+    }
+    local_ws_ensure_mutex();
+    if (s_local_ws_mutex == NULL ||
+        xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return -1;
+    }
+    int fd = s_local_ws_fd;
+    if (fd < 0 || s_local_ws_inflight >= LOCAL_WS_MAX_INFLIGHT) {
+        xSemaphoreGive(s_local_ws_mutex);
+        return -1;
+    }
+    s_local_ws_inflight++;
+    xSemaphoreGive(s_local_ws_mutex);
+
+    local_ws_async_pkt_t *pkt = (local_ws_async_pkt_t *)malloc(sizeof(local_ws_async_pkt_t) + len);
+    if (pkt == NULL) {
+        if (xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            if (s_local_ws_inflight > 0) s_local_ws_inflight--;
+            xSemaphoreGive(s_local_ws_mutex);
+        }
+        return -1;
+    }
+    pkt->hd = ctx->server;
+    pkt->fd = fd;
+    pkt->type = type;
+    pkt->len = len;
+    memcpy(pkt->payload, data, len);
+
+    esp_err_t qerr = httpd_queue_work(ctx->server, local_ws_async_send_worker, pkt);
+    if (qerr != ESP_OK) {
+        free(pkt);
+        if (xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            if (s_local_ws_inflight > 0) s_local_ws_inflight--;
+            xSemaphoreGive(s_local_ws_mutex);
+        }
+        return -1;
+    }
+    return (int)len;
+}
+
+static void local_ws_close_fn(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    if (sockfd == s_local_ws_fd) {
+        ESP_LOGI(WIFI_TAG, "Local AP WS client disconnected (fd=%d)", sockfd);
+        local_ws_mark_disconnected(sockfd);
+    }
+    close(sockfd);
+}
+
+static esp_err_t local_ws_handler(httpd_req_t *req)
+{
+    int fd = httpd_req_to_sockfd(req);
+    if (req->method == HTTP_GET) {
+        local_ws_ensure_mutex();
+        int prev_fd = -1;
+        if (s_local_ws_mutex != NULL &&
+            xSemaphoreTake(s_local_ws_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+            prev_fd = s_local_ws_fd;
+            s_local_ws_fd = fd;
+            xSemaphoreGive(s_local_ws_mutex);
+        } else {
+            prev_fd = s_local_ws_fd;
+            s_local_ws_fd = fd;
+        }
+        if (prev_fd >= 0 && prev_fd != fd) {
+            ESP_LOGW(WIFI_TAG, "Replacing previous Local AP WS client (fd=%d -> %d)", prev_fd, fd);
+            httpd_sess_trigger_close(req->handle, prev_fd);
+        }
+        wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+        if (ctx && ctx->ws_state) {
+            ctx->ws_state->local_ap_connected = true;
+        }
+        /* Stop any ongoing STA scan/reconnect attempts while Local AP WS is active */
+        if (!is_wifi_connected()) {
+            (void)esp_wifi_disconnect();
+        }
+        ESP_LOGI(WIFI_TAG, "Local AP WS client connected (fd=%d)", fd);
+        if (s_local_ws_state_cb != NULL) {
+            s_local_ws_state_cb(true);
+        }
+        return ESP_OK;
+    }
+
+    httpd_ws_frame_t ws_pkt;
+    memset(&ws_pkt, 0, sizeof(ws_pkt));
+    esp_err_t ret = httpd_ws_recv_frame(req, &ws_pkt, 0);
+    if (ret != ESP_OK) {
+        ESP_LOGW(WIFI_TAG, "Local AP WS recv header failed: %s", esp_err_to_name(ret));
+        local_ws_mark_disconnected(fd);
+        return ret;
+    }
+
+    if (ws_pkt.type == HTTPD_WS_TYPE_CLOSE) {
+        ESP_LOGI(WIFI_TAG, "Local AP WS received CLOSE (fd=%d)", fd);
+        local_ws_mark_disconnected(fd);
+        return ESP_OK;
+    }
+
+    if (ws_pkt.type == HTTPD_WS_TYPE_PING) {
+        httpd_ws_frame_t pong = {
+            .final = true,
+            .fragmented = false,
+            .type = HTTPD_WS_TYPE_PONG,
+            .payload = NULL,
+            .len = 0,
+        };
+        if (ws_pkt.len > 0 && ws_pkt.len <= 125) {
+            uint8_t pbuf[128];
+            ws_pkt.payload = pbuf;
+            if (httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len) == ESP_OK) {
+                pong.payload = pbuf;
+                pong.len = ws_pkt.len;
+            }
+        }
+        (void)httpd_ws_send_frame(req, &pong);
+        return ESP_OK;
+    }
+
+    if (ws_pkt.len == 0) {
+        return ESP_OK;
+    }
+    if (ws_pkt.len > LOCAL_WS_MAX_RX_BYTES) {
+        ESP_LOGW(WIFI_TAG, "Local AP WS frame too large (%u bytes), closing", (unsigned)ws_pkt.len);
+        local_ws_mark_disconnected(fd);
+        return ESP_ERR_NO_MEM;
+    }
+
+    uint8_t *buf = (uint8_t *)malloc(ws_pkt.len + 1);
+    if (buf == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    ws_pkt.payload = buf;
+    ret = httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len);
+    if (ret != ESP_OK) {
+        free(buf);
+        local_ws_mark_disconnected(fd);
+        return ret;
+    }
+    buf[ws_pkt.len] = '\0';
+
+    if (ws_pkt.type == HTTPD_WS_TYPE_TEXT && s_local_ws_rx_cb != NULL) {
+        s_local_ws_rx_cb((const char *)buf, ws_pkt.len);
+    }
+    free(buf);
+    return ESP_OK;
+}
+#endif
+
+int wifi_manager_local_ws_send_text(const char *text, size_t len)
+{
+#if CONFIG_HTTPD_WS_SUPPORT
+    return local_ws_enqueue_send((const uint8_t *)text, len, HTTPD_WS_TYPE_TEXT);
+#else
+    (void)text; (void)len;
+    return -1;
+#endif
+}
+
+int wifi_manager_local_ws_send_bin(const uint8_t *data, size_t len)
+{
+#if CONFIG_HTTPD_WS_SUPPORT
+    return local_ws_enqueue_send(data, len, HTTPD_WS_TYPE_BINARY);
+#else
+    (void)data; (void)len;
+    return -1;
+#endif
 }
 
 esp_err_t start_webserver(void)
@@ -397,16 +688,32 @@ esp_err_t start_webserver(void)
         ESP_LOGW(WIFI_TAG, "Web server already running");
         return ESP_OK;
     }
+    local_ws_ensure_mutex();
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     /* Captive OS luôn gọi HTTP :80; không ràng buộc theo NVS http_port (dùng cho status UI). */
     config.server_port = 80;
+    config.stack_size = 6144;
     config.lru_purge_enable = true;
     config.max_uri_handlers = 24;
+#if CONFIG_HTTPD_WS_SUPPORT
+    config.close_fn = local_ws_close_fn;
+#endif
 
     if (httpd_start(&ctx->server, &config) != ESP_OK) {
         ESP_LOGE(WIFI_TAG, "Error starting web server");
         return ESP_FAIL;
     }
+
+#if CONFIG_HTTPD_WS_SUPPORT
+    httpd_uri_t ws_uri = {.uri = "/ws",
+                          .method = HTTP_GET,
+                          .handler = local_ws_handler,
+                          .user_ctx = NULL,
+                          .is_websocket = true,
+                          .handle_ws_control_frames = true};
+    httpd_register_uri_handler(ctx->server, &ws_uri);
+    ESP_LOGI(WIFI_TAG, "Local AP WebSocket endpoint registered at ws://%s/ws", ctx->ap_ip);
+#endif
 
     httpd_uri_t root_uri = {.uri = "/",
                             .method = HTTP_GET,
@@ -475,6 +782,7 @@ esp_err_t start_webserver(void)
 esp_err_t stop_webserver(void)
 {
     wifi_manager_ctx_t *ctx = wifi_manager_ctx();
+    local_ws_mark_disconnected(-1);
     if (ctx->server) {
         httpd_stop(ctx->server);
         ctx->server = NULL;

@@ -1,4 +1,6 @@
 #include "pps_calib.h"
+#include "scope_probe.h"
+#include "sdkconfig.h"
 
 #include <float.h>
 #include <math.h>
@@ -61,12 +63,18 @@ static pps_calib_ctx_t s_ctx = {
 
 static void IRAM_ATTR pps_gpio_isr_handler(void *arg) {
     (void)arg;
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+    scope_probe_isr_enter();
+#endif
     // Capture esp_timer immediately on ISR entry for minimal jitter
     int64_t now_us = esp_timer_get_time();
 
     int64_t prev = s_ctx.last_isr_us;
     if (prev != 0 && (now_us - prev) < PPS_MIN_SPACING_US) {
         s_ctx.glitch_count++;
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+        scope_probe_isr_exit();
+#endif
         return;
     }
     s_ctx.last_isr_us = now_us;
@@ -75,6 +83,9 @@ static void IRAM_ATTR pps_gpio_isr_handler(void *arg) {
     if (xQueueSendFromISR(s_ctx.pps_queue, &now_us, &high_task_wakeup) != pdTRUE) {
         s_ctx.queue_drop_count++;
     }
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+    scope_probe_isr_exit();
+#endif
     if (high_task_wakeup == pdTRUE) {
         portYIELD_FROM_ISR();
     }
@@ -159,6 +170,7 @@ esp_err_t pps_calib_wait_next_interval(pps_sample_record_t *out_record,
         s_ctx.t_esp_0 = t_now_us;
         s_ctx.t_esp_prev = t_now_us;
         portEXIT_CRITICAL(&s_ctx.lock);
+        out_record->t_esp_us = t_now_us;
         return ESP_ERR_NOT_FINISHED;
     }
 

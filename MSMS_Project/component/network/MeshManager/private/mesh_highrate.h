@@ -150,6 +150,7 @@ void mesh_highrate_set_sensor_port(uint8_t port);
 uint8_t mesh_highrate_get_sensor_port(void);
 
 bool mesh_highrate_pop_batch(mesh_highrate_batch_t *out_batch);
+void mesh_highrate_check_health(void);
 void mesh_highrate_clear_queue(void);
 uint32_t mesh_highrate_get_dropped_batches(void);
 

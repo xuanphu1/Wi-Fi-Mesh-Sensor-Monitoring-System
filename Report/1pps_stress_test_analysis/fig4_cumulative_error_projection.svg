@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+<rect width="1200" height="620" fill="#FFFFFF"/>
+<style>text { font-family: 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif; }</style>
+<text x="600.0" y="36" text-anchor="middle" font-size="22" font-weight="700" fill="#111827">Sai số Thời gian Tích lũy &amp; Độ lệch Mẫu @ 1000 Hz (Thực đo và Ngoại suy)</text>
+<text x="600.0" y="62" text-anchor="middle" font-size="13.5" fill="#6B7280">Tại tần số lấy mẫu 1000 Hz, mỗi 1 ms sai số đồng hồ tương ứng đúng 1 mẫu cảm biến bị lệch mốc thời gian</text>
+<rect x="92" y="96" width="1058" height="440" fill="#F9FAFB" stroke="#E5E7EB"/>
+<line x1="92" y1="536.0" x2="1150" y2="536.0" stroke="#E5E7EB"/>
+<text x="80" y="541.0" text-anchor="end" font-size="12.5" fill="#374151">0</text>
+<line x1="92" y1="481.0" x2="1150" y2="481.0" stroke="#E5E7EB"/>
+<text x="80" y="486.0" text-anchor="end" font-size="12.5" fill="#374151">250</text>
+<line x1="92" y1="426.0" x2="1150" y2="426.0" stroke="#E5E7EB"/>
+<text x="80" y="431.0" text-anchor="end" font-size="12.5" fill="#374151">500</text>
+<line x1="92" y1="371.0" x2="1150" y2="371.0" stroke="#E5E7EB"/>
+<text x="80" y="376.0" text-anchor="end" font-size="12.5" fill="#374151">750</text>
+<line x1="92" y1="316.0" x2="1150" y2="316.0" stroke="#E5E7EB"/>
+<text x="80" y="321.0" text-anchor="end" font-size="12.5" fill="#374151">1,000</text>
+<line x1="92" y1="261.0" x2="1150" y2="261.0" stroke="#E5E7EB"/>
+<text x="80" y="266.0" text-anchor="end" font-size="12.5" fill="#374151">1,250</text>
+<line x1="92" y1="206.0" x2="1150" y2="206.0" stroke="#E5E7EB"/>
+<text x="80" y="211.0" text-anchor="end" font-size="12.5" fill="#374151">1,500</text>
+<line x1="92" y1="151.0" x2="1150" y2="151.0" stroke="#E5E7EB"/>
+<text x="80" y="156.0" text-anchor="end" font-size="12.5" fill="#374151">1,750</text>
+<line x1="92" y1="96.0" x2="1150" y2="96.0" stroke="#E5E7EB"/>
+<text x="80" y="101.0" text-anchor="end" font-size="12.5" fill="#374151">2,000</text>
+<line x1="92" y1="316.0" x2="1150" y2="316.0" stroke="#D97706" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="106" y="308.0" font-size="12" font-weight="600" fill="#B45309">Mốc sai lệch 1.000 giây (1,000 mẫu @ 1 kHz)</text>
+<rect x="138.8" y="527.2" width="54" height="8.8" rx="4" fill="#DC2626" opacity="0.86"/>
+<text x="165.8" y="519.2" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">40.0 ms</text>
+<rect x="202.8" y="535.1" width="54" height="3.0" rx="4" fill="#059669" opacity="0.90"/>
+<text x="229.8" y="527.1" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">4.0 ms</text>
+<text x="197.8" y="560" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">33.4 phút</text>
+<text x="197.8" y="578" text-anchor="middle" font-size="11.5" fill="#6B7280">(Thực đo)</text>
+<rect x="350.4" y="520.3" width="54" height="15.7" rx="4" fill="#DC2626" opacity="0.86"/>
+<text x="377.4" y="512.3" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">71.3 ms</text>
+<rect x="414.4" y="534.1" width="54" height="3.0" rx="4" fill="#059669" opacity="0.90"/>
+<text x="441.4" y="526.1" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">8.6 ms</text>
+<text x="409.4" y="560" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">1 giờ</text>
+<text x="409.4" y="578" text-anchor="middle" font-size="11.5" fill="#6B7280">(Ngoại suy)</text>
+<rect x="562.0" y="441.9" width="54" height="94.1" rx="4" fill="#DC2626" opacity="0.86"/>
+<text x="589.0" y="433.9" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">428 ms</text>
+<rect x="626.0" y="524.6" width="54" height="11.4" rx="4" fill="#059669" opacity="0.90"/>
+<text x="653.0" y="516.6" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">51.9 ms</text>
+<text x="621.0" y="560" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">6 giờ</text>
+<text x="621.0" y="578" text-anchor="middle" font-size="11.5" fill="#6B7280">(Ngoại suy)</text>
+<rect x="773.6" y="347.8" width="54" height="188.2" rx="4" fill="#DC2626" opacity="0.86"/>
+<text x="800.6" y="339.8" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">856 ms</text>
+<rect x="837.6" y="513.2" width="54" height="22.8" rx="4" fill="#059669" opacity="0.90"/>
+<text x="864.6" y="505.2" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">104 ms</text>
+<text x="832.6" y="560" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">12 giờ</text>
+<text x="832.6" y="578" text-anchor="middle" font-size="11.5" fill="#6B7280">(Ngoại suy)</text>
+<rect x="985.2" y="159.5" width="54" height="376.5" rx="4" fill="#DC2626" opacity="0.86"/>
+<text x="1012.2" y="151.5" text-anchor="middle" font-size="12" font-weight="700" fill="#DC2626">1711 ms</text>
+<rect x="1049.2" y="490.3" width="54" height="45.7" rx="4" fill="#059669" opacity="0.90"/>
+<text x="1076.2" y="482.3" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">208 ms</text>
+<text x="1044.2" y="560" text-anchor="middle" font-size="13" font-weight="700" fill="#111827">24 giờ</text>
+<text x="1044.2" y="578" text-anchor="middle" font-size="11.5" fill="#6B7280">(Ngoại suy)</text>
+<rect x="110" y="112" width="370" height="66" rx="8" fill="#FFFFFF" stroke="#D1D5DB" opacity="0.96"/>
+<rect x="124" y="126" width="16" height="14" rx="2" fill="#DC2626"/>
+<text x="148" y="138" font-size="13" font-weight="600" fill="#111827">Không 1-PPS (ESP32 XO: +19.81 ppm)</text>
+<rect x="124" y="150" width="16" height="14" rx="2" fill="#059669"/>
+<text x="148" y="162" font-size="13" font-weight="600" fill="#111827">Có 1-PPS (DS3231 khóa: +2.40 ppm)</text>
+<line x1="92" y1="96" x2="92" y2="536" stroke="#374151" stroke-width="1.6"/>
+<line x1="92" y1="536" x2="1150" y2="536" stroke="#374151" stroke-width="1.6"/>
+<text x="26" y="316.0" text-anchor="middle" font-size="14" font-weight="600" fill="#111827" transform="rotate(-90 26 316.0)">Sai số thời gian tích lũy (ms)  /  Số mẫu lệch @ 1 kHz</text>
+</svg>

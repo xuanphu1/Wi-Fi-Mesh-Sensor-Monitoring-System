@@ -155,7 +155,7 @@ void ws_handle_sync_time(cJSON *root) {
 }
 
 void ws_send_time_sync_request(void) {
-  if (ws_internal_client == NULL || !esp_websocket_client_is_connected(ws_internal_client)) {
+  if (!ws_client_can_send()) {
     return;
   }
 

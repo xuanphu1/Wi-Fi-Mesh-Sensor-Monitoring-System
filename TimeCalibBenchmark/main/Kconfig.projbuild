@@ -46,6 +46,40 @@ menu "Time Calibration Benchmark Configuration"
                 GPIO number controlling the 3V3 peripheral rail (High Active on MSMS board).
     endmenu
 
+    menu "Oscilloscope Probe Outputs"
+        config BENCH_ENABLE_SCOPE_PROBES
+            bool "Enable simultaneous oscilloscope 1 Hz & ISR probe outputs"
+            default y
+            help
+                Drives 3 hardware test pins simultaneously so an oscilloscope can compare
+                DS3231 1-PPS (CH1), ESP32 1-PPS Disciplined (CH2), ESP32 Free-Running XO (CH3),
+                and 1-PPS ISR latency pulse in real time without reflashing.
+
+        config BENCH_SCOPE_FREE_GPIO
+            int "Oscilloscope CH: Free-Running 1 Hz (No 1-PPS) GPIO (-1 to disable)"
+            depends on BENCH_ENABLE_SCOPE_PROBES
+            default 25
+            help
+                10 MHz GPTimer fixed at 5,000,000 ticks/half-cycle (pure ESP32 XO, drifts ~15-20 us/s).
+                Default GPIO 25 = PIN_PULSE_2 external sensor header on MSMS board.
+
+        config BENCH_SCOPE_DISC_GPIO
+            int "Oscilloscope CH: 1-PPS Disciplined 1 Hz GPIO (-1 to disable)"
+            depends on BENCH_ENABLE_SCOPE_PROBES
+            default 27
+            help
+                Independent 10 MHz GPTimer disciplined by DS3231 1-PPS EMA + phase lock (stays locked within +/-1-2 us).
+                Default GPIO 27.
+
+        config BENCH_SCOPE_ISR_GPIO
+            int "Oscilloscope CH: 1-PPS ISR Latency/Jitter Pulse GPIO (-1 to disable)"
+            depends on BENCH_ENABLE_SCOPE_PROBES
+            default 17
+            help
+                Goes HIGH on entry to pps_gpio_isr_handler and LOW on exit to measure exact ISR latency/jitter.
+                Default GPIO 17 = PIN_UART_RX external sensor header on MSMS board.
+    endmenu
+
     menu "Benchmark Parameters"
         config BENCH_DURATION_SEC
             int "Total benchmark duration in seconds (0 = run forever)"

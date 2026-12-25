@@ -86,6 +86,11 @@ static void gw_sd_outage_cb(const char *start_iso, const char *end_iso,
 }
 
 void app_main(void) {
+  /* Giảm spam log không cần thiết (giữ lại log hệ thống & lỗi quan trọng) */
+  esp_log_level_set("gpio", ESP_LOG_WARN);
+  esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
+  esp_log_level_set("httpd_uri", ESP_LOG_ERROR);
+
   power_manager_screen_set_state(true);
 
   esp_err_t nvs_ret = nvs_flash_init();

@@ -1,0 +1,25 @@
+\begin{table}[htbp]
+\centering
+\caption{So sánh hiệu năng đồng bộ thời gian và tốc độ lấy mẫu có và không có 1-PPS (DS3231 TCXO) trong kịch bản Stress Test 1000~Hz qua mạng Wi-Fi Mesh (Node \texttt{94:51:DC:30:36:9C}, firmware \texttt{v0.0.5}, thời lượng $33\text{m }21\text{s}$/phiên).}
+\label{tab:1pps_stresstest_comparison}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Chỉ tiêu đánh giá} & \textbf{Không 1-PPS (XO 40~MHz)} & \textbf{Có 1-PPS (DS3231)} & \textbf{Mức cải thiện} \\
+\midrule
+Thời lượng thực đo (\texttt{Ref}) & $2001.1~\text{s}$ ($33\text{m }21\text{s}$) & $2001.4~\text{s}$ ($33\text{m }21\text{s}$) & Trùng khớp $99.98\%$ \\
+Số batch nhận / mất ($100$ mẫu/batch) & $20\,014$ / $0$ mất & $20\,015$ / $0$ mất & \textbf{$0.000\%$ Loss} \\
+Chu kỳ xuất batch tại Node (\texttt{Device $t_0$}) & $100.0000 \pm 0.0000~\text{ms}$ & $100.0000 \pm 0.0000~\text{ms}$ & $100.00\%$ chuẩn \\
+Sai số nội bộ (\texttt{Device vs Expected}) & $0.00~\text{ppm}$ ($0.0~\text{ms}$) & $0.00~\text{ppm}$ ($0.0~\text{ms}$) & Tuyệt đối \\
+Độ trôi đồng hồ vs Ref (P98 lọc jitter) & $+19.81~\text{ppm}$ ($R^2 = 0.9925$) & $+2.40~\text{ppm}$ ($R^2 = 0.7585$) & \textbf{Giảm $8.25\times$ ($-87.9\%$)} \\
+Độ trôi tốc độ lấy mẫu 1~kHz vs Ref (P98) & $+19.81~\text{ppm}$ ($R^2 = 0.9925$) & $+2.40~\text{ppm}$ ($R^2 = 0.7585$) & \textbf{Giảm $8.25\times$ ($-87.9\%$)} \\
+Độ trôi MAX Envelope & $+19.83~\text{ppm}$ ($R^2 = 0.9940$) & $+2.47~\text{ppm}$ ($R^2 = 0.8077$) & \textbf{Giảm $8.03\times$} \\
+Sai số tích lũy thực sau $33\text{m }21\text{s}$ (P98) & $+40.0~\text{ms}$ ($40$ mẫu / $14.4^\circ$) & $+4.0~\text{ms}$ ($4$ mẫu / $1.4^\circ$) & \textbf{Giảm $10.0\times$} \\
+Sai số tích lũy thực sau $33\text{m }21\text{s}$ (MAX) & $+40.0~\text{ms}$ & $+3.0~\text{ms}$ & \textbf{Giảm $13.3\times$} \\
+Ngoại suy sai số sau $1$~giờ & $+71.3~\text{ms}$ ($71.3$ mẫu) & $+8.6~\text{ms}$ ($8.6$ mẫu) & \textbf{Giảm $8.25\times$} \\
+Ngoại suy sai số sau $6$~giờ & $+428~\text{ms}$ ($154^\circ$) & $+52~\text{ms}$ ($18.7^\circ$) & \textbf{Giảm $8.25\times$} \\
+Ngoại suy sai số sau $24$~giờ & $+1.712~\text{s}$ ($1\,712$ mẫu) & $+0.207~\text{s}$ ($207$ mẫu) & \textbf{Giảm $8.25\times$} \\
+Jitter truyền mạng (\texttt{Server Rx} $\sigma$ / P95) & $122.2~\text{ms}$ / $246~\text{ms}$ & $97.8~\text{ms}$ / $245~\text{ms}$ & Ổn định \\
+Biên độ sóng Sine (Min / Max / Avg) & $0$ / $1000$ / $499.5198$ & $0$ / $1000$ / $499.5198$ & Chính xác tuyệt đối \\
+\bottomrule
+\end{tabular}
+\end{table}

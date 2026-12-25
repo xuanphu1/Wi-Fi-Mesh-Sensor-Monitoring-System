@@ -77,6 +77,8 @@ static void app_uart_ota_handler(DataManager_t *data, const char *json_cmd,
 #endif
 
 void app_main(void) {
+  esp_log_level_set("gpio", ESP_LOG_WARN);
+
   // Sync firmware version from PROJECT_VER in CMakeLists.txt
   const esp_app_desc_t *app_desc = esp_app_get_description();
   if (app_desc != NULL) {

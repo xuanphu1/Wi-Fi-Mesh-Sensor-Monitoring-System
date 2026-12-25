@@ -15,8 +15,11 @@ typedef struct
 
 typedef struct
 {
-    /** Client WebSocket đã kết nối server (WSHandle). */
+    /** Client WebSocket đã kết nối đích gửi (Cloud/LAN hoặc Local AP). */
     bool connected;
+
+    /** Đang có Laptop/App kết nối trực tiếp vào SoftAP WebSocket (ws://192.168.4.1/ws). */
+    bool local_ap_connected;
 
     /** URI WS đang dùng (cache NVS / mặc định). */
     char url_cached[128];

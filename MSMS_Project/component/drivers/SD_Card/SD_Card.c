@@ -35,8 +35,14 @@ static esp_err_t init_sd_card_internal(bool quiet)
     host.slot = CONFIG_SPI_HOST_SDCARD;
 
     sd_set_cs_idle_high();
-    gpio_set_pull_mode(CONFIG_MISO_SDCARD, GPIO_PULLUP_ONLY);
-    gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
+    if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD))
+    {
+        gpio_set_pull_mode(CONFIG_MISO_SDCARD, GPIO_PULLUP_ONLY);
+    }
+    if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MOSI_SDCARD))
+    {
+        gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
+    }
 
     if (!s_sd_bus_ready)
     {

@@ -88,10 +88,10 @@ void wifi_manager_task(void *pvParameters)
             EventBits_t bits = xEventGroupGetBits(ctx->event_group);
 
             bool is_wifi_connected = (bits & WIFI_CONNECTED_BIT) != 0;
-            bool is_ws_connected = (ctx->ws_state && ctx->ws_state->connected);
+            bool is_local_ap_ws = (ctx->ws_state && ctx->ws_state->local_ap_connected);
             bool ap_mode_active = (bits & WIFI_AP_MODE_BIT) != 0;
 
-            if (is_wifi_connected) {
+            if (is_wifi_connected && !is_local_ap_ws) {
                 if (ap_mode_active) {
                     ESP_LOGI(WIFI_TAG, "WiFi connected, disabling AP mode");
                     stop_webserver();
@@ -100,7 +100,7 @@ void wifi_manager_task(void *pvParameters)
                     xEventGroupClearBits(ctx->event_group, WIFI_AP_MODE_BIT);
                     bits = xEventGroupGetBits(ctx->event_group);
                 }
-            } else {
+            } else if (!is_wifi_connected) {
                 if (!ap_mode_active && !ctx->connect_pending) {
                     ESP_LOGI(WIFI_TAG, "WiFi disconnected, enabling AP mode");
                     wifi_init_ap();
@@ -109,7 +109,9 @@ void wifi_manager_task(void *pvParameters)
                 }
             }
 
-            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending) {
+            /* Pause STA channel scanning while a Laptop is actively connected to Local AP WS
+             * so SoftAP clients never suffer 1-3s channel-switch dropouts. */
+            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending && !is_local_ap_ws) {
                 if (ctx->configured_ssid[0] != '\0') {
                     TickType_t now = xTaskGetTickCount();
                     if ((ctx->last_reconnect_attempt_tick == 0) ||

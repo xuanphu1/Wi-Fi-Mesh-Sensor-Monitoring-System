@@ -57,4 +57,14 @@ bool wifi_manager_get_mac_info(char *mac_buf, size_t max_len);
 /** Get current connected STA credentials (SSID and Password). */
 bool wifi_manager_get_sta_credentials(char *ssid_buf, size_t ssid_len, char *pass_buf, size_t pass_len);
 
+/** Local SoftAP WebSocket server (ws://192.168.4.1/ws) callbacks & transport API. */
+typedef void (*wifi_local_ws_state_cb_t)(bool connected);
+typedef void (*wifi_local_ws_rx_cb_t)(const char *data, size_t len);
+
+void wifi_manager_register_local_ws_callbacks(wifi_local_ws_state_cb_t state_cb,
+                                              wifi_local_ws_rx_cb_t rx_cb);
+bool wifi_manager_local_ws_is_connected(void);
+int wifi_manager_local_ws_send_text(const char *text, size_t len);
+int wifi_manager_local_ws_send_bin(const uint8_t *data, size_t len);
+
 #endif // __WIFI_MANAGER_H__

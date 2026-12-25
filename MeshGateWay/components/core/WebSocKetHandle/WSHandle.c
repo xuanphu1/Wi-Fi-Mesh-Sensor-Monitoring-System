@@ -154,6 +154,39 @@ uint32_t websocket_get_reconnect_count(void) {
   return s_ws_reconnect_count;
 }
 
+static volatile bool s_local_ws_just_connected = false;
+
+static void ws_local_ap_state_cb(bool connected) {
+  if (connected) {
+    if (s_ws_connected_once && s_ws_reconnect_pending) {
+      s_ws_reconnect_count++;
+    }
+    s_ws_connected_once = true;
+    s_ws_reconnect_pending = false;
+    if (s_ws_state) {
+      s_ws_state->local_ap_connected = true;
+      s_ws_state->connected = true;
+      snprintf(s_ws_state->url_cached, sizeof(s_ws_state->url_cached),
+               "ws://192.168.4.1/ws");
+    }
+    s_local_ws_just_connected = true;
+    ESP_LOGI(TAG_WEBSOCKET, "Local AP WebSocket link ACTIVE (unified destination)");
+  } else {
+    if (s_ws_state) {
+      s_ws_state->local_ap_connected = false;
+      s_ws_state->connected = ws_cloud_is_connected();
+    }
+    if (!ws_cloud_is_connected() && s_ws_connected_once) {
+      s_ws_reconnect_pending = true;
+    }
+    ESP_LOGW(TAG_WEBSOCKET, "Local AP WebSocket link CLOSED");
+  }
+}
+
+static void ws_local_ap_rx_cb(const char *data, size_t len) {
+  ws_transport_handle_incoming_text(data, len);
+}
+
 void WebSocket_Handler(void *pvParameter) {
   ws_handler_ctx_t *ctx = (ws_handler_ctx_t *)pvParameter;
   s_ws_ctx = ctx;
@@ -163,6 +196,8 @@ void WebSocket_Handler(void *pvParameter) {
   if (ctx && ctx->telemetry) {
     s_ws_telemetry = ctx->telemetry;
   }
+  wifi_manager_register_local_ws_callbacks(ws_local_ap_state_cb,
+                                           ws_local_ap_rx_cb);
 
   TickType_t last_wifi_tick = xTaskGetTickCount();
   TickType_t last_gateway_tick = xTaskGetTickCount();
@@ -172,13 +207,22 @@ void WebSocket_Handler(void *pvParameter) {
   bool last_ota_running_sent = false;
 
   for (;;) {
+    if (s_local_ws_just_connected) {
+      s_local_ws_just_connected = false;
+      if (ws_client_can_send()) {
+        SendSignalRegister();
+        ws_send_gateway_status(ctx);
+        last_gateway_tick = xTaskGetTickCount();
+      }
+    }
+
     if (s_gateway_ota_stop_ws) {
       s_gateway_ota_stop_ws = false;
       if (ws_internal_client != NULL) {
         ESP_LOGI(TAG_WEBSOCKET, "Safely stopping WebSocket client to free TLS RAM for Gateway OTA");
         ws_transport_destroy_current();
         if (s_ws_state) {
-          s_ws_state->connected = false;
+          s_ws_state->connected = wifi_manager_local_ws_is_connected();
         }
       }
     }
@@ -194,9 +238,9 @@ void WebSocket_Handler(void *pvParameter) {
       if (xQueueReceive(ctx->uart->uplink_queue, &s_uart_rx, qwait) == pdTRUE) {
         int bundles_sent = 0;
         do {
-          if (is_wifi_connected()) {
+          if (ws_client_can_send()) {
             if (s_uart_rx.is_binary && s_uart_rx.len <= WS_BIN_BUNDLE_MAX) {
-              /* Coalesce up to 4 already-queued MSBIN frames into 1 TLS/WS write (0ms extra latency when idle) */
+              /* Coalesce up to 4 already-queued MSBIN frames into 1 WS write (0ms extra latency when idle) */
               size_t bundle_len = s_uart_rx.len;
               memcpy(s_bin_bundle, s_uart_rx.data, bundle_len);
               while (xQueuePeek(ctx->uart->uplink_queue, &s_peek_rx, 0) == pdTRUE) {
@@ -252,7 +296,7 @@ void WebSocket_Handler(void *pvParameter) {
           ws_transport_destroy_current();
         }
         if (s_ws_state) {
-          s_ws_state->connected = false;
+          s_ws_state->connected = wifi_manager_local_ws_is_connected();
         }
       }
 
@@ -262,10 +306,10 @@ void WebSocket_Handler(void *pvParameter) {
         }
       } else {
         if (ws_internal_client != NULL) {
-          ESP_LOGW(TAG_WEBSOCKET, "WiFi not connected — stop WebSocket");
+          ESP_LOGW(TAG_WEBSOCKET, "WiFi not connected — stop Cloud WebSocket");
           ws_transport_destroy_current();
           if (s_ws_state) {
-            s_ws_state->connected = false;
+            s_ws_state->connected = wifi_manager_local_ws_is_connected();
           }
         }
       }
@@ -274,8 +318,7 @@ void WebSocket_Handler(void *pvParameter) {
     if (ctx != NULL && (xTaskGetTickCount() - last_gateway_tick) >=
                            pdMS_TO_TICKS(GATEWAY_STATUS_INTERVAL_MS)) {
       last_gateway_tick = xTaskGetTickCount();
-      if (!fota_is_running() && ws_internal_client != NULL &&
-          esp_websocket_client_is_connected(ws_internal_client) && is_wifi_connected()) {
+      if (!fota_is_running() && ws_client_can_send()) {
         ws_send_gateway_status(ctx);
       }
     }
@@ -289,8 +332,7 @@ void WebSocket_Handler(void *pvParameter) {
         websocket_is_time_synced() ? (24LL * 3600LL * 1000000LL)
                                    : (30LL * 1000000LL);
     if (last_time_sync_us == 0 || (now_us - last_time_sync_us) >= sync_interval_us) {
-      if (!fota_is_running() && ws_internal_client != NULL &&
-          esp_websocket_client_is_connected(ws_internal_client) && is_wifi_connected()) {
+      if (!fota_is_running() && ws_client_can_send()) {
         last_time_sync_us = now_us;
         ws_send_time_sync_request();
       }

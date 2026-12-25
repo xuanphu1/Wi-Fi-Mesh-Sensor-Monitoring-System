@@ -16,8 +16,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+bool ws_cloud_is_connected(void) {
+  return ws_internal_client != NULL &&
+         esp_websocket_client_is_connected(ws_internal_client) &&
+         is_wifi_connected();
+}
+
 int ws_send_text_locked(const char *text, size_t len, TickType_t timeout) {
-  if (text == NULL || len == 0 || ws_internal_client == NULL || !esp_websocket_client_is_connected(ws_internal_client) || !is_wifi_connected()) {
+  if (text == NULL || len == 0 || !ws_client_can_send()) {
     return -1;
   }
   if (s_ws_send_mutex == NULL) {
@@ -27,21 +33,21 @@ int ws_send_text_locked(const char *text, size_t len, TickType_t timeout) {
     return -1;
   }
   int ret = -1;
-  if (ws_internal_client != NULL && esp_websocket_client_is_connected(ws_internal_client) && is_wifi_connected()) {
+  if (ws_cloud_is_connected()) {
     ret = esp_websocket_client_send_text(ws_internal_client, text, (int)len, timeout);
-    if (ret >= 0 && s_ws_telemetry) {
-      s_ws_telemetry->tx_packet_count++;
-      s_ws_telemetry->tx_byte_count += (uint32_t)len;
-    }
+  } else if (wifi_manager_local_ws_is_connected()) {
+    ret = wifi_manager_local_ws_send_text(text, len);
+  }
+  if (ret >= 0 && s_ws_telemetry) {
+    s_ws_telemetry->tx_packet_count++;
+    s_ws_telemetry->tx_byte_count += (uint32_t)len;
   }
   xSemaphoreGive(s_ws_send_mutex);
   return ret;
 }
 
 int ws_send_bin_locked(const uint8_t *data, size_t len, TickType_t timeout) {
-  if (data == NULL || len == 0 || ws_internal_client == NULL ||
-      !esp_websocket_client_is_connected(ws_internal_client) ||
-      !is_wifi_connected()) {
+  if (data == NULL || len == 0 || !ws_client_can_send()) {
     return -1;
   }
   if (s_ws_send_mutex == NULL) {
@@ -52,23 +58,22 @@ int ws_send_bin_locked(const uint8_t *data, size_t len, TickType_t timeout) {
     return -1;
   }
   int ret = -1;
-  if (ws_internal_client != NULL &&
-      esp_websocket_client_is_connected(ws_internal_client) &&
-      is_wifi_connected()) {
+  if (ws_cloud_is_connected()) {
     ret = esp_websocket_client_send_bin(ws_internal_client, (const char *)data,
                                         (int)len, timeout);
-    if (ret >= 0 && s_ws_telemetry) {
-      s_ws_telemetry->tx_packet_count++;
-      s_ws_telemetry->tx_byte_count += (uint32_t)len;
-    }
+  } else if (wifi_manager_local_ws_is_connected()) {
+    ret = wifi_manager_local_ws_send_bin(data, len);
+  }
+  if (ret >= 0 && s_ws_telemetry) {
+    s_ws_telemetry->tx_packet_count++;
+    s_ws_telemetry->tx_byte_count += (uint32_t)len;
   }
   xSemaphoreGive(s_ws_send_mutex);
   return ret;
 }
 
 bool ws_client_can_send(void) {
-  return ws_internal_client != NULL && esp_websocket_client_is_connected(ws_internal_client) &&
-         is_wifi_connected();
+  return ws_cloud_is_connected() || wifi_manager_local_ws_is_connected();
 }
 
 const char *ws_transport_get_url_path(const char *url) {
@@ -168,6 +173,58 @@ void ws_transport_destroy_current(void) {
   }
 }
 
+void ws_transport_handle_incoming_text(const char *data_ptr, size_t len) {
+  if (data_ptr == NULL || len == 0) {
+    return;
+  }
+  char *json_buf = (char *)malloc(len + 1);
+  if (!json_buf) {
+    return;
+  }
+  memcpy(json_buf, data_ptr, len);
+  json_buf[len] = '\0';
+
+  cJSON *root = cJSON_Parse(json_buf);
+  if (root) {
+    const cJSON *j_type = cJSON_GetObjectItem(root, "type");
+    const cJSON *j_version = cJSON_GetObjectItem(root, "version");
+    if (ws_json_type_matches(j_type)) {
+      ws_handle_ota_command(root);
+    }
+    if (cJSON_IsString(j_type)) {
+      const char *t_str = j_type->valuestring;
+      strncpy(ws_last_type, t_str, sizeof(ws_last_type) - 1);
+      ws_last_type[sizeof(ws_last_type) - 1] = '\0';
+
+      if (strcmp(t_str, "sync_time") == 0 ||
+          strcmp(t_str, "time_sync") == 0 || strcmp(t_str, "time") == 0 ||
+          strcmp(t_str, "timer") == 0 || strcmp(t_str, "set_time") == 0 ||
+          strcmp(t_str, "get_time") == 0 ||
+          strcmp(t_str, "time_response") == 0 ||
+          strcmp(t_str, "request_time_sync") == 0) {
+        ws_handle_sync_time(root);
+      } else if (strcmp(t_str, "set_mode") == 0 ||
+                 strcmp(t_str, "node_power_cmd") == 0 ||
+                 strcmp(t_str, "node_actuator_cmd") == 0 ||
+                 strcmp(t_str, "sensor_schema_query") == 0) {
+        uart_to_node_send_raw_json(json_buf);
+      } else if (strcmp(t_str, "sd_cmd") == 0) {
+        ws_handle_sd_command(root, json_buf);
+      }
+    }
+    if (cJSON_IsString(j_version)) {
+      strncpy(ws_last_version, j_version->valuestring,
+              sizeof(ws_last_version) - 1);
+      ws_last_version[sizeof(ws_last_version) - 1] = '\0';
+      ESP_LOGI(TAG_WEBSOCKET,
+               "Server version: %s (FOTA stub — không gọi OTA)",
+               ws_last_version);
+    }
+    cJSON_Delete(root);
+  }
+  free(json_buf);
+}
+
 void ws_transport_event_handler(void *arg, esp_event_base_t base,
                              int32_t event_id, void *event_data) {
   (void)arg;
@@ -195,59 +252,14 @@ void ws_transport_event_handler(void *arg, esp_event_base_t base,
       s_ws_reconnect_pending = true;
     }
     if (s_ws_state) {
-      s_ws_state->connected = false;
+      s_ws_state->connected = wifi_manager_local_ws_is_connected();
     }
     break;
 
   case WEBSOCKET_EVENT_DATA:
     ESP_LOGI(TAG_WEBSOCKET, "WEBSOCKET_EVENT_DATA");
     if (data && data->data_ptr && data->data_len > 0) {
-      size_t len = (size_t)data->data_len;
-      char *json_buf = (char *)malloc(len + 1);
-      if (json_buf) {
-        memcpy(json_buf, data->data_ptr, len);
-        json_buf[len] = '\0';
-
-        cJSON *root = cJSON_Parse(json_buf);
-        if (root) {
-          const cJSON *j_type = cJSON_GetObjectItem(root, "type");
-          const cJSON *j_version = cJSON_GetObjectItem(root, "version");
-          if (ws_json_type_matches(j_type)) {
-            ws_handle_ota_command(root);
-          }
-          if (cJSON_IsString(j_type)) {
-            const char *t_str = j_type->valuestring;
-            strncpy(ws_last_type, t_str, sizeof(ws_last_type) - 1);
-            ws_last_type[sizeof(ws_last_type) - 1] = '\0';
-
-            if (strcmp(t_str, "sync_time") == 0 ||
-                strcmp(t_str, "time_sync") == 0 || strcmp(t_str, "time") == 0 ||
-                strcmp(t_str, "timer") == 0 || strcmp(t_str, "set_time") == 0 ||
-                strcmp(t_str, "get_time") == 0 ||
-                strcmp(t_str, "time_response") == 0 ||
-                strcmp(t_str, "request_time_sync") == 0) {
-              ws_handle_sync_time(root);
-            } else if (strcmp(t_str, "set_mode") == 0 ||
-                       strcmp(t_str, "node_power_cmd") == 0 ||
-                       strcmp(t_str, "node_actuator_cmd") == 0 ||
-                       strcmp(t_str, "sensor_schema_query") == 0) {
-              uart_to_node_send_raw_json(json_buf);
-            } else if (strcmp(t_str, "sd_cmd") == 0) {
-              ws_handle_sd_command(root, json_buf);
-            }
-          }
-          if (cJSON_IsString(j_version)) {
-            strncpy(ws_last_version, j_version->valuestring,
-                    sizeof(ws_last_version) - 1);
-            ws_last_version[sizeof(ws_last_version) - 1] = '\0';
-            ESP_LOGI(TAG_WEBSOCKET,
-                     "Server version: %s (FOTA stub — không gọi OTA)",
-                     ws_last_version);
-          }
-          cJSON_Delete(root);
-        }
-        free(json_buf);
-      }
+      ws_transport_handle_incoming_text(data->data_ptr, (size_t)data->data_len);
     }
     break;
 
@@ -257,7 +269,7 @@ void ws_transport_event_handler(void *arg, esp_event_base_t base,
       s_ws_reconnect_pending = true;
     }
     if (s_ws_state) {
-      s_ws_state->connected = false;
+      s_ws_state->connected = wifi_manager_local_ws_is_connected();
     }
     break;
   }

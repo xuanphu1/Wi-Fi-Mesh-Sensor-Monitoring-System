@@ -12,6 +12,7 @@
 
 #include "ds3231_hal.h"
 #include "pps_calib.h"
+#include "scope_probe.h"
 
 #define TAG "TIME_BENCH"
 
@@ -136,6 +137,23 @@ void app_main(void) {
         ESP_LOGI(TAG, "DS3231 TCXO Temp: %.2f C", init_temp);
     }
 
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+    scope_probe_config_t scope_cfg = {
+        .free_gpio = (gpio_num_t)CONFIG_BENCH_SCOPE_FREE_GPIO,
+        .disc_gpio = (gpio_num_t)CONFIG_BENCH_SCOPE_DISC_GPIO,
+        .isr_gpio = (gpio_num_t)5,
+    };
+    ESP_ERROR_CHECK(scope_probe_init(&scope_cfg));
+    printf("---------------------------------------------------------------------------\n");
+    printf("  OSCILLOSCOPE PROBE MAP (Trigger: CH1 = GPIO %d Falling Edge @ 1.6V)\n",
+           CONFIG_BENCH_PPS_GPIO);
+    printf("    CH1 (Ref)    : GPIO %-2d  (DS3231 1-PPS TCXO 1.000 Hz)\n", CONFIG_BENCH_PPS_GPIO);
+    printf("    CH2 (1-PPS)  : GPIO %-2d  (ESP32 Disciplined 10MHz GPTimer — LOCKED)\n", CONFIG_BENCH_SCOPE_DISC_GPIO);
+    printf("    CH3 (No-PPS) : GPIO %-2d  (ESP32 Free-Running XO GPTimer — DRIFTS)\n", CONFIG_BENCH_SCOPE_FREE_GPIO);
+    printf("    CH4 (ISR)    : GPIO %-2d  (1-PPS ISR Latency/Jitter Pulse)\n", 5);
+    printf("---------------------------------------------------------------------------\n");
+#endif
+
     // 2. Arm 1-PPS falling-edge interrupt on GPIO 26
     pps_calib_config_t pps_cfg = {
         .pps_gpio = (gpio_num_t)CONFIG_BENCH_PPS_GPIO,
@@ -174,6 +192,9 @@ void app_main(void) {
         timeout_streak = 0;
 
         if (err == ESP_ERR_NOT_FINISHED) {
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+            ESP_ERROR_CHECK(scope_probe_start_aligned(rec.t_esp_us));
+#endif
             ESP_LOGI(TAG, "Baseline pulse k=0 captured! Measurement started...");
             continue;
         }
@@ -182,6 +203,12 @@ void app_main(void) {
             ESP_LOGE(TAG, "pps_calib_wait_next_interval error: %s", esp_err_to_name(err));
             continue;
         }
+
+#if CONFIG_BENCH_ENABLE_SCOPE_PROBES
+        double disc_phase_err_us = 0.0;
+        scope_probe_update_disciplined(rec.dt_avg_us, rec.t_esp_us, &disc_phase_err_us);
+        (void)disc_phase_err_us;
+#endif
 
         // Refresh DS3231 internal TCXO temperature every 5s (well away from next PPS edge)
         if ((rec.n_sec % 5U) == 0) {

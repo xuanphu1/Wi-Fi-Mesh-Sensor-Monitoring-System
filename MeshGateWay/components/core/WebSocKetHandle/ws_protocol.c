@@ -52,8 +52,7 @@ const char *gateway_power_source_str(uint32_t pack_mv,
 }
 
 void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
-  if (ws_internal_client == NULL || !esp_websocket_client_is_connected(ws_internal_client) ||
-      ctx == NULL || ctx->metrics == NULL) {
+  if (!ws_client_can_send() || ctx == NULL || ctx->metrics == NULL) {
     return;
   }
 
@@ -137,7 +136,7 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
   cJSON_AddNumberToObject(root, "uptime_s", (double)m.uptime_s);
 
   wifi_ap_record_t ap = {0};
-  const bool ap_ok = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
+  const bool ap_ok = (is_wifi_connected() && esp_wifi_sta_get_ap_info(&ap) == ESP_OK);
   if (ap_ok) {
     cJSON_AddStringToObject(root, "wifi_ssid", (const char *)ap.ssid);
     cJSON_AddNumberToObject(root, "wifi_rssi", (double)ap.rssi);
@@ -174,6 +173,11 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
 
   /* Connection health, sync status & SD Store-and-Forward telemetry */
   cJSON_AddBoolToObject(root, "ws_connected", 1);
+  cJSON_AddStringToObject(
+      root, "connection_mode",
+      (!ws_cloud_is_connected() && wifi_manager_local_ws_is_connected())
+          ? "local_ap"
+          : "sta");
   cJSON_AddNumberToObject(root, "ws_reconnect_count",
                           (double)websocket_get_reconnect_count());
   cJSON_AddBoolToObject(root, "time_synced", websocket_is_time_synced() ? 1 : 0);
@@ -210,8 +214,7 @@ void ws_send_gateway_status(ws_handler_ctx_t *ctx) {
 void ws_send_gateway_outage_event(const char *start_iso, const char *end_iso,
                                   uint32_t duration_s, const char *reason,
                                   uint32_t buffered_frames) {
-  if (ws_internal_client == NULL ||
-      !esp_websocket_client_is_connected(ws_internal_client)) {
+  if (!ws_client_can_send()) {
     return;
   }
 
@@ -381,7 +384,7 @@ void ws_handle_sd_command(cJSON *root, const char *raw_json) {
 }
 
 void SendSignalRegister(void) {
-  if (ws_internal_client == NULL) {
+  if (!ws_client_can_send()) {
     return;
   }
   char mac_buf[20] = "";
@@ -414,10 +417,7 @@ void SendSignalRegister(void) {
 
 /** Gửi một dòng UART đã ghép hoàn chỉnh lên WS. */
 void ws_send_uart_rx_payload(const char *payload, size_t payload_len) {
-  if (!ws_internal_client || !payload || payload_len == 0) {
-    return;
-  }
-  if (!esp_websocket_client_is_connected(ws_internal_client)) {
+  if (!ws_client_can_send() || !payload || payload_len == 0) {
     return;
   }
 
