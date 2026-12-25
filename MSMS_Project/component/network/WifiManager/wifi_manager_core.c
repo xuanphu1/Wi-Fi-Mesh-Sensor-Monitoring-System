@@ -225,12 +225,12 @@ void wifi_init_sta(void) {
   }
 
   if (ctx->connect_task_handle == NULL) {
-    xTaskCreate(wifi_connect_task, "wifi_connect", 4096, NULL, 5,
-                &ctx->connect_task_handle);
+    xTaskCreatePinnedToCore(wifi_connect_task, "wifi_connect", 4096, NULL, 5,
+                            &ctx->connect_task_handle, 0);
   }
   if (ctx->manager_task_handle == NULL) {
-    xTaskCreate(wifi_manager_task, "wifi_mgr", 4096, NULL, 5,
-                &ctx->manager_task_handle);
+    xTaskCreatePinnedToCore(wifi_manager_task, "wifi_mgr", 4096, NULL, 5,
+                            &ctx->manager_task_handle, 0);
   }
 }
 

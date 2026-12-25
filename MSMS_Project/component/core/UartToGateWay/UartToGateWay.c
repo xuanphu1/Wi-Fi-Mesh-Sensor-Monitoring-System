@@ -774,8 +774,8 @@ system_err_t UartToGateWay_Init(DataManager_t *data) {
   }
 #endif
 
-  if (xTaskCreate(uart_gateway_rx_task, "uart_gateway_rx", 4096, NULL, 6,
-                  &s_rx_task_handle) != pdPASS) {
+  if (xTaskCreatePinnedToCore(uart_gateway_rx_task, "uart_gateway_rx", 4096,
+                              NULL, 6, &s_rx_task_handle, 0) != pdPASS) {
     ESP_LOGE(TAG_UART_GATEWAY, "Create uart_gateway_rx failed");
     failure_reason = MRS_ERR_FUNCTIONMANAGER_TASK_FAILED;
     goto fail_rollback_driver;
@@ -789,8 +789,8 @@ system_err_t UartToGateWay_Init(DataManager_t *data) {
   }
 #endif
 
-  if (xTaskCreate(uart_gateway_tx_task, "uart_gateway_tx", 4096, NULL, 7,
-                  &s_tx_task_handle) != pdPASS) {
+  if (xTaskCreatePinnedToCore(uart_gateway_tx_task, "uart_gateway_tx", 4096,
+                              NULL, 7, &s_tx_task_handle, 0) != pdPASS) {
     ESP_LOGE(TAG_UART_GATEWAY, "Create uart_gateway_tx failed");
     failure_reason = MRS_ERR_FUNCTIONMANAGER_TASK_FAILED;
     goto fail_rollback_rx_task;

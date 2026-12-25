@@ -531,8 +531,8 @@ system_err_t SensorManager_Start(void) {
     (void)xSemaphoreTake(s_sample_task_stopped_sem, 0);
   }
   s_sensor_task_state = SENSOR_TASK_STATE_STARTING;
-  if (xTaskCreate(sensor_sample_task, "sensor_sample", 4096, NULL, 5,
-                  &s_sample_task) != pdPASS) {
+  if (xTaskCreatePinnedToCore(sensor_sample_task, "sensor_sample", 4096, NULL,
+                              5, &s_sample_task, 0) != pdPASS) {
     s_sample_task = NULL;
     s_sensor_task_state = SENSOR_TASK_STATE_STOPPED;
     return MRS_ERR_FUNCTIONMANAGER_TASK_FAILED;

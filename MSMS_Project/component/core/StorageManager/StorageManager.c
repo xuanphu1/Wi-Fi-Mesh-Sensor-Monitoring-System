@@ -1155,8 +1155,9 @@ void StorageManager_StartTask(DataManager_t *data) {
   if (s_sd_queue == NULL) {
     s_sd_queue = xQueueCreate(SD_QUEUE_DEPTH, sizeof(sd_queue_item_t));
   }
-  /* Always start task so Remount works even if SD wasn't inserted at boot */
-  if (xTaskCreate(sd_storage_task, "sd_storage", 5120, data, 2, NULL) == pdPASS) {
+  /* Always start task on CPU0 so CPU1 remains dedicated to high-rate gptimer ISR */
+  if (xTaskCreatePinnedToCore(sd_storage_task, "sd_storage", 5120, data, 2,
+                              NULL, 0) == pdPASS) {
     s_task_started = true;
   }
 }

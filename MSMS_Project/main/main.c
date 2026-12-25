@@ -155,8 +155,8 @@ void app_main(void) {
 #endif
 
   if (ScreenManager_IsReady()) {
-    ret = xTaskCreate(MenuNavigation_Task, "MenuNavigation_Task", 4096,
-                      &DataManager, 6, NULL);
+    ret = xTaskCreatePinnedToCore(MenuNavigation_Task, "MenuNavigation_Task",
+                                  4096, &DataManager, 5, NULL, 0);
     if (ret != pdPASS) {
       ESP_LOGE(TAG_MAIN, "Failed to create MenuNavigation_Task: %s",
                esp_err_to_name(ret));
@@ -164,8 +164,8 @@ void app_main(void) {
       ESP_LOGI(TAG_MAIN, "MenuNavigation_Task created successfully");
     }
 
-    ret = xTaskCreate(MenuRender_Task, "MenuRender_Task", 4096, &DataManager, 5,
-                      NULL);
+    ret = xTaskCreatePinnedToCore(MenuRender_Task, "MenuRender_Task", 4096,
+                                  &DataManager, 3, NULL, 0);
     if (ret != pdPASS) {
       ESP_LOGE(TAG_MAIN, "Failed to create MenuRender_Task: %s",
                esp_err_to_name(ret));

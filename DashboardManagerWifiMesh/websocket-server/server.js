@@ -2062,6 +2062,7 @@ wss.on("connection", async (ws, req) => {
         const binBurst = decodeBinaryHighRateBurst(frame);
         if (binBurst) {
           handledAny = true;
+          binBurst.serverRxMs = receivedAt.getTime();
           stampGatewayContext(binBurst, state);
           trackHighRate(binBurst);
           if (
@@ -2121,6 +2122,7 @@ wss.on("connection", async (ws, req) => {
               : receivedAt;
 
           if (binSensorV4.kind === "burst") {
+            pkt.serverRxMs = receivedAt.getTime();
             if (!isReplay) trackHighRate(pkt);
             if (
               typeof store.persistHighRateBatch === "function" &&
@@ -2336,6 +2338,7 @@ wss.on("connection", async (ws, req) => {
     try {
       const burstBatch = decodeHighRateBurst(parsed);
       if (burstBatch) {
+        burstBatch.serverRxMs = receivedAt.getTime();
         stampGatewayContext(burstBatch, state);
         trackHighRate(burstBatch);
         outboundPayload = burstBatch;

@@ -8,6 +8,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -224,9 +226,13 @@ static uint16_t compute_batch_size(uint16_t freq_hz) {
 static inline int16_t IRAM_ATTR next_triangle_sample(void) {
   const uint32_t half = MESH_STRESS_TRIANGLE_HALF;
   const uint32_t period = MESH_STRESS_CYCLE_SAMPLES;
-  uint32_t p = s_sim_phase % period;
+  uint32_t p = s_sim_phase;
   int16_t val = (int16_t)((p <= half) ? p : (period - p));
-  s_sim_phase++;
+  p++;
+  if (p >= period) {
+    p = 0;
+  }
+  s_sim_phase = p;
   return val;
 }
 
@@ -458,6 +464,65 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
   return high_task_awoken == pdTRUE;
 }
 
+typedef struct {
+  SemaphoreHandle_t done_sem;
+  esp_err_t result;
+  int allocated_prio;
+  int allocated_core;
+} gptimer_init_ctx_t;
+
+static esp_err_t init_gptimer_on_current_core(int *out_prio) {
+  static const int k_prio_candidates[] = {3, 2, 0};
+  esp_err_t err = ESP_FAIL;
+  int chosen_prio = 0;
+
+  for (size_t i = 0; i < sizeof(k_prio_candidates) / sizeof(k_prio_candidates[0]);
+       i++) {
+    int prio = k_prio_candidates[i];
+    gptimer_config_t timer_cfg = {
+        .clk_src = GPTIMER_CLK_SRC_DEFAULT,
+        .direction = GPTIMER_COUNT_UP,
+        .resolution_hz = (uint32_t)HIGHRATE_GPTIMER_RES_HZ, /* 10 MHz => 0.1 us tick */
+        .intr_priority = prio,
+    };
+    err = gptimer_new_timer(&timer_cfg, &s_gptimer);
+    if (err != ESP_OK) {
+      s_gptimer = NULL;
+      continue;
+    }
+    gptimer_event_callbacks_t cbs = {
+        .on_alarm = highrate_gptimer_isr_cb,
+    };
+    err = gptimer_register_event_callbacks(s_gptimer, &cbs, NULL);
+    if (err != ESP_OK) {
+      gptimer_del_timer(s_gptimer);
+      s_gptimer = NULL;
+      continue;
+    }
+    err = gptimer_enable(s_gptimer);
+    if (err != ESP_OK) {
+      gptimer_del_timer(s_gptimer);
+      s_gptimer = NULL;
+      continue;
+    }
+    chosen_prio = prio;
+    break;
+  }
+
+  if (out_prio != NULL) {
+    *out_prio = chosen_prio;
+  }
+  return err;
+}
+
+static void gptimer_core1_init_task(void *arg) {
+  gptimer_init_ctx_t *ctx = (gptimer_init_ctx_t *)arg;
+  ctx->allocated_core = xPortGetCoreID();
+  ctx->result = init_gptimer_on_current_core(&ctx->allocated_prio);
+  xSemaphoreGive(ctx->done_sem);
+  vTaskDelete(NULL);
+}
+
 esp_err_t mesh_highrate_init(mesh_highrate_wake_fn wake_cb,
                              mesh_highrate_wake_isr_fn wake_isr_cb,
                              void *wake_ctx) {
@@ -480,34 +545,42 @@ esp_err_t mesh_highrate_init(mesh_highrate_wake_fn wake_cb,
   }
 
   if (s_gptimer == NULL) {
-    gptimer_config_t timer_cfg = {
-        .clk_src = GPTIMER_CLK_SRC_DEFAULT,
-        .direction = GPTIMER_COUNT_UP,
-        .resolution_hz = (uint32_t)HIGHRATE_GPTIMER_RES_HZ, /* 10 MHz => 0.1 us tick */
-    };
-    esp_err_t err = gptimer_new_timer(&timer_cfg, &s_gptimer);
+    esp_err_t err = ESP_FAIL;
+    int alloc_prio = 0;
+    int alloc_core = xPortGetCoreID();
+#if !CONFIG_FREERTOS_UNICORE
+    /* Pin high-rate gptimer ISR to CPU1 so CPU0 Wi-Fi/Mesh/I2C/SPI bursts never drop 1 kHz ticks */
+    SemaphoreHandle_t done_sem = xSemaphoreCreateBinary();
+    if (done_sem != NULL) {
+      gptimer_init_ctx_t ctx = {
+          .done_sem = done_sem,
+          .result = ESP_FAIL,
+          .allocated_prio = 0,
+          .allocated_core = 1,
+      };
+      if (xTaskCreatePinnedToCore(gptimer_core1_init_task, "hr_tmr_init", 3072,
+                                  &ctx, 6, NULL, 1) == pdPASS) {
+        xSemaphoreTake(done_sem, portMAX_DELAY);
+        err = ctx.result;
+        alloc_prio = ctx.allocated_prio;
+        alloc_core = ctx.allocated_core;
+      } else {
+        err = init_gptimer_on_current_core(&alloc_prio);
+      }
+      vSemaphoreDelete(done_sem);
+    } else {
+      err = init_gptimer_on_current_core(&alloc_prio);
+    }
+#else
+    err = init_gptimer_on_current_core(&alloc_prio);
+#endif
     if (err != ESP_OK) {
-      ESP_LOGE(TAG, "gptimer_new_timer failed: %s", esp_err_to_name(err));
+      ESP_LOGE(TAG, "High-rate gptimer init failed: %s", esp_err_to_name(err));
       return err;
     }
-    gptimer_event_callbacks_t cbs = {
-        .on_alarm = highrate_gptimer_isr_cb,
-    };
-    err = gptimer_register_event_callbacks(s_gptimer, &cbs, NULL);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "gptimer_register_event_callbacks failed: %s",
-               esp_err_to_name(err));
-      gptimer_del_timer(s_gptimer);
-      s_gptimer = NULL;
-      return err;
-    }
-    err = gptimer_enable(s_gptimer);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "gptimer_enable failed: %s", esp_err_to_name(err));
-      gptimer_del_timer(s_gptimer);
-      s_gptimer = NULL;
-      return err;
-    }
+    ESP_LOGI(TAG,
+             "High-rate gptimer ready on CPU%d (intr_priority=%d, IRAM-safe, 10 MHz)",
+             alloc_core, alloc_prio);
   }
 
   return mesh_highrate_configure_wave(s_freq_hz, s_stress_wave, s_encoding);
@@ -860,7 +933,7 @@ bool mesh_highrate_pop_batch(mesh_highrate_batch_t *out_batch) {
     if (out_batch->t0_esp_us > 0) {
       uint64_t ep_us = TimeManager_EspUsToEpochUs(out_batch->t0_esp_us);
       if (ep_us >= 1577836800000000ULL) {
-        out_batch->t0_ms = ep_us / 1000ULL;
+        out_batch->t0_ms = (ep_us + 500ULL) / 1000ULL;
       }
     }
     if (out_batch->t0_ms == 0) {

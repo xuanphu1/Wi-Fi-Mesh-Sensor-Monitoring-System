@@ -883,9 +883,10 @@ static void menu_show_data_sensor_callback(void *ctx) {
   }
   selection->ShowDataScreen = true;
   if (s_sensor_display_tasks[selection->port] == NULL) {
-    if (xTaskCreate(menu_sensor_display_task, "sensor_display", 4096,
-                    selection, 5,
-                    &s_sensor_display_tasks[selection->port]) != pdPASS) {
+    if (xTaskCreatePinnedToCore(menu_sensor_display_task, "sensor_display",
+                                4096, selection, 3,
+                                &s_sensor_display_tasks[selection->port],
+                                0) != pdPASS) {
       selection->ShowDataScreen = false;
       show_operation_error(MRS_ERR_FUNCTIONMANAGER_TASK_FAILED);
     }

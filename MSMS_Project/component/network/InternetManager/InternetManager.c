@@ -323,8 +323,9 @@ system_err_t InternetManager_RequestWifiConfiguration(DataManager_t *data) {
   }
 
   s_wifi_config_stop_req = false;
-  if (xTaskCreate(wifi_configuration_task, "wifi_config", 4096, data, 5,
-                  &data->TaskHandle_Array[TASK_WIFI_CONFIG]) != pdPASS) {
+  if (xTaskCreatePinnedToCore(wifi_configuration_task, "wifi_config", 4096,
+                              data, 5, &data->TaskHandle_Array[TASK_WIFI_CONFIG],
+                              0) != pdPASS) {
     return MRS_ERR_FUNCTIONMANAGER_TASK_FAILED;
   }
   return MRS_OK;
@@ -359,8 +360,9 @@ system_err_t InternetManager_RequestMeshRole(DataManager_t *data, mesh_role_t ro
   }
 
   s_mesh_join_stop_req = false;
-  if (xTaskCreate(mesh_role_task, "mesh_role", 4096, argument, 5,
-                  &data->TaskHandle_Array[TASK_WIFI_MESH_JOIN]) != pdPASS) {
+  if (xTaskCreatePinnedToCore(mesh_role_task, "mesh_role", 4096, argument, 5,
+                              &data->TaskHandle_Array[TASK_WIFI_MESH_JOIN],
+                              0) != pdPASS) {
     free(argument);
     return MRS_ERR_FUNCTIONMANAGER_TASK_FAILED;
   }

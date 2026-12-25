@@ -1,0 +1,13 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "ds3231_hal.c"
+        "pps_calib.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        driver
+        esp_timer
+        log
+        freertos
+)

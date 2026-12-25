@@ -590,8 +590,8 @@ esp_err_t FOTAManager_StartJob(DataManager_t *data, const fota_job_info_t *job) 
   s_data_mgr = data;
   memcpy(&s_fota_job, job, sizeof(s_fota_job));
 
-  BaseType_t ok = xTaskCreate(fota_worker_task, "fota_worker", 8192, NULL, 6,
-                              &s_fota_task_handle);
+  BaseType_t ok = xTaskCreatePinnedToCore(fota_worker_task, "fota_worker", 8192,
+                                          NULL, 6, &s_fota_task_handle, 0);
   if (ok != pdPASS) {
     s_fota_task_handle = NULL;
     s_fota_running = false;

@@ -267,8 +267,8 @@ esp_err_t SensorScanner_StartTask(DataManager_t *data) {
     (void)xSemaphoreTake(s_scan_task_stopped_sem, 0);
   }
   s_scan_task_state = SCANNER_TASK_STATE_STARTING;
-  if (xTaskCreate(sensor_auto_scan_task, "sensor_scan", 4096, data, 4,
-                  &s_scan_task_handle) != pdPASS) {
+  if (xTaskCreatePinnedToCore(sensor_auto_scan_task, "sensor_scan", 4096, data,
+                              4, &s_scan_task_handle, 0) != pdPASS) {
     s_scan_task_handle = NULL;
     s_scan_task_state = SCANNER_TASK_STATE_STOPPED;
     return ESP_FAIL;

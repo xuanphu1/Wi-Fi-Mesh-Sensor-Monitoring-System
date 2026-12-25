@@ -405,6 +405,7 @@ export default function StressTestSection({
         seq,
         rateHz: rateHz || session.targetHz || 1,
         batchArrivalMs: nowMs,
+        serverRxMs: burst.serverRxMs,
         t0Ms: burst.t0Ms,
       });
 

@@ -285,7 +285,8 @@ void wifi_init_ap(void)
 
     if (ctx->dns_server_task_handle == NULL) {
         ctx->dns_stop = false;
-        xTaskCreate(dns_server_task, "dns_server", 4096, NULL, 5, &ctx->dns_server_task_handle);
+        xTaskCreatePinnedToCore(dns_server_task, "dns_server", 4096, NULL, 5,
+                                &ctx->dns_server_task_handle, 0);
     }
 
     ctx->ap_mode_active = true;

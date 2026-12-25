@@ -1,6 +1,7 @@
 #include "SystemPerfomance.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -27,7 +28,8 @@ static SemaphoreHandle_t perf_mutex;
 // -----------------------------------
 
 static void SystemPerformance_Task(void *pvParameter) {
-  uint32_t last_total_time = 0;
+  (void)pvParameter;
+  int64_t last_sample_us = 0;
   uint32_t last_idle_time = 0;
 
   while (1) {
@@ -36,44 +38,30 @@ static void SystemPerformance_Task(void *pvParameter) {
       memmove(&cpu_history[0], &cpu_history[1], PERFORMANCE_HISTORY_SIZE - 1);
       memmove(&ram_history[0], &ram_history[1], PERFORMANCE_HISTORY_SIZE - 1);
 
-      // CPU Load using FreeRTOS Run Time Stats
-      uint32_t total_run_time = 0;
-      UBaseType_t num_tasks = uxTaskGetNumberOfTasks();
-      TaskStatus_t *task_status_array =
-          malloc(num_tasks * sizeof(TaskStatus_t));
+      // Lock-free / sub-microsecond CPU load from per-core IDLE runtime counters
+      // (avoids uxTaskGetSystemState's ~1.5ms kernel-lock stack scan every 1s!)
+      int64_t now_us = esp_timer_get_time();
+      uint32_t idle_sum = 0;
+#if !CONFIG_FREERTOS_UNICORE
+      for (BaseType_t core = 0; core < portNUM_PROCESSORS; core++) {
+        idle_sum += (uint32_t)ulTaskGetIdleRunTimeCounterForCore(core);
+      }
+#else
+      idle_sum = (uint32_t)ulTaskGetIdleRunTimeCounter();
+#endif
 
       uint8_t cpu_load = 0;
-
-      if (task_status_array != NULL) {
-        num_tasks =
-            uxTaskGetSystemState(task_status_array, num_tasks, &total_run_time);
-        uint32_t idle_run_time = 0;
-        uint32_t sum_run_time = 0;
-
-        for (UBaseType_t i = 0; i < num_tasks; i++) {
-          sum_run_time += task_status_array[i].ulRunTimeCounter;
-          // IDLE tasks have name "IDLE" or "IDLE0" or "IDLE1" on multicore
-          if (strncmp(task_status_array[i].pcTaskName, "IDLE", 4) == 0 ||
-              strncmp(task_status_array[i].pcTaskName, "idle", 4) == 0) {
-            idle_run_time += task_status_array[i].ulRunTimeCounter;
-          }
+      if (last_sample_us > 0 && now_us > last_sample_us) {
+        uint64_t elapsed_total =
+            (uint64_t)(now_us - last_sample_us) * (uint64_t)portNUM_PROCESSORS;
+        uint32_t diff_idle = idle_sum - last_idle_time;
+        if (elapsed_total > 0 && (uint64_t)diff_idle < elapsed_total) {
+          cpu_load =
+              (uint8_t)(100ULL - (((uint64_t)diff_idle * 100ULL) / elapsed_total));
         }
-
-        if (sum_run_time > last_total_time) {
-          uint32_t diff_total = sum_run_time - last_total_time;
-          uint32_t diff_idle = idle_run_time - last_idle_time;
-
-          if (diff_idle <= diff_total) {
-            cpu_load = 100 - ((diff_idle * 100) / diff_total);
-          } else {
-            cpu_load = 0;
-          }
-        }
-
-        last_total_time = sum_run_time;
-        last_idle_time = idle_run_time;
-        free(task_status_array);
       }
+      last_sample_us = now_us;
+      last_idle_time = idle_sum;
 
       cpu_history[PERFORMANCE_HISTORY_SIZE - 1] = cpu_load;
 
@@ -98,7 +86,8 @@ void SystemPerformance_Init(void) {
   memset(cpu_history, 0, sizeof(cpu_history));
   memset(ram_history, 0, sizeof(ram_history));
 
-  xTaskCreate(SystemPerformance_Task, "sys_perf", 2048, NULL, 5, NULL);
+  xTaskCreatePinnedToCore(SystemPerformance_Task, "sys_perf", 2048, NULL, 2,
+                          NULL, 0);
 
   // Khởi chạy Dummy Task ở mức ưu tiên 1 (thấp hơn sys_perf nhưng cao hơn IDLE)
   // xTaskCreate(DummyHeavyTask, "dummy_heavy", 2048, NULL, 1, NULL);

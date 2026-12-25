@@ -207,7 +207,7 @@ esp_err_t BatteryManager_StartTask(DataManager_t *data) {
     (void)xSemaphoreTake(s_battery_stopped_sem, 0);
   }
   s_battery_task_state = BATTERY_TASK_STATE_STARTING;
-  BaseType_t ret = xTaskCreate(battery_read_task, "battery_read_task", 4096, data, 5, &s_battery_task_handle);
+  BaseType_t ret = xTaskCreatePinnedToCore(battery_read_task, "battery_read_task", 4096, data, 3, &s_battery_task_handle, 0);
   if (ret != pdPASS) {
     s_battery_task_handle = NULL;
     s_battery_task_state = BATTERY_TASK_STATE_STOPPED;

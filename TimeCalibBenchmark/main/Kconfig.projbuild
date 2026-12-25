@@ -1,0 +1,89 @@
+menu "Time Calibration Benchmark Configuration"
+
+    menu "Hardware Pins"
+        config BENCH_I2C_PORT
+            int "I2C Port Number (0 or 1)"
+            range 0 1
+            default 0
+            help
+                Hardware I2C port connected to DS3231 (default matches MSMS_Project: I2C_NUM_0).
+
+        config BENCH_I2C_SDA_GPIO
+            int "DS3231 I2C SDA GPIO"
+            default 21
+            help
+                GPIO number for I2C SDA (default matches MSMS_Project: GPIO 21).
+
+        config BENCH_I2C_SCL_GPIO
+            int "DS3231 I2C SCL GPIO"
+            default 22
+            help
+                GPIO number for I2C SCL (default matches MSMS_Project: GPIO 22).
+
+        config BENCH_I2C_FREQ_HZ
+            int "I2C Clock Frequency (Hz)"
+            default 400000
+            help
+                I2C master clock speed in Hz.
+
+        config BENCH_PPS_GPIO
+            int "DS3231 1-PPS (INT/SQW) Input GPIO"
+            default 26
+            help
+                GPIO connected to DS3231 INT/SQW pin (configured as falling-edge interrupt with internal pull-up).
+
+        config BENCH_ENABLE_3V3_RAIL
+            bool "Enable board 3V3 peripheral power rail"
+            default y
+            help
+                Enable 3V3 power rail GPIO before initializing DS3231 (matches MSMS_Project hardware where GPIO 12 switches 3V3).
+
+        config BENCH_POWER_3V3_GPIO
+            int "3V3 Power Rail Control GPIO"
+            depends on BENCH_ENABLE_3V3_RAIL
+            default 12
+            help
+                GPIO number controlling the 3V3 peripheral rail (High Active on MSMS board).
+    endmenu
+
+    menu "Benchmark Parameters"
+        config BENCH_DURATION_SEC
+            int "Total benchmark duration in seconds (0 = run forever)"
+            range 0 86400
+            default 600
+            help
+                Number of 1-PPS intervals to measure before printing the final summary report.
+                Recommended: 600 (10 minutes) or 3600 (1 hour). Set 0 for continuous measurement.
+
+        config BENCH_SUMMARY_INTERVAL_SEC
+            int "Periodic intermediate summary interval (seconds)"
+            range 10 3600
+            default 60
+            help
+                Prints an intermediate benchmark summary table every N seconds.
+
+        config BENCH_EMA_ALPHA_PERMILLE
+            int "EMA filter alpha (in permille, e.g. 200 = 0.200)"
+            range 10 1000
+            default 200
+            help
+                Smoothing factor alpha for dt_avg EMA update: dt_avg = (1 - alpha)*dt_avg + alpha*dt_k.
+                Smaller alpha = lower jitter sensitivity, slower tracking of thermal drift.
+                200 (0.2) is a balanced default.
+
+        config BENCH_SAMPLE_RATE_1_HZ
+            int "Reference sensor sampling rate #1 (Hz)"
+            range 1 100000
+            default 1000
+            help
+                Sampling frequency f_s1 used to convert accumulated error into sample slip count.
+
+        config BENCH_SAMPLE_RATE_2_HZ
+            int "Reference sensor sampling rate #2 (Hz)"
+            range 1 100000
+            default 10000
+            help
+                Sampling frequency f_s2 used to convert accumulated error into sample slip count.
+    endmenu
+
+endmenu

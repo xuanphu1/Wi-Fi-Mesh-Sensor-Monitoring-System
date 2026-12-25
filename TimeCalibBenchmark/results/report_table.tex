@@ -1,0 +1,18 @@
+% Chèn bảng này vào chương Đánh giá của báo cáo LaTeX (cần gói booktabs)
+\begin{table}[H]
+\centering
+\caption{So sánh hiệu năng đồng hồ ESP32 tự chạy và ESP32 khóa 1 PPS từ DS3231 ($N = 21600$ giây, $T = 24.2\text{--}25.8\,^\circ\text{C}$)}
+\label{tab:time_calib_benchmark}
+\begin{tabular}{l c c}
+\toprule
+\textbf{Chỉ số đánh giá} & \textbf{ESP32 tự chạy (XO 40 MHz)} & \textbf{ESP32 + DS3231 1 PPS} \\
+\midrule
+Độ trôi tần số trung bình & $+15.48$ ppm & $\le \pm 2.00$ ppm (TCXO) \\
+Sai số tích lũy sau 21600 s & $+334.392$ ms ($+334,392\,\mu\text{s}$) & MAE $= 1.13\,\mu\text{s}$, Max $= 9.04\,\mu\text{s}$ \\
+Độ lệch mẫu @ 1000 Hz (sau 21600 s) & 334.39 mẫu & 0 mẫu (nội bộ) \\
+Độ lệch mẫu @ 10000 Hz (sau 21600 s) & 3343.92 mẫu & 0 mẫu (nội bộ) \\
+Ngoại suy sai số sau 1 giờ & 55.73 ms & $\le 7.20$ ms (UTC) / $< 9.0\,\mu\text{s}$ (nội bộ) \\
+Ngoại suy sai số sau 24 giờ & 1.338 giây & $\le 0.173$ giây (UTC) \\
+\bottomrule
+\end{tabular}
+\end{table}

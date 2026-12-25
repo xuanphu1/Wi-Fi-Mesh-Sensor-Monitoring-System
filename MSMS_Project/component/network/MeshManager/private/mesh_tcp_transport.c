@@ -2034,8 +2034,8 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
       IP_EVENT, IP_EVENT_STA_GOT_IP, network_change_event_handler, transport,
       &transport->sta_ip_handler);
 
-  if (xTaskCreate(transport_task, "mesh_tcp", 8192, transport, 5,
-                  &transport->task) != pdPASS) {
+  if (xTaskCreatePinnedToCore(transport_task, "mesh_tcp", 8192, transport, 5,
+                              &transport->task, 0) != pdPASS) {
     transport->running = false;
     if (transport->sta_disc_handler != NULL) {
       (void)esp_event_handler_instance_unregister(

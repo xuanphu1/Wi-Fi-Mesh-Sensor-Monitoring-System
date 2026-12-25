@@ -54,6 +54,35 @@ function statusTone(st) {
   return "info";
 }
 
+function translateStatus(st, tr) {
+  switch (st) {
+    case "Success":
+      return tr("Success", "Thành công");
+    case "Completed":
+      return tr("Completed", "Hoàn tất");
+    case "Up to Date":
+      return tr("Up to Date", "Đã mới nhất");
+    case "Ready to Update":
+      return tr("Ready to Update", "Sẵn sàng cập nhật");
+    case "Ready":
+      return tr("Ready", "Sẵn sàng");
+    case "Initiating":
+      return tr("Initiating", "Đang khởi tạo");
+    case "Dispatched":
+      return tr("Dispatched", "Đã gửi lệnh");
+    case "Downloading":
+      return tr("Downloading", "Đang tải xuống");
+    case "Flashing":
+      return tr("Flashing", "Đang nạp Flash");
+    case "Failed":
+      return tr("Failed", "Thất bại");
+    case "In progress":
+      return tr("In progress", "Đang tiến hành");
+    default:
+      return st;
+  }
+}
+
 function OtaNodes() {
   const { nodes, rootNodes = [] } = useDashboardRealtime();
   const { tr } = useLanguage();
@@ -161,7 +190,10 @@ function OtaNodes() {
             const bytesRead = Number(msg.bytes_read ?? 0);
             const totalBytes = Number(msg.total_bytes ?? 0);
             const message =
-              msg.message || (status === "Success" ? "Mesh FOTA completed." : "Distributing image across mesh...");
+              msg.message ||
+              (status === "Success"
+                ? tr("Mesh FOTA completed.", "Hoàn tất Mesh FOTA.")
+                : tr("Distributing image across mesh...", "Đang phân phối firmware qua mạng Mesh..."));
 
             if (status === "Downloading" || status === "Flashing" || status === "Success" || bytesRead > 0 || progress > 5) {
               if (otaTimeoutRef.current) {
@@ -190,7 +222,7 @@ function OtaNodes() {
 
             if (progress === 100 || status === "Completed" || status === "Success") {
               setIsUpdating(false);
-              setJobSummary("Mesh FOTA completed successfully.");
+              setJobSummary(tr("Mesh FOTA completed successfully.", "Cập nhật Mesh FOTA thành công."));
               loadJobs();
               if (autoDismissTimerRef.current) clearTimeout(autoDismissTimerRef.current);
               autoDismissTimerRef.current = setTimeout(() => {
@@ -198,7 +230,12 @@ function OtaNodes() {
               }, 7000);
             } else if (status === "Failed") {
               setIsUpdating(false);
-              setJobSummary(`Mesh FOTA failed: ${msg.errorMsg || message}`);
+              setJobSummary(
+                tr(
+                  `Mesh FOTA failed: ${msg.errorMsg || message}`,
+                  `Mesh FOTA thất bại: ${msg.errorMsg || message}`
+                )
+              );
               loadJobs();
             }
           }
@@ -208,7 +245,7 @@ function OtaNodes() {
     return () => {
       if (ws) ws.close();
     };
-  }, [wsUrl, loadJobs]);
+  }, [wsUrl, loadJobs, tr]);
 
   const activeNodes = useMemo(() => {
     const sensorList = Array.isArray(nodes) ? nodes : [];
@@ -292,17 +329,49 @@ function OtaNodes() {
     });
   }, [nodes, rootNodes, nodeProgressMap, firmwares, selectedFirmwareId, targetScope]);
 
+  const rootActiveNode = useMemo(
+    () => activeNodes.find((n) => n.level === 0 || n.level === 1) || null,
+    [activeNodes]
+  );
+
+  const childNodes = useMemo(
+    () => activeNodes.filter((n) => n.level >= 2),
+    [activeNodes]
+  );
+
+  const getScopeDisplayLabel = useCallback(
+    (scope) => {
+      if (scope === "root") {
+        return rootActiveNode
+          ? tr(
+              `Root Node Only (L1 · ${rootActiveNode.mac} · HTTP)`,
+              `Chỉ Root Node (L1 · ${rootActiveNode.mac} · HTTP)`
+            )
+          : tr("Root Node Only (Level 1 · HTTP)", "Chỉ Root Node (Level 1 · HTTP)");
+      }
+      if (scope === "all") {
+        return tr("All Child Nodes (Broadcast · Level ≥ 2)", "Tất cả Node con (Broadcast · Level ≥ 2)");
+      }
+      if (scope === "level:2") return tr("Level 2 Child Nodes Only", "Chỉ Node con Level 2");
+      if (scope === "level:3") return tr("Level 3 Child Nodes Only", "Chỉ Node con Level 3");
+      const matched = childNodes.find((n) => n.mac === scope);
+      if (matched) return `${matched.name} (${matched.mac})`;
+      return scope;
+    },
+    [rootActiveNode, childNodes, tr]
+  );
+
   const handleUploadFirmware = async () => {
     if (!selectedFile) {
-      setUploadError("Please select a .bin firmware binary file.");
+      setUploadError(tr("Please select a .bin firmware binary file.", "Vui lòng chọn file firmware .bin."));
       return;
     }
     if (!uploadVersion.trim()) {
-      setUploadError("Firmware version is required (e.g., 1.0.1).");
+      setUploadError(tr("Firmware version is required (e.g., 0.0.3).", "Vui lòng nhập phiên bản Firmware (VD: 0.0.3)."));
       return;
     }
     setUploadingFw(true);
-    setUploadMsg("Uploading binary to SQLite storage...");
+    setUploadMsg(tr("Uploading binary to SQLite storage...", "Đang tải file .bin lên kho lưu trữ SQLite..."));
     setUploadError("");
     try {
       const formData = new FormData();
@@ -315,18 +384,23 @@ function OtaNodes() {
       const res = await fetch(`${httpUrl}/api/ota/upload`, { method: "POST", body: formData });
       const data = await res.json();
       if (data.success && data.firmware) {
-        setUploadMsg(`Stored firmware image: ${data.firmware.filename}`);
+        setUploadMsg(
+          tr(
+            `Stored firmware image: ${data.firmware.filename}`,
+            `Đã lưu file firmware: ${data.firmware.filename}`
+          )
+        );
         setSelectedFile(null);
         setUploadVersion("");
         setNotes("");
         await loadFirmwares();
         setSelectedFirmwareId(data.firmware.id);
       } else {
-        setUploadError(data.error || "Failed to store binary.");
+        setUploadError(data.error || tr("Failed to store binary.", "Không thể lưu file firmware."));
         setUploadMsg("");
       }
     } catch (err) {
-      setUploadError(`Upload failed: ${err.message}`);
+      setUploadError(tr(`Upload failed: ${err.message}`, `Tải lên thất bại: ${err.message}`));
       setUploadMsg("");
     } finally {
       setUploadingFw(false);
@@ -348,8 +422,14 @@ function OtaNodes() {
     setIsUpdating(true);
     setJobSummary(
       isRootTarget
-        ? `Dispatching Root OTA (${selectedFw?.filename})...`
-        : `Triggering Root Node to distribute firmware to scope "${targetScope}"...`
+        ? tr(
+            `Dispatching Root OTA (${selectedFw?.filename})...`,
+            `Đang gửi lệnh nạp Root Node (${selectedFw?.filename})...`
+          )
+        : tr(
+            `Triggering Root Node to distribute firmware to scope "${targetScope}"...`,
+            `Đang kích hoạt Root Node phát firmware tới phạm vi "${targetScope}"...`
+          )
     );
 
     setLiveOta({
@@ -360,11 +440,17 @@ function OtaNodes() {
       percent: 5,
       bytes_read: 0,
       total_bytes: isRootTarget ? selectedFw?.fileSize || 0 : 0,
-      running_partition: "Detecting",
-      target_partition: "Detecting",
+      running_partition: tr("Detecting", "Đang kiểm tra"),
+      target_partition: tr("Detecting", "Đang kiểm tra"),
       message: isRootTarget
-        ? `Dispatching Root OTA command (${selectedFw?.filename})...`
-        : `Dispatching Mesh distribution to Root (scope: ${targetScope})...`,
+        ? tr(
+            `Dispatching Root OTA command (${selectedFw?.filename})...`,
+            `Đang gửi lệnh nạp OTA cho Root (${selectedFw?.filename})...`
+          )
+        : tr(
+            `Dispatching Mesh distribution to Root (scope: ${targetScope})...`,
+            `Đang gửi lệnh phát Mesh FOTA tới Root (phạm vi: ${targetScope})...`
+          ),
     });
 
     try {
@@ -392,9 +478,17 @@ function OtaNodes() {
           ...prev,
           jobId,
           status: "Dispatched",
-          message: `Job ${jobId} dispatched. Waiting for device response (10s watchdog)...`,
+          message: tr(
+            `Job ${jobId} dispatched. Waiting for device response (10s watchdog)...`,
+            `Đã gửi lệnh ${jobId}. Đang chờ thiết bị phản hồi (tối đa 10 giây)...`
+          ),
         }));
-        setJobSummary(`FOTA job initiated (${jobId}). Waiting for hardware confirmation...`);
+        setJobSummary(
+          tr(
+            `FOTA job initiated (${jobId}). Waiting for hardware confirmation...`,
+            `Đã khởi tạo lệnh FOTA (${jobId}). Đang chờ phần cứng xác nhận...`
+          )
+        );
         loadJobs();
 
         otaTimeoutRef.current = setTimeout(async () => {
@@ -405,11 +499,19 @@ function OtaNodes() {
                   ...prev,
                   status: "Failed",
                   percent: 0,
-                  message: "Timeout: No OTA response from Mesh Nodes / Root within 10 seconds.",
+                  message: tr(
+                    "Timeout: No OTA response from Mesh Nodes / Root within 10 seconds.",
+                    "Quá thời gian: Không nhận được phản hồi OTA từ Root / Mesh Node sau 10 giây."
+                  ),
                 }
               : prev
           );
-          setJobSummary("Failed: Watchdog timeout after 10 seconds with no mesh response.");
+          setJobSummary(
+            tr(
+              "Failed: Watchdog timeout after 10 seconds with no mesh response.",
+              "Thất bại: Hết thời gian chờ 10 giây không có phản hồi từ mạng Mesh."
+            )
+          );
           try {
             await fetch(`${httpUrl}/api/ota/jobs/${jobId}/status`, {
               method: "PATCH",
@@ -426,13 +528,26 @@ function OtaNodes() {
         }, 10000);
       } else {
         setIsUpdating(false);
-        setLiveOta((prev) => ({ ...prev, status: "Failed", message: `Trigger failed: ${data.error || "Unknown error"}` }));
-        setJobSummary(`Trigger error: ${data.error || "Unknown"}`);
+        setLiveOta((prev) => ({
+          ...prev,
+          status: "Failed",
+          message: tr(
+            `Trigger failed: ${data.error || "Unknown error"}`,
+            `Gửi lệnh thất bại: ${data.error || "Lỗi không xác định"}`
+          ),
+        }));
+        setJobSummary(
+          tr(`Trigger error: ${data.error || "Unknown"}`, `Lỗi gửi lệnh: ${data.error || "Không xác định"}`)
+        );
       }
     } catch (err) {
       setIsUpdating(false);
-      setLiveOta((prev) => ({ ...prev, status: "Failed", message: `Error: ${err.message}` }));
-      setJobSummary(`Error: ${err.message}`);
+      setLiveOta((prev) => ({
+        ...prev,
+        status: "Failed",
+        message: tr(`Error: ${err.message}`, `Lỗi: ${err.message}`),
+      }));
+      setJobSummary(tr(`Error: ${err.message}`, `Lỗi: ${err.message}`));
     }
   };
 
@@ -457,7 +572,7 @@ function OtaNodes() {
       <Grid container spacing={2} mb={2.5}>
         <Grid item xs={6} xl={3}>
           <Box sx={panelSx}>
-            <Typography sx={labelCapsSx}>Active Mesh Nodes</Typography>
+            <Typography sx={labelCapsSx}>{tr("Active Mesh Nodes", "Mesh Node hoạt động")}</Typography>
             <Typography sx={{ fontSize: "1.375rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.75, ...tabularSx }}>
               {activeNodes.length}
             </Typography>
@@ -465,7 +580,7 @@ function OtaNodes() {
         </Grid>
         <Grid item xs={6} xl={3}>
           <Box sx={panelSx}>
-            <Typography sx={labelCapsSx}>Stored Node Binaries</Typography>
+            <Typography sx={labelCapsSx}>{tr("Stored Node Binaries", "File Firmware đã lưu")}</Typography>
             <Typography sx={{ fontSize: "1.375rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.75, ...tabularSx }}>
               {firmwares.length}
             </Typography>
@@ -473,17 +588,21 @@ function OtaNodes() {
         </Grid>
         <Grid item xs={6} xl={3}>
           <Box sx={panelSx}>
-            <Typography sx={labelCapsSx}>Selected Build</Typography>
+            <Typography sx={labelCapsSx}>{tr("Selected Build", "Bản build đã chọn")}</Typography>
             <Typography sx={{ fontSize: "1.375rem", fontWeight: 600, color: TOKENS.accent, mt: 0.75, ...monoSx }}>
-              {selectedFirmwareObj ? `v${selectedFirmwareObj.version}` : firmwares.length > 0 ? `v${firmwares[0].version}` : "None"}
+              {selectedFirmwareObj
+                ? `v${selectedFirmwareObj.version}`
+                : firmwares.length > 0
+                ? `v${firmwares[0].version}`
+                : tr("None", "Chưa có")}
             </Typography>
           </Box>
         </Grid>
         <Grid item xs={6} xl={3}>
           <Box sx={panelSx}>
-            <Typography sx={labelCapsSx}>Distribution Mode</Typography>
+            <Typography sx={labelCapsSx}>{tr("Distribution Mode", "Cơ chế phân phối")}</Typography>
             <Typography sx={{ fontSize: "1.125rem", fontWeight: 600, color: TOKENS.textPrimary, mt: 0.75 }}>
-              Multi-Hop Mesh FOTA
+              {tr("Multi-Hop Mesh FOTA", "Mesh FOTA đa chặng")}
             </Typography>
           </Box>
         </Grid>
@@ -495,17 +614,20 @@ function OtaNodes() {
           <Box sx={{ ...panelSx, height: "100%", display: "flex", flexDirection: "column", gap: 2.5 }}>
             <Box>
               <Typography component="h2" sx={sectionTitleSx}>
-                Mesh Node / Root FOTA Operations
+                {tr("Mesh Node / Root FOTA Operations", "Quản lý FOTA cho Root & Mesh Node")}
               </Typography>
               <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mt: 0.25 }}>
-                Upload Root/Node binaries to SQLite or trigger hop-by-hop mesh firmware distribution from Root.
+                {tr(
+                  "Upload Root/Node binaries to SQLite or trigger hop-by-hop mesh firmware distribution from Root.",
+                  "Tải file .bin lên kho SQLite để nạp cho Root Node qua HTTP, sau đó phát tiếp qua mạng Mesh tới các Node con."
+                )}
               </Typography>
             </Box>
 
             {/* Step 1: Upload */}
             <Box sx={wellSx}>
               <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textPrimary, mb: 1.5 }}>
-                1. Upload Node / Root Firmware Binary (.bin)
+                {tr("1. Upload Node / Root Firmware Binary (.bin)", "1. Tải lên file Firmware Node / Root (.bin)")}
               </Typography>
 
               <Box
@@ -573,9 +695,9 @@ function OtaNodes() {
                       onChange={(e) => setChannel(e.target.value)}
                       MenuProps={selectMenuProps}
                     >
-                      <MenuItem value="stable">Stable</MenuItem>
-                      <MenuItem value="beta">Beta / Testing</MenuItem>
-                      <MenuItem value="dev">Development</MenuItem>
+                      <MenuItem value="stable">{tr("Stable", "Ổn định (Stable)")}</MenuItem>
+                      <MenuItem value="beta">{tr("Beta / Testing", "Thử nghiệm (Beta)")}</MenuItem>
+                      <MenuItem value="dev">{tr("Development", "Phát triển (Dev)")}</MenuItem>
                     </Select>
                   </FormControl>
                 </Grid>
@@ -634,15 +756,25 @@ function OtaNodes() {
                         onChange={(e) => setTargetScope(e.target.value)}
                         MenuProps={selectMenuProps}
                       >
-                        <MenuItem value="all">{tr("All Mesh Nodes (Broadcast)", "Tất cả Mesh Node (Broadcast)")}</MenuItem>
-                        <MenuItem value="root">{tr("Root Node Only (Level 0 · HTTP Download)", "Chỉ Root Node (Level 0 · Tải qua HTTP)")}</MenuItem>
-                        <MenuItem value="leaf">{tr("All Leaf Nodes (Level >= 1)", "Tất cả Node con (Level >= 1)")}</MenuItem>
-                        <MenuItem value="level:1">{tr("Level 1 Nodes Only", "Chỉ Node Level 1")}</MenuItem>
-                        <MenuItem value="level:2">{tr("Level 2 Nodes Only", "Chỉ Node Level 2")}</MenuItem>
-                        <MenuItem value="level:3">{tr("Level 3 Nodes Only", "Chỉ Node Level 3")}</MenuItem>
-                        {activeNodes.map((n) => (
+                        <MenuItem value="root">
+                          {rootActiveNode
+                            ? tr(
+                                `Root Node Only (Level 1 · ${rootActiveNode.mac} · HTTP Download)`,
+                                `Chỉ Root Node (Level 1 · ${rootActiveNode.mac} · Tải qua HTTP)`
+                              )
+                            : tr("Root Node Only (Level 1 · HTTP Download)", "Chỉ Root Node (Level 1 · Tải qua HTTP)")}
+                        </MenuItem>
+                        <MenuItem value="all">
+                          {tr(
+                            "All Child Nodes in Mesh (Root Broadcast · Level ≥ 2)",
+                            "Tất cả Node con trong Mesh (Phát từ Root · Level ≥ 2)"
+                          )}
+                        </MenuItem>
+                        <MenuItem value="level:2">{tr("Level 2 Child Nodes Only", "Chỉ Node con Level 2")}</MenuItem>
+                        <MenuItem value="level:3">{tr("Level 3 Child Nodes Only", "Chỉ Node con Level 3")}</MenuItem>
+                        {childNodes.map((n) => (
                           <MenuItem key={n.mac} value={n.mac}>
-                            {tr("Single Node", "Node đơn lẻ")}: {n.name} ({n.mac})
+                            {tr("Single Child Node", "Node con đơn lẻ")}: {n.name} ({n.mac})
                           </MenuItem>
                         ))}
                       </Select>
@@ -652,17 +784,17 @@ function OtaNodes() {
                   {targetScope === "root" && (
                     <Grid item xs={12} sm={6}>
                       <FormControl fullWidth size="small" sx={filterInputSx}>
-                        <InputLabel id="fota-fw-label">Root Firmware (.bin)</InputLabel>
+                        <InputLabel id="fota-fw-label">{tr("Root Firmware (.bin)", "File Firmware Root (.bin)")}</InputLabel>
                         <Select
                           labelId="fota-fw-label"
-                          label="Root Firmware (.bin)"
+                          label={tr("Root Firmware (.bin)", "File Firmware Root (.bin)")}
                           value={selectedFirmwareId}
                           onChange={(e) => setSelectedFirmwareId(e.target.value)}
                           MenuProps={selectMenuProps}
                         >
                           {firmwares.length === 0 ? (
                             <MenuItem value="" disabled>
-                              No node firmware stored
+                              {tr("No node firmware stored", "Chưa có file firmware nào được lưu")}
                             </MenuItem>
                           ) : (
                             firmwares.map((f) => (
@@ -689,10 +821,13 @@ function OtaNodes() {
                 ) : targetScope !== "root" ? (
                   <Box sx={{ mt: 1.5, p: 1.5, borderRadius: "8px", backgroundColor: TOKENS.bgSurface, border: `1px solid ${TOKENS.borderSubtle}` }}>
                     <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textPrimary }}>
-                      Internal Root Mesh Distribution
+                      {tr("Internal Root Mesh Distribution", "Phân phối nội bộ từ Root Node qua mạng Mesh")}
                     </Typography>
                     <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.5, lineHeight: 1.5 }}>
-                      Child nodes receive firmware hop-by-hop directly from the Root node&apos;s active flash partition rather than downloading over HTTP. Target scope:{" "}
+                      {tr(
+                        "Child nodes (Level ≥ 2) receive firmware hop-by-hop directly from the Root node's active flash partition rather than downloading over HTTP. Update the Root Node via HTTP first if you want to deploy a newer build. Target scope: ",
+                        "Các Node con (Level ≥ 2) sẽ nhận firmware trực tiếp theo từng chặng từ phân vùng đang chạy của Root Node thay vì tải qua HTTP. Hãy nạp Root Node qua HTTP trước nếu muốn phát bản mới. Phạm vi mục tiêu: "
+                      )}
                       <strong style={{ color: TOKENS.accent, fontFamily: TOKENS.fontMono }}>{targetScope}</strong>.
                     </Typography>
                   </Box>
@@ -703,10 +838,10 @@ function OtaNodes() {
                     <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1, mb: 1 }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                         <Box component="span" sx={statusBadgeSx(statusTone(liveOta.status))}>
-                          {liveOta.status}
+                          {translateStatus(liveOta.status, tr)}
                         </Box>
                         <Box component="span" sx={statusBadgeSx("neutral")}>
-                          Scope: {liveOta.targetDetail}
+                          {tr("Scope", "Phạm vi")}: {liveOta.targetDetail}
                         </Box>
                         {liveOta.running_partition && liveOta.target_partition && (
                           <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, display: "inline-flex", alignItems: "center", gap: 0.5, ...monoSx }}>
@@ -766,7 +901,10 @@ function OtaNodes() {
                     }
                     label={
                       <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
-                        Enable multi-hop mesh packet loss auto-retry (3 attempts)
+                        {tr(
+                          "Enable multi-hop mesh packet loss auto-retry (3 attempts)",
+                          "Bật tự động gửi lại khi mất gói qua mạng Mesh đa chặng (tối đa 3 lần)"
+                        )}
                       </Typography>
                     }
                   />
@@ -787,7 +925,9 @@ function OtaNodes() {
                   startIcon={<IoSendOutline size={15} />}
                   sx={primaryBtnSx}
                 >
-                  {targetScope === "root" ? "Flash Root Node (HTTP)" : `Dispatch Mesh FOTA (${targetScope})`}
+                  {targetScope === "root"
+                    ? tr("Flash Root Node (HTTP)", "Nạp Root Node (HTTP)")
+                    : tr(`Dispatch Mesh FOTA (${targetScope})`, `Phát Mesh FOTA (${targetScope})`)}
                 </Button>
               </Box>
             </Box>
@@ -800,15 +940,15 @@ function OtaNodes() {
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
               <Box>
                 <Typography component="h2" sx={sectionTitleSx}>
-                  Stored Node Repository
+                  {tr("Stored Node Repository", "Kho Firmware Node đã lưu")}
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary }}>
-                  SQLite BLOB node/root images
+                  {tr("SQLite BLOB node/root images", "Ảnh firmware Node/Root lưu trong SQLite BLOB")}
                 </Typography>
               </Box>
               <IconButton
                 size="small"
-                aria-label="Refresh stored node firmwares"
+                aria-label={tr("Refresh stored node firmwares", "Làm mới kho firmware Node")}
                 onClick={loadFirmwares}
                 sx={{ color: TOKENS.textSecondary, border: `1px solid ${TOKENS.borderDefault}`, borderRadius: "8px", width: 34, height: 34 }}
               >
@@ -820,7 +960,7 @@ function OtaNodes() {
               {firmwares.length === 0 ? (
                 <Box sx={{ ...wellSx, py: 4, textAlign: "center", borderStyle: "dashed" }}>
                   <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary }}>
-                    No node firmware images stored yet.
+                    {tr("No node firmware images stored yet.", "Chưa có file firmware Node nào được lưu.")}
                   </Typography>
                 </Box>
               ) : (
@@ -878,7 +1018,7 @@ function OtaNodes() {
       {/* Live Node-by-Node Progress Table */}
       <Box sx={{ ...panelSx, mb: 2.5 }}>
         <Typography component="h2" sx={{ ...sectionTitleSx, mb: 2 }}>
-          Node-by-Node Firmware Status
+          {tr("Node-by-Node Firmware Status", "Trạng thái Firmware từng Node")}
         </Typography>
 
         <Box sx={{ overflowX: "auto", border: `1px solid ${TOKENS.borderSubtle}`, borderRadius: "8px" }}>
@@ -914,19 +1054,19 @@ function OtaNodes() {
           >
             <thead>
               <tr>
-                <th>Device</th>
-                <th>Level</th>
-                <th>Current</th>
-                <th>Target</th>
-                <th style={{ minWidth: 180 }}>Progress</th>
-                <th style={{ textAlign: "right" }}>Status</th>
+                <th>{tr("Device", "Thiết bị")}</th>
+                <th>{tr("Level", "Cấp độ")}</th>
+                <th>{tr("Current", "Hiện tại")}</th>
+                <th>{tr("Target", "Mục tiêu")}</th>
+                <th style={{ minWidth: 180 }}>{tr("Progress", "Tiến trình")}</th>
+                <th style={{ textAlign: "right" }}>{tr("Status", "Trạng thái")}</th>
               </tr>
             </thead>
             <tbody>
               {activeNodes.length === 0 ? (
                 <tr>
                   <td colSpan={6} style={{ textAlign: "center", color: TOKENS.textSecondary, padding: "24px" }}>
-                    No active mesh nodes detected on the network.
+                    {tr("No active mesh nodes detected on the network.", "Chưa phát hiện Mesh Node nào đang hoạt động trong mạng.")}
                   </td>
                 </tr>
               ) : (
@@ -941,8 +1081,8 @@ function OtaNodes() {
                       </Typography>
                     </td>
                     <td>
-                      <Box component="span" sx={statusBadgeSx(node.level === 0 ? "info" : "neutral")}>
-                        {node.level === 0 ? "Root (L0)" : `L${node.level}`}
+                      <Box component="span" sx={statusBadgeSx(node.level === 0 || node.level === 1 ? "info" : "neutral")}>
+                        {node.level === 0 || node.level === 1 ? "Root (L1)" : `L${node.level}`}
                       </Box>
                     </td>
                     <td style={{ fontFamily: TOKENS.fontMono, color: TOKENS.textSecondary }}>{node.currentVersion}</td>
@@ -970,7 +1110,7 @@ function OtaNodes() {
                     </td>
                     <td style={{ textAlign: "right" }}>
                       <Box component="span" sx={statusBadgeSx(statusTone(node.status))}>
-                        {node.status}
+                        {translateStatus(node.status, tr)}
                       </Box>
                     </td>
                   </tr>
@@ -985,11 +1125,11 @@ function OtaNodes() {
       <Box sx={panelSx}>
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
           <Typography component="h2" sx={sectionTitleSx}>
-            Mesh FOTA Execution History
+            {tr("Mesh FOTA Execution History", "Lịch sử thực thi Mesh FOTA")}
           </Typography>
           <IconButton
             size="small"
-            aria-label="Refresh FOTA history"
+            aria-label={tr("Refresh FOTA history", "Làm mới lịch sử FOTA")}
             onClick={loadJobs}
             sx={{ color: TOKENS.textSecondary, border: `1px solid ${TOKENS.borderDefault}`, borderRadius: "8px", width: 34, height: 34 }}
           >
@@ -1029,18 +1169,18 @@ function OtaNodes() {
           >
             <thead>
               <tr>
-                <th>Job ID</th>
-                <th>Version</th>
-                <th>Endpoint / Target</th>
-                <th>Executed At</th>
-                <th style={{ textAlign: "right" }}>Result</th>
+                <th>{tr("Job ID", "Mã lệnh")}</th>
+                <th>{tr("Version", "Phiên bản")}</th>
+                <th>{tr("Endpoint / Target", "Đích / Phạm vi")}</th>
+                <th>{tr("Executed At", "Thời điểm thực thi")}</th>
+                <th style={{ textAlign: "right" }}>{tr("Result", "Kết quả")}</th>
               </tr>
             </thead>
             <tbody>
               {historyJobs.length === 0 ? (
                 <tr>
                   <td colSpan={5} style={{ textAlign: "center", color: TOKENS.textSecondary, padding: "24px" }}>
-                    No mesh FOTA execution records found.
+                    {tr("No mesh FOTA execution records found.", "Chưa có lịch sử thực thi Mesh FOTA nào.")}
                   </td>
                 </tr>
               ) : (
@@ -1054,7 +1194,7 @@ function OtaNodes() {
                     </td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       <Box component="span" sx={statusBadgeSx(statusTone(job.status))}>
-                        {job.status}
+                        {translateStatus(job.status, tr)}
                       </Box>
                     </td>
                   </tr>
@@ -1072,22 +1212,28 @@ function OtaNodes() {
         PaperProps={{ sx: { ...dialogPaperSx, width: "100%", maxWidth: 460 } }}
       >
         <DialogTitle sx={{ fontSize: "1rem", fontWeight: 600, color: TOKENS.warning }}>
-          Confirm Mesh FOTA Dispatch
+          {tr("Confirm Mesh FOTA Dispatch", "Xác nhận gửi lệnh Mesh FOTA")}
         </DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: "0.875rem", color: TOKENS.textPrimary, mb: 1.5 }}>
             {targetScope === "root"
-              ? "The Root Node will download the selected binary over HTTP and reboot upon completion."
-              : `The Root Node will broadcast its running firmware across the mesh to scope "${targetScope}" (${activeNodes.length} active node(s) in fleet). Target nodes will reboot when flashing finishes.`}
+              ? tr(
+                  "The Root Node will download the selected binary over HTTP and reboot upon completion.",
+                  "Root Node sẽ tải file firmware đã chọn qua HTTP và tự khởi động lại sau khi nạp xong."
+                )
+              : tr(
+                  `The Root Node will broadcast its running firmware across the mesh to scope "${targetScope}" (${childNodes.length} active child node(s)). Target child nodes will reboot when flashing finishes.`,
+                  `Root Node sẽ phát firmware đang chạy trên nó qua mạng Mesh tới phạm vi "${targetScope}" (hiện có ${childNodes.length} Node con đang hoạt động). Các Node con mục tiêu sẽ tự khởi động lại sau khi nạp xong.`
+                )}
           </Typography>
           <Box sx={wellSx}>
             <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: TOKENS.textPrimary, ...monoSx }}>
-              Scope: {targetScope}
+              {tr("Scope", "Phạm vi")}: {getScopeDisplayLabel(targetScope)}
             </Typography>
             {targetScope === "root" && selectedFirmwareObj && (
               <>
                 <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.5 }}>
-                  Image: {selectedFirmwareObj.filename} (v{selectedFirmwareObj.version})
+                  {tr("Image", "File ảnh")}: {selectedFirmwareObj.filename} (v{selectedFirmwareObj.version})
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.25, ...monoSx }}>
                   MD5: {selectedFirmwareObj.checksum}
@@ -1098,10 +1244,10 @@ function OtaNodes() {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setConfirmFotaOpen(false)} sx={secondaryBtnSx}>
-            Cancel
+            {tr("Cancel", "Hủy")}
           </Button>
           <Button variant="contained" onClick={executeStartMeshFota} sx={primaryBtnSx}>
-            Confirm &amp; Start FOTA
+            {tr("Confirm & Start FOTA", "Xác nhận & Bắt đầu FOTA")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1113,19 +1259,24 @@ function OtaNodes() {
         PaperProps={{ sx: { ...dialogPaperSx, width: "100%", maxWidth: 420 } }}
       >
         <DialogTitle sx={{ fontSize: "1rem", fontWeight: 600, color: TOKENS.error }}>
-          Delete Firmware Binary
+          {tr("Delete Firmware Binary", "Xóa file Firmware")}
         </DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: "0.875rem", color: TOKENS.textPrimary }}>
-            Permanently delete <strong>{confirmDeleteFw?.filename}</strong> (v{confirmDeleteFw?.version}) from SQLite storage?
+            {tr(
+              "Permanently delete ",
+              "Xóa vĩnh viễn file "
+            )}
+            <strong>{confirmDeleteFw?.filename}</strong> (v{confirmDeleteFw?.version})
+            {tr(" from SQLite storage?", " khỏi kho lưu trữ SQLite?")}
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setConfirmDeleteFw(null)} sx={secondaryBtnSx}>
-            Cancel
+            {tr("Cancel", "Hủy")}
           </Button>
           <Button onClick={handleConfirmDeleteFirmware} sx={dangerBtnSx}>
-            Delete Binary
+            {tr("Delete Binary", "Xóa file")}
           </Button>
         </DialogActions>
       </Dialog>
