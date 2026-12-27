@@ -1,0 +1,494 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+
+\geometry{left=2.2cm,right=2.2cm,top=2.2cm,bottom=2.3cm,headheight=14pt}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\definecolor{accentblue}{HTML}{0B4F8A}
+\definecolor{mutedgray}{HTML}{4A5568}
+\definecolor{exbg}{HTML}{F4F8FC}
+
+\newsavebox{\exbox}
+\newenvironment{workedexample}[1]{%
+  \par\vspace{0.35em}\noindent
+  \begin{lrbox}{\exbox}%
+    \begin{minipage}{\dimexpr\textwidth-14pt\relax}%
+    \small\textbf{\textcolor{accentblue}{Ví dụ minh họa -- #1:}}\par\vspace{0.25em}%
+}{%
+    \end{minipage}%
+  \end{lrbox}%
+  \begingroup\setlength{\fboxsep}{7pt}\colorbox{exbg}{\usebox{\exbox}}\endgroup
+  \par\vspace{0.45em}%
+}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=accentblue,
+  urlcolor=accentblue,
+  citecolor=accentblue,
+  pdftitle={Báo cáo Chứng minh Kỹ thuật Đồng bộ Thời gian và Lấy mẫu 1-PPS (DS3231 TCXO) trên ESP32 Wi-Fi Mesh},
+  pdfauthor={MSMS Engineering Project}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{mutedgray}{Chứng minh kỹ thuật đồng bộ 1-PPS (DS3231 TCXO) trên ESP32 Wi-Fi Mesh}}
+\rhead{\small\textcolor{mutedgray}{Firmware \texttt{v0.0.5}}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\captionsetup{font=small,labelfont=bf}
+
+\title{\vspace{-1.2cm}\textbf{\Large BÁO CÁO KỸ THUẬT: CHỨNG MINH PHƯƠNG PHÁP ĐỒNG BỘ THỜI GIAN VÀ TẦN SỐ LẤY MẪU SỬ DỤNG XUNG 1-PPS (DS3231 TCXO) TRÊN MẠNG CẢM BIẾN WI-FI MESH ESP32}}
+\author{Hệ thống MSMS (\texttt{MSMS\_Project v0.0.5} \& \texttt{TimeCalibBenchmark})}
+\date{Tháng 12 năm 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Trong các mạng cảm biến không dây đa nút sử dụng vi điều khiển ESP32, thạch anh nội $40\text{ MHz}$ có sai số tần số điển hình $\pm(10\text{--}30)\text{ ppm}$ và trôi mạnh theo nhiệt độ, gây lệch nhãn thời gian (timestamp) và trượt số lượng mẫu khi thu thập dữ liệu tốc độ cao ($1\text{--}10\text{ kHz}$). Báo cáo này trình bày đầy đủ cơ sở toán học và kết quả thực nghiệm chứng minh phương pháp hiệu chuẩn đồng hồ và tần số lấy mẫu bằng xung chuẩn $1\text{-PPS}$ từ bộ dao động bù nhiệt DS3231 TCXO ($\le \pm 2\text{ ppm}$). Kỹ thuật kết hợp bốn thành phần: (i) bộ lọc trung bình trượt hàm mũ (EMA) số nguyên Q10 trong ngắt IRAM, (ii) nội suy nhãn thời gian độ phân giải micro giây không tích lũy sai số, (iii) bộ tích lũy pha phân số Delta-Sigma bậc nhất cho bộ định thời phần cứng \texttt{GPTimer} $10\text{ MHz}$ độc lập trên CPU1, và (iv) cơ chế kiểm chứng phần cứng bằng vòng khóa pha $1\text{ Hz}$. Hiệu quả của phương pháp được kiểm chứng đồng bộ trên 3 tầng thực nghiệm: đo trực tiếp trên máy hiện sóng Rohde \& Schwarz RTH1002 ($5\text{ GSa/s}$), kiểm chứng dài hạn 6 giờ ($21\,600\text{ s}$), và Stress Test sóng Sine $1000\text{ Hz}$ qua mạng Wi-Fi Mesh ($33\text{m }21\text{s}$/phiên, tổng cộng $4\,002\,900$ mẫu với $0.000\%$ mất gói). Kết quả cho thấy độ trôi tần số giảm $8.25\times$ (từ $+19.81\text{ ppm}$ xuống $+2.40\text{ ppm}$), sai số tích lũy giảm $10.0\times$ (từ $+40.0\text{ ms}$ xuống $+4.0\text{ ms}$), và sai số nội bộ đạt mức tuyệt đối $0.00\text{ ppm}$ ($100.00\%$ chu kỳ batch đạt đúng $100.0000 \pm 0.0000\text{ ms}$).
+\end{abstract}
+
+% ============================================================================
+\section{Đặt vấn đề và Kiến trúc Thực thi Phần cứng -- Đa nhân}
+% ============================================================================
+
+\subsection{Bản chất sai số thạch anh trên ESP32}
+Bộ định thời hệ thống \texttt{esp\_timer} và bộ định thời phần cứng \texttt{GPTimer} trên ESP32 đều dẫn xuất từ thạch anh tham chiếu $f_{\text{XO}} = 40\text{ MHz}$. Với độ lệch tần số tương đối $\delta_{\text{XO}}$ (tính theo phần triệu -- $\text{ppm}$), sai số thời gian tích lũy và độ trượt số lượng mẫu ở tần số lấy mẫu $f_s$ sau khoảng thời gian $T$ tuân theo:
+\begin{equation}
+  \Delta t_{\text{drift}}(T) = \delta_{\text{XO}} \cdot 10^{-6} \cdot T, \qquad
+  \Delta N_{\text{sample}}(T) = f_s \cdot \Delta t_{\text{drift}}(T) = f_s \cdot \delta_{\text{XO}} \cdot 10^{-6} \cdot T.
+  \label{eq:raw_drift}
+\end{equation}
+Ở điều kiện phòng ($\delta_{\text{XO}} \approx 15\text{--}20\text{ ppm}$), sau $1\text{ giờ}$ đồng hồ đã trôi $54\text{--}72\text{ ms}$ ($54\text{--}72$ mẫu ở $1\text{ kHz}$, $540\text{--}720$ mẫu ở $10\text{ kHz}$), và sau $24\text{ giờ}$ sai lệch đạt $1.3\text{--}1.7\text{ giây}$. Trong khi đó, IC thời gian thực DS3231 tích hợp bộ dao động thạch anh bù nhiệt (TCXO) có sai số $\le \pm 2\text{ ppm}$ trong dải $0\text{--}40^\circ\text{C}$, xuất trực tiếp xung vuông chuẩn $1\text{ Hz}$ (1-PPS) trên chân cực thu hở \texttt{INT/SQW}.
+
+\subsection{Kết nối phần cứng và phân chia tài nguyên 2 nhân (Firmware \texttt{v0.0.5})}
+Để loại trừ hoàn toàn nhiễu mềm từ hệ điều hành thời gian thực FreeRTOS và ngăn chặn hiện tượng rớt nhịp lấy mẫu $1\text{--}10\text{ kHz}$, hệ thống được thiết kế với cấu hình phần cứng và phân chia nhân như sau:
+\begin{itemize}
+  \item \textbf{Giao tiếp DS3231:} Bus I2C (\texttt{GPIO 21/22}, $400\text{ kHz}$) chỉ đọc 1 lần lúc khởi tạo/đồng bộ pha giây; tín hiệu 1-PPS từ chân \texttt{INT/SQW} nối trực tiếp về \texttt{GPIO 26} (pull-up nội, ngắt cạnh xuống \texttt{GPIO\_INTR\_NEGEDGE} có cờ \texttt{ESP\_INTR\_FLAG\_IRAM}).
+  \item \textbf{Kênh kiểm chứng Oscilloscope (\texttt{TimeCalibBenchmark}):} Xuất đồng thời 3 chân vật lý để so sánh thời gian thực trên máy hiện sóng mà không cần nạp lại firmware: \texttt{GPIO 25} (xung $1\text{ Hz}$ chạy tự do trên thạch anh ESP32 -- No 1-PPS), \texttt{GPIO 27} (xung $1\text{ Hz}$ có hiệu chuẩn 1-PPS), và \texttt{GPIO 17} (xung đo độ rộng thực thi hàm ngắt ISR 1-PPS).
+  \item \textbf{Phân tách 2 nhân CPU trên \texttt{MSMS\_Project v0.0.5}:}
+    \begin{itemize}
+      \item \textbf{CPU0:} Toàn bộ các tác vụ mạng (Wi-Fi driver, lwIP TCP/IP, \texttt{mesh\_tcp}, \texttt{uart\_gateway}, FOTA), cảm biến ngoại vi chậm (I2C/UART/DHT/ADC), lưu trữ SD, giao diện OLED và bộ giám sát tải CPU không khóa (\texttt{ulTaskGetIdleRunTimeCounterForCore}, $< 1~\mu\text{s}$).
+      \item \textbf{CPU1 (Hard Real-Time):} Dành độc quyền cho ngắt \texttt{GPTimer} $10\text{ MHz}$ lấy mẫu tốc độ cao (\texttt{CONFIG\_GPTIMER\_ISR\_IRAM\_SAFE=y}, ưu tiên ngắt phần cứng mức 3 -- cao nhất cho hàm C trên ESP32), loại bỏ triệt để xung đột \texttt{portENTER\_CRITICAL} và bộ nhớ đệm Flash.
+    \end{itemize}
+\end{itemize}
+
+% ============================================================================
+\section{Cơ sở Toán học và Các Công thức Áp dụng}
+% ============================================================================
+
+\subsection{Bước A -- Học độ dài 1 giây thực bằng lọc EMA Fixed-Point Q10 trong ISR}
+Tại mỗi cạnh xuống thứ $k$ của xung 1-PPS trên \texttt{GPIO 26}, hàm ngắt \texttt{pps\_gpio\_isr\_handler()} (đặt trong IRAM, không dùng phép toán dấu phẩy động) ghi nhận mốc thời gian \texttt{esp\_timer\_get\_time()} ký hiệu là $t_{\text{esp}}[k]$ (đơn vị $\mu\text{s}$) và tính chu kỳ đo thô:
+\begin{equation}
+  \Delta t_k = t_{\text{esp}}[k] - t_{\text{esp}}[k-1].
+  \label{eq:dtk}
+\end{equation}
+Để loại bỏ xung giả và nhiễu gián đoạn, hệ thống áp dụng bộ lọc ngưỡng hai lớp: bỏ qua mọi cạnh có $\Delta t_k < 500\,000~\mu\text{s}$ (glitch), chỉ chấp nhận cập nhật hệ số trôi khi $\Delta t_k \in [900\,000,\,1\,100\,000]~\mu\text{s}$.
+
+Do độ trễ vào ngắt ISR có jitter ngẫu nhiên khoảng $\pm(1\text{--}3)~\mu\text{s}$, ta làm mịn $\Delta t_k$ bằng bộ lọc trung bình trượt hàm mũ (EMA) ở định dạng số nguyên dấu phẩy cố định Q10 ($1~\mu\text{s} \equiv 2^{10} = 1024$ đơn vị Q10) với hệ số làm mịn $\alpha = 2^{-3} = 1/8 = 0.125$:
+\begin{align}
+  \text{dt\_q10}[k] &= \text{dt\_q10}[k-1] + \left\lfloor \frac{\left(\Delta t_k \ll 10\right) - \text{dt\_q10}[k-1]}{2^3} \right\rfloor, \label{eq:ema_q10} \\
+  \overline{\Delta t}_{\text{avg}}[k] &= \frac{\text{dt\_q10}[k]}{1024} \quad (\mu\text{s}), \qquad
+  \hat{\delta}_{\text{ppm}}[k] = \overline{\Delta t}_{\text{avg}}[k] - 10^6 \quad (\text{ppm}). \label{eq:drift_ppm}
+\end{align}
+\textit{Trong đó:}
+\begin{itemize}
+  \item $k$: chỉ số thứ tự của xung 1-PPS hợp lệ kể từ lúc khóa pha ($k = 1, 2, 3, \dots$).
+  \item $t_{\text{esp}}[k]$ ($\mu\text{s}$): giá trị bộ đếm hệ thống \texttt{esp\_timer\_get\_time()} (chạy bằng thạch anh $40\text{ MHz}$ của ESP32) tại cạnh xuống 1-PPS thứ $k$; $\Delta t_k$ ($\mu\text{s}$) là số micro giây ESP32 đếm được trong đúng $1\text{ giây}$ chuẩn của DS3231.
+  \item $\Delta t_k \ll 10$: phép dịch trái $10\text{ bit}$, tương đương nhân $\Delta t_k$ với $2^{10} = 1024$ để chuyển sang biểu diễn số nguyên \textbf{Q10} (giữ được $10\text{ bit}$ phần lẻ mà không cần số thực dấu phẩy động trong ISR).
+  \item $\text{dt\_q10}[k]$: giá trị trung bình EMA của độ dài $1\text{ giây}$ thực được lưu ở định dạng số nguyên Q10; chia cho $2^3 = 8$ (dịch phải \texttt{>{}> 3}) tương ứng trọng số làm mịn $\alpha = 1/8 = 0.125$.
+  \item $\overline{\Delta t}_{\text{avg}}[k]$ ($\mu\text{s}$): độ dài trung bình của $1\text{ giây}$ chuẩn quy đổi lại sang micro giây; $\hat{\delta}_{\text{ppm}}[k]$ ($\text{ppm}$): độ lệch tần số ước lượng của thạch anh ESP32 so với DS3231 (vì $1\text{ s} = 10^6~\mu\text{s}$, lệch $1~\mu\text{s/s}$ chính là $1\text{ ppm}$).
+\end{itemize}
+Cách biểu diễn Q10 cho độ phân giải làm mịn $1/1024 \approx 0.00098~\mu\text{s}$ ($\approx 0.001\text{ ppm}$), thực thi hoàn toàn bằng phép cộng và dịch bit chỉ trong vài chu kỳ xung nhịp CPU. Khi mất xung ($\Delta t_k > 1.1\text{ s}$), mốc giây tăng theo số nguyên gần nhất $m = \lfloor(\Delta t_k + 500\,000)/10^6\rfloor$ mà không làm hỏng trạng thái EMA.
+
+\begin{workedexample}{Lọc EMA Q10 với $\alpha = 1/8$ (tính chi tiết từng bước)}
+Giả sử thạch anh ESP32 chạy nhanh khoảng $+15.5\text{ ppm}$ (mỗi giây chuẩn DS3231 tương ứng khoảng $1\,000\,015.5~\mu\text{s}$ của \texttt{esp\_timer}):
+\begin{itemize}
+  \item \textbf{Giây $k=1$ (khởi tạo):} Đo được $\Delta t_1 = 1\,000\,015~\mu\text{s}$. Quy đổi sang miền Q10 bằng cách nhân $2^{10} = 1024$:
+  \[
+    \text{dt\_q10}[1] = 1\,000\,015 \times 1024 = 1\,024\,015\,360
+    \;\Rightarrow\; \overline{\Delta t}_{\text{avg}}[1] = \frac{1\,024\,015\,360}{1024} = 1\,000\,015.00~\mu\text{s}.
+  \]
+  \item \textbf{Giây $k=2$ (có nhiễu ISR $+2~\mu\text{s}$):} Đo được $\Delta t_2 = 1\,000\,017~\mu\text{s}$.
+  Đổi sang Q10: $\Delta t_2 \ll 10 = 1\,000\,017 \times 1024 = 1\,024\,017\,408$.
+  Tính hiệu sai lệch ở miền Q10:
+  \[
+    (\Delta t_2 \ll 10) - \text{dt\_q10}[1] = 1\,024\,017\,408 - 1\,024\,015\,360 = +2\,048 \quad (\text{tức } +2~\mu\text{s} \times 1024).
+  \]
+  Thay vào (\ref{eq:ema_q10}) (chia cho $2^3 = 8$):
+  \[
+    \text{dt\_q10}[2] = 1\,024\,015\,360 + \left\lfloor\frac{+2\,048}{8}\right\rfloor = 1\,024\,015\,360 + 256 = 1\,024\,015\,616,
+  \]
+  suy ra $\overline{\Delta t}_{\text{avg}}[2] = 1\,024\,015\,616 / 1024 = 1\,000\,015.25~\mu\text{s}$ (nhiễu $+2~\mu\text{s}$ bị nén xuống còn $+0.25~\mu\text{s}$).
+  \item \textbf{Giây $k=3$:} Đo được $\Delta t_3 = 1\,000\,014~\mu\text{s}$. Đổi sang Q10: $1\,000\,014 \times 1024 = 1\,024\,014\,336$.
+  Hiệu sai lệch Q10 là $1\,024\,014\,336 - 1\,024\,015\,616 = -1\,280$ (tức $-1.25~\mu\text{s} \times 1024$).
+  Cập nhật: $\text{dt\_q10}[3] = 1\,024\,015\,616 + \lfloor -1\,280 / 8 \rfloor = 1\,024\,015\,616 - 160 = 1\,024\,015\,456 \Rightarrow \overline{\Delta t}_{\text{avg}}[3] = 1\,024\,015\,456 / 1024 \approx 1\,000\,015.09~\mu\text{s}$.
+\end{itemize}
+Sau khoảng $15\text{--}20$ xung, $\overline{\Delta t}_{\text{avg}}$ hội tụ mịn về $1\,000\,015.50~\mu\text{s}$ ($\hat{\delta}_{\text{ppm}} = +15.50\text{ ppm}$) và tự động trượt bám theo nếu nhiệt độ mạch thay đổi.
+\end{workedexample}
+
+\subsection{Bước B -- Nội suy nhãn thời gian dưới micro giây không tích lũy sai số}
+Tại mỗi cạnh xuống 1-PPS hợp lệ, hàm ngắt đồng thời cập nhật cặp neo thời gian $(T_{\text{anchor}},\, t_{\text{esp,anchor}})$:
+\begin{equation}
+  T_{\text{anchor}}[k] = T_{\text{anchor}}[k-1] + 1 \quad (\text{s}), \qquad
+  t_{\text{esp,anchor}}[k] = t_{\text{esp}}[k] \quad (\mu\text{s}).
+  \label{eq:anchor_update}
+\end{equation}
+Khi một mẫu cảm biến (hoặc mẫu đầu tiên của một batch) được lấy ở giữa giây tại mốc phần cứng $t_{\text{esp}}$, hàm \texttt{TimeManager\_EspUsToEpochUs()} nội suy nhãn thời gian Unix Epoch (đơn vị $\mu\text{s}$) bằng phép co giãn tỷ lệ tuyến tính theo $\overline{\Delta t}_{\text{avg}}$:
+\begin{equation}
+  t_{\text{epoch}}(t_{\text{esp}}) = T_{\text{anchor}} \cdot 10^6 + \operatorname{round}\!\left( \frac{t_{\text{esp}} - t_{\text{esp,anchor}}}{\overline{\Delta t}_{\text{avg}}} \cdot 10^6 \right).
+  \label{eq:interp_epoch}
+\end{equation}
+Nhãn thời gian gửi trong khung nhị phân \texttt{MSBIN v4} được làm tròn chuẩn về mili giây:
+\begin{equation}
+  t_{0,\text{ms}} = \left\lfloor \frac{t_{\text{epoch}}(t_{\text{esp},0}) + 500}{1000} \right\rfloor.
+  \label{eq:t0_round}
+\end{equation}
+\textit{Trong đó:}
+\begin{itemize}
+  \item $T_{\text{anchor}}$ ($\text{s}$, \emph{Unix Epoch Anchor}): mốc thời gian thực tính bằng số giây kể từ 00:00:00 UTC ngày 01/01/1970 tại cạnh xuống 1-PPS gần nhất; được đồng bộ ban đầu từ DS3231/Server rồi tự động tăng chính xác $+1\text{ s}$ sau mỗi xung 1-PPS mà không cần đọc lại I2C.
+  \item $t_{\text{esp,anchor}}$ ($\mu\text{s}$, \emph{ESP32 Timer Anchor}): giá trị bộ đếm nội \texttt{esp\_timer\_get\_time()} được chụp đúng tại cạnh xuống 1-PPS gần nhất, đóng vai trò điểm gốc ($0~\mu\text{s}$) của giây hiện tại.
+  \item $t_{\text{esp}}$ ($\mu\text{s}$): giá trị \texttt{esp\_timer\_get\_time()} chụp đúng lúc lấy mẫu cảm biến (với $t_{\text{esp},0}$ là mốc của mẫu đầu tiên trong batch); hiệu $(t_{\text{esp}} - t_{\text{esp,anchor}})$ là khoảng thời gian thô đã trôi qua kể từ xung 1-PPS gần nhất.
+  \item $t_{\text{epoch}}(t_{\text{esp}})$ ($\mu\text{s}$): nhãn thời gian thực Unix Epoch độ phân giải micro giây đã được hiệu chuẩn co giãn theo tỷ lệ $10^6 / \overline{\Delta t}_{\text{avg}}$.
+  \item $t_{0,\text{ms}}$ ($\text{ms}$): nhãn thời gian mili giây của mẫu đầu batch ghi vào khung \texttt{MSBIN v4}; cộng $500~\mu\text{s}$ trước khi chia nguyên $1000$ nhằm làm tròn tới mili giây gần nhất (tránh sai lệch hệ thống $-0.5\text{ ms}$ do cắt cụt).
+\end{itemize}
+Vì cặp neo $(T_{\text{anchor}}, t_{\text{esp,anchor}})$ được đặt lại đúng tại mỗi cạnh 1-PPS, sai số nội suy trong 1 giây bị chặn bởi $|e_{\text{interp}}| \le |\Delta t_k - \overline{\Delta t}_{\text{avg}}| \sim 1\text{--}3~\mu\text{s}$ và \textbf{không bao giờ tích lũy sang giây kế tiếp}.
+
+\begin{workedexample}{Nội suy nhãn thời gian ở giữa giây}
+Giả sử tại xung 1-PPS gần nhất, mốc giây chuẩn là $T_{\text{anchor}} = 1\,700\,000\,100\text{ s}$, mốc đồng hồ nội chụp tại cạnh PPS là $t_{\text{esp,anchor}} = 50\,000\,000~\mu\text{s}$, và độ dài 1 giây đã học là $\overline{\Delta t}_{\text{avg}} = 1\,000\,015.50~\mu\text{s}$. Một mẫu cảm biến được chụp ở giữa giây tại $t_{\text{esp}} = 50\,500\,008~\mu\text{s}$ (tức hiệu thời gian thô là $t_{\text{esp}} - t_{\text{esp,anchor}} = 500\,008~\mu\text{s}$):
+\begin{itemize}
+  \item \textbf{Nếu không hiệu chuẩn:} Cộng thô $500\,008~\mu\text{s}$ vào $T_{\text{anchor}} \Rightarrow 1\,700\,000\,100.500\,008\text{ s}$ (lệch $+8~\mu\text{s}$ ngay sau $0.5\text{ s}$, và tích lũy lên $+334.4\text{ ms}$ sau $6\text{ giờ}$).
+  \item \textbf{Khi có hiệu chuẩn theo (\ref{eq:interp_epoch}):}
+  \[
+    t_{\text{epoch}} = 1\,700\,000\,100 \times 10^6 + \operatorname{round}\!\left(\frac{500\,008}{1\,000\,015.50} \times 10^6\right)
+    = 1\,700\,000\,100\,500\,000~\mu\text{s}
+  \]
+  (tức đúng chính xác $1\,700\,000\,100.500\,000\text{ s}$, và theo (\ref{eq:t0_round}) cho $t_{0,\text{ms}} = 1\,700\,000\,100\,500\text{ ms}$).
+\end{itemize}
+Sai số giữa giây được triệt tiêu về $0~\mu\text{s}$, và sang xung 1-PPS kế tiếp cặp neo tự động đặt lại về $T_{\text{anchor}} = 1\,700\,000\,101\text{ s}$ nên sai số không thể cộng dồn.
+\end{workedexample}
+
+\subsection{Bước C -- Nguyên lý \texttt{GPTimer} và Bù tần số lấy mẫu 1--10 kHz bằng Tích lũy Pha Phân số (Delta-Sigma)}
+
+\textbf{Nguyên lý hoạt động của bộ định thời phần cứng \texttt{GPTimer} (ESP32 TIMG):}
+\texttt{GPTimer} là bộ đếm phần cứng $64\text{-bit}$ nằm trong khối Timer Group (\texttt{TIMG}) của ESP32, hoạt động độc lập hoàn toàn với bộ lập lịch FreeRTOS theo ba cơ chế:
+\begin{enumerate}
+  \item \textbf{Nguồn xung và bộ chia tần (Prescaler):} Lấy xung nhịp từ bus \texttt{APB\_CLK} $80\text{ MHz}$ (dẫn xuất trực tiếp từ thạch anh $40\text{ MHz}$ qua vòng khóa pha PLL nội), chia qua hệ số prescaler $= 8$ để tạo tần số đếm $f_{\text{tmr}} = 80\text{ MHz} / 8 = 10\text{ MHz}$. Nhờ đó mỗi nhịp đếm (\textbf{1 tick}) có độ phân giải đúng $1 / 10\text{ MHz} = 0.1~\mu\text{s}$ ($R_{\mu\text{s}} = 10\text{ ticks/}\mu\text{s}$).
+  \item \textbf{So sánh ngưỡng và tự động nạp lại (\textit{Alarm Match \& Auto-Reload}):} Thanh ghi đếm \texttt{CNT} tự động tăng $+1$ mỗi $0.1~\mu\text{s}$. Ngay khi \texttt{CNT} bằng ngưỡng đặt trước \texttt{alarm\_count} ($N_{\text{cur}}$), phần cứng lập tức thực hiện song song hai thao tác trong cùng chu kỳ xung nhịp: (i) tự động đặt lại $\texttt{CNT} \leftarrow 0$ (\texttt{auto\_reload\_on\_alarm = true}) để bắt đầu chu kỳ mẫu kế tiếp mà \emph{không bị trễ bởi thời gian thực thi phần mềm}, và (ii) kích hoạt ngắt cứng ưu tiên mức 3 trên \textbf{CPU1} gọi hàm \texttt{highrate\_gptimer\_isr\_cb()} trong IRAM để đọc mẫu.
+  \item \textbf{Giới hạn số nguyên và lý do cần Delta-Sigma:} Vì thanh ghi \texttt{alarm\_count} chỉ nhận \emph{số nguyên} tick nên bước chỉnh nhỏ nhất là $0.1~\mu\text{s}$/mẫu -- lớn hơn nhiều so với độ trôi thạch anh trong $1$ chu kỳ mẫu (chỉ $\sim 0.0155~\mu\text{s}$ ở $1\text{ kHz}$ và $\sim 0.00155~\mu\text{s}$ ở $10\text{ kHz}$). Do đó, ta cần bộ tích lũy pha phân số để xen kẽ chuyển đổi \texttt{alarm\_count} giữa $N_0$ và $N_0 \pm 1$, giúp chu kỳ trung bình đạt độ chính xác dưới $0.1~\mu\text{s}$.
+\end{enumerate}
+
+Với bộ định thời \texttt{GPTimer} $f_{\text{tmr}} = 10\text{ MHz}$, để lấy mẫu chính xác ở tần số $f_s \in [1,\,10\,000]\text{ Hz}$, số tick lý tưởng cho mỗi chu kỳ mẫu là một số thực:
+\begin{equation}
+  N_{\text{ideal}} = \frac{\overline{\Delta t}_{\text{avg}} \cdot R_{\mu\text{s}}}{f_s} = \frac{\text{dt\_q10} \cdot 10}{1024 \cdot f_s}.
+  \label{eq:n_ideal}
+\end{equation}
+Để bù phần dư nhỏ hơn 1 tick phần cứng mà không gây trôi dài hạn, trong \texttt{mesh\_highrate.c} hàm \texttt{highrate\_\allowbreak disciplined\_\allowbreak rate\_trim()} sử dụng bộ tích lũy pha phân số (First-Order Delta-Sigma) cập nhật mỗi cửa sổ $W = 100\text{ ms}$:
+\begin{align}
+  M_n &= \frac{\Delta t_{\text{win},n} \cdot R_{\mu\text{s}}}{N_{\text{cur}}}, \qquad
+  E_\phi[n] = E_\phi[n-1] + \left(N_{\text{ideal}} - N_{\text{cur}}\right) \cdot M_n, \label{eq:ds_acc} \\
+  N_0 &= \operatorname{round}(N_{\text{ideal}}), \qquad
+  M_{\text{next}} = \frac{W \cdot R_{\mu\text{s}}}{N_0}, \label{eq:ds_thresh} \\
+  N_{\text{target}}[n] &=
+  \begin{cases}
+    N_0 + 1, & \text{nếu } E_\phi[n] \ge M_{\text{next}}, \\
+    N_0 - 1, & \text{nếu } E_\phi[n] \le -M_{\text{next}}, \\
+    N_0,     & \text{nếu } |E_\phi[n]| < M_{\text{next}},
+  \end{cases}
+  \label{eq:ds_quant}
+\end{align}
+kèm giới hạn an toàn $N_{\text{target}} \in \left[\max(950,\, N_{\text{nom}} - \Delta_{\max}),\; N_{\text{nom}} + \Delta_{\max}\right]$ với $\Delta_{\max} = \lfloor N_{\text{nom}}/500 \rfloor + 2$ ($\pm 0.2\%$).
+
+\textit{Trong đó:}
+\begin{itemize}
+  \item $f_{\text{tmr}} = 10\text{ MHz}$ và $R_{\mu\text{s}} = 10\text{ ticks/}\mu\text{s}$: tần số đếm và độ phân giải của \texttt{GPTimer}; $f_s$ ($\text{Hz}$): tần số lấy mẫu mục tiêu của cảm biến/sóng thử nghiệm ($1\text{--}10\,000\text{ Hz}$).
+  \item $N_{\text{nom}} = f_{\text{tmr}} / f_s$ ($\text{ticks}$): số tick danh định khi chưa hiệu chuẩn; $N_{\text{ideal}}$ ($\text{ticks}$, số thực): số tick lý tưởng theo đồng hồ chuẩn DS3231; $N_0 = \operatorname{round}(N_{\text{ideal}})$: số tick nguyên gần nhất.
+  \item $N_{\text{cur}}$ ($\text{ticks}$): giá trị \texttt{alarm\_count} hiện đang chạy trong cửa sổ vừa qua; $N_{\text{target}}[n]$: giá trị \texttt{alarm\_count} mới sẽ nạp cho cửa sổ kế tiếp.
+  \item $W = 100\,000~\mu\text{s}$ ($100\text{ ms}$): độ rộng cửa sổ hiệu chỉnh; $\Delta t_{\text{win},n}$ ($\mu\text{s}$): thời gian thực tế đo được giữa hai lần gọi hàm hiệu chỉnh; $M_n$: số chu kỳ lấy mẫu đã xảy ra trong cửa sổ thứ $n$; $M_{\text{next}}$: số chu kỳ lấy mẫu dự kiến trong cửa sổ $100\text{ ms}$ kế tiếp (cũng chính là ngưỡng kích hoạt bù $\pm 1\text{ tick}$).
+  \item $E_\phi[n]$ ($\text{ticks}$): sai số pha tích lũy tính bằng số tick $10\text{ MHz}$ còn thiếu ($>0$) hoặc thừa ($<0$) sau cửa sổ thứ $n$.
+\end{itemize}
+
+\textbf{Điểm cải tiến then chốt trên firmware \texttt{v0.0.5}:} Giá trị $N_{\text{target}}$ không được ghi trực tiếp vào thanh ghi \texttt{GPTimer} từ ngữ cảnh tác vụ CPU0 (tránh rủi ro thanh ghi đếm vừa vượt qua $N_{\text{target}}$ gây mất khớp so sánh bằng trên ESP32 TIMG), mà được bàn giao qua biến \texttt{s\_pending\_alarm\_ticks} và nạp ngay trong đầu hàm ngắt \texttt{highrate\_gptimer\_isr\_cb()} trên CPU1 (khi bộ đếm vừa tự động nạp lại về $0$). Nhờ đó tổng số tick sau mỗi chu kỳ dài luôn hội tụ chính xác tuyệt đối về $f_s \cdot T$ với biên độ sai số pha tức thời $\le 1\text{ mẫu}$.
+
+\begin{workedexample}{Bù Delta-Sigma cho \texttt{GPTimer} 10 MHz ở $1\,000\text{ Hz}$ và $10\,000\text{ Hz}$}
+Tiếp tục với $\overline{\Delta t}_{\text{avg}} = 1\,000\,015.50~\mu\text{s}$ ($\hat{\delta}_{\text{ppm}} = +15.5\text{ ppm}$), một giây chuẩn DS3231 tương ứng $10 \times 1\,000\,015.5 = 10\,000\,155\text{ ticks}$ của bộ đếm $10\text{ MHz}$ ($0.1~\mu\text{s/tick}$):
+\begin{itemize}
+  \item \textbf{Trường hợp 1 -- Lấy mẫu $f_s = 1\,000\text{ Hz}$ ($W = 100\text{ ms} \Rightarrow M_{\text{next}} = 100\text{ mẫu}$):}
+  Chu kỳ lý tưởng $N_{\text{ideal}} = 10\,000\,155 / 1\,000 = 10\,000.155\text{ ticks}$, nên mặc định chạy $N_{\text{cur}} = N_0 = 10\,000\text{ ticks}$ (mỗi mẫu thiếu $+0.155\text{ ticks}$).
+  Trong mỗi cửa sổ $100\text{ ms}$ ($M_n = 100$), sai số pha tăng $100 \times 0.155 = +15.5\text{ ticks}$.
+  Sau $7$ cửa sổ ($0.7\text{ s}$), $E_\phi[7] = 7 \times 15.5 = +108.5\text{ ticks} \ge M_{\text{next}} (= 100)$, nên (\ref{eq:ds_quant}) chọn $N_{\text{target}} = 10\,001\text{ ticks}$ cho cửa sổ thứ 8.
+  Kết thúc cửa sổ thứ 8 ($100\text{ mẫu}$ chạy ở $10\,001\text{ ticks}$), theo (\ref{eq:ds_acc}):
+  \[
+    E_\phi[8] = 108.5 + (10\,000.155 - 10\,001) \times 100 = 108.5 - 84.5 = +24.0\text{ ticks} < 100,
+  \]
+  nên thuật toán trả ngay $N_{\text{target}}$ về $10\,000\text{ ticks}$. Tổng sau $1\text{ s}$: $\approx 845$ chu kỳ $10\,000\text{ ticks} + 155$ chu kỳ $10\,001\text{ ticks} = 10\,000\,155\text{ ticks} = 1.000\,000\text{ s}$ chuẩn.
+  \item \textbf{Trường hợp 2 -- Lấy mẫu $f_s = 10\,000\text{ Hz}$ ($W = 100\text{ ms} \Rightarrow M_{\text{next}} = 1\,000\text{ mẫu}$):}
+  $N_{\text{ideal}} = 1\,000.0155\text{ ticks}$, chạy mặc định $N_0 = 1\,000\text{ ticks}$. Mỗi cửa sổ $100\text{ ms}$ ($1\,000\text{ mẫu}$) tích lũy $1\,000 \times 0.0155 = +15.5\text{ ticks}$; sau $65$ cửa sổ ($\approx 6.5\text{ s}$), $E_\phi[65] = 65 \times 15.5 = +1\,007.5 \ge 1\,000 \Rightarrow$ nâng $N_{\text{target}} = 1\,001\text{ ticks}$ trong đúng $1$ cửa sổ $100\text{ ms}$, đưa $E_\phi[66] = 1\,007.5 + (1\,000.0155 - 1\,001) \times 1\,000 = +23.0\text{ ticks}$ rồi trả về $1\,000\text{ ticks}$. Sau $6\text{ giờ}$ ($21\,600\text{ s}$): không bù bị dư $+3\,344\text{ mẫu}$ ($+334.4\text{ ms}$), còn khi có bù đạt đúng $216\,000\,000\text{ mẫu}$ (lệch $0\text{ mẫu}$, sai số pha tức thời luôn $\le 100~\mu\text{s} = 1\text{ mẫu}$).
+\end{itemize}
+\end{workedexample}
+
+\subsection{Bước D -- Vòng khóa pha 1 Hz cho kiểm chứng Oscilloscope}
+Trong firmware kiểm chứng phần cứng \texttt{TimeCalibBenchmark} (\texttt{scope\_probe.c}), hai bộ \texttt{GPTimer} $10\text{ MHz}$ độc lập được khởi chạy đồng pha tại xung $k=0$:
+\begin{itemize}
+  \item \textbf{Kênh không 1-PPS (\texttt{GPIO 25}):} Cố định vĩnh viễn nửa chu kỳ $N_{\text{free}} = 5\,000\,000\text{ ticks}$ ($0.500\,000\text{ s}$ theo thạch anh ESP32 $40\text{ MHz}$ tự do).
+  \item \textbf{Kênh có 1-PPS (\texttt{GPIO 27}):} Đo sai lệch pha trực tiếp giữa cạnh xuống do ESP32 tự phát $t_{\text{disc,fall}}[k]$ và cạnh xuống 1-PPS của DS3231 $t_{\text{pps}}[k]$, sau đó điều chỉnh chu kỳ tiếp theo bằng luật truyền thẳng tần số kết hợp phản hồi tỷ lệ pha giảm chấn ($K_p = 0.5$):
+  \begin{align}
+    e_\phi[k] &= t_{\text{disc,fall}}[k] - t_{\text{pps}}[k] \quad (\mu\text{s}), \label{eq:scope_err} \\
+    N_{\text{corr}}[k] &= \operatorname{clip}\!\left(\operatorname{round}\!\left(-K_p \cdot e_\phi[k] \cdot 10\right),\; -5000,\; +5000\right), \label{eq:scope_corr} \\
+    N_{\text{full}}[k] &= \operatorname{round}\!\left(\overline{\Delta t}_{\text{avg}}[k] \cdot 10\right) + N_{\text{corr}}[k], \quad
+    N_{\text{lo}} = \left\lfloor \frac{N_{\text{full}}[k]}{2} \right\rfloor, \quad
+    N_{\text{hi}} = N_{\text{full}}[k] - N_{\text{lo}}. \label{eq:scope_half}
+  \end{align}
+\end{itemize}
+\textit{Trong đó:} $t_{\text{disc,fall}}[k]$ và $t_{\text{pps}}[k]$ ($\mu\text{s}$) lần lượt là thời điểm cạnh xuống của kênh \texttt{GPIO 27} và xung 1-PPS DS3231 ở chu kỳ $k$; $e_\phi[k]$ ($\mu\text{s}$) là sai lệch pha tức thời ($>0$ nếu ESP32 trễ hơn DS3231); $K_p = 0.5$ là hệ số khuếch đại tỷ lệ giảm chấn (kéo giảm $50\%$ sai lệch pha sau mỗi giây để tránh dao động quá điều chỉnh); $\operatorname{clip}(x, -5000, +5000)$ giới hạn bước kéo pha tối đa $\pm 500~\mu\text{s/s}$; $N_{\text{full}}[k]$ ($\text{ticks}$) là tổng số tick của cả chu kỳ $1\text{ s}$ kế tiếp, chia thành nửa chu kỳ mức thấp $N_{\text{lo}}$ và nửa chu kỳ mức cao $N_{\text{hi}}$.
+
+\begin{workedexample}{Hội tụ vòng khóa pha $1\text{ Hz}$ trên Oscilloscope (khớp Hình~\ref{fig:scope_with_pps})}
+Giả sử tại thời điểm \texttt{09:37:12} (Hình~\ref{fig:scope_yes_t1}), kênh \texttt{GPIO 27} trễ hơn xung 1-PPS một lượng $e_\phi[0] = +8.5~\mu\text{s}$ với $\overline{\Delta t}_{\text{avg}} = 1\,000\,016.0~\mu\text{s}$ (tức $10\,000\,160\text{ ticks}$ ở $10\text{ MHz}$):
+\begin{itemize}
+  \item \textbf{Giây 1:} Theo (\ref{eq:scope_corr})--(\ref{eq:scope_half}), lượng kéo pha là $N_{\text{corr}}[0] = \operatorname{round}(-0.5 \times 8.5 \times 10) = -43\text{ ticks}$ ($-4.3~\mu\text{s}$), nên $N_{\text{full}}[0] = 10\,000\,160 - 43 = 10\,000\,117\text{ ticks}$ ($N_{\text{lo}} = 5\,000\,058$, $N_{\text{hi}} = 5\,000\,059$). Sau $1\text{ s}$, sai lệch pha giảm còn $e_\phi[1] = 8.5 - 4.3 = +4.2~\mu\text{s}$.
+  \item \textbf{Giây 2 (\texttt{09:37:14}, Hình~\ref{fig:scope_yes_t2}):} Bộ điều khiển kéo tiếp $N_{\text{corr}}[1] = \operatorname{round}(-0.5 \times 4.2 \times 10) = -21\text{ ticks}$ ($-2.1~\mu\text{s}$), đưa sai lệch pha xuống chỉ còn $e_\phi[2] = 4.2 - 2.1 = +2.1~\mu\text{s}$ và giữ ổn định quanh $0~\mu\text{s}$.
+\end{itemize}
+\end{workedexample}
+
+\subsection{Công thức phân tích độ trôi lọc jitter mạng (Biên trên P98)}
+Khi dữ liệu truyền qua mạng Wi-Fi Mesh và WebSocket đến máy chủ tham chiếu, thời điểm nhận tại máy chủ chịu độ trễ dương biến thiên $L_i = L_{\min} + j_i$ ($j_i \ge 0$):
+\begin{equation}
+  d_i = \left(t_{\text{dev},i} - t_{\text{dev},0}\right) - \left(t_{\text{ref},i} - t_{\text{ref},0}\right)
+      = \left(\delta_{\text{dev}} - \delta_{\text{ref}}\right)\cdot 10^{-6}\cdot \tau_i - (j_i - j_0).
+  \label{eq:jitter_model}
+\end{equation}
+Vì jitter mạng $j_i \ge 0$ luôn kéo $d_i$ đi xuống, ta chia chuỗi thời gian thành các cửa sổ $\Delta\tau = 30\text{ s}$, trích bách phân vị thứ 98 ($y_{m,\text{P98}} = P_{98}\{d_i : \tau_i \in [\tau_m,\tau_{m+1})\}$) ứng với các gói có độ trễ tối thiểu ($j_i \approx 0$), rồi ước lượng độ dốc trôi bằng hồi quy bình phương tối thiểu (OLS):
+\begin{equation}
+  \hat{\delta}_{\text{P98}} = 10^6 \cdot \frac{\sum_{m=1}^{M} (\bar{\tau}_m - \bar{\tau})(y_{m,\text{P98}} - \bar{y})}{\sum_{m=1}^{M} (\bar{\tau}_m - \bar{\tau})^2} \quad (\text{ppm}),
+  \qquad
+  \Delta\theta = 360^\circ \cdot f_{\text{sig}} \cdot \Delta t_{\text{drift}}.
+  \label{eq:ols_p98}
+\end{equation}
+\textit{Trong đó:} $t_{\text{dev},i}$ và $t_{\text{ref},i}$ ($\text{ms}$) lần lượt là nhãn thời gian của batch thứ $i$ do Node gắn và thời điểm máy chủ tham chiếu nhận được; $\tau_i = t_{\text{ref},i} - t_{\text{ref},0}$ là thời gian đã vận hành; $L_{\min}$ là độ trễ truyền tối thiểu cố định và $j_i \ge 0$ là jitter nghẽn mạng ngẫu nhiên; $\delta_{\text{dev}}, \delta_{\text{ref}}$ ($\text{ppm}$) là sai số tần số của đồng hồ Node và máy chủ; $\bar{\tau}_m, y_{m,\text{P98}}$ là tâm thời gian và giá trị biên trên P98 của cửa sổ thứ $m$ (với $\bar{\tau}, \bar{y}$ là trung bình của chúng trên $M$ cửa sổ); $\hat{\delta}_{\text{P98}}$ ($\text{ppm}$) là độ trôi đã lọc jitter; $f_{\text{sig}}$ ($\text{Hz}$) là tần số sóng Sine thử nghiệm và $\Delta\theta$ (độ) là góc lệch pha tương ứng với sai số thời gian $\Delta t_{\text{drift}}$.
+
+\begin{workedexample}{Lọc jitter P98 và quy đổi độ lệch pha sóng Sine $1\text{ Hz}$}
+Xét phiên Stress Test Không 1-PPS ($f_s = 1\,000\text{ Hz}$, $f_{\text{sig}} = 1.000\text{ Hz}$, độ trôi thực $+19.81\text{ ppm}$):
+\begin{itemize}
+  \item Ở phút thứ $30$ ($\tau_i = 1\,800\text{ s}$), đồng hồ Node chạy nhanh hơn thực tế $19.81 \times 10^{-6} \times 1\,800 \approx +35.7\text{ ms}$. Nếu một gói tin bị nghẽn Wi-Fi/WebSocket trễ $j_i = 120\text{ ms}$, giá trị thô $d_i = +35.7 - 120.0 = -84.3\text{ ms}$ bị kéo lệch mạnh. Tuy nhiên bách phân vị $P_{98}$ trên cửa sổ $30\text{ s}$ ($300$ batch) tự động chọn nhóm gói đi thông thoáng nhất ($j_i \approx 0$) để thu lại $y_{\text{P98}} \approx +35.7\text{ ms}$, loại bỏ hoàn toàn nhiễu nghẽn mạng.
+  \item Sau $T = 2\,001.1\text{ s}$ ($33\text{m }21\text{s}$), sai số tích lũy $\Delta t_{\text{drift}} = +40.0\text{ ms} = 0.040\text{ s}$ tương đương độ trượt mẫu và độ lệch pha sóng Sine:
+  \[
+    \Delta N_{\text{sample}} = 1\,000 \times 0.040 = 40\text{ mẫu}, \qquad
+    \Delta\theta = 360^\circ \times 1.000 \times 0.040 = 14.4^\circ
+  \]
+  (trong khi phiên Có 1-PPS chỉ trôi $+4.0\text{ ms} \equiv 4\text{ mẫu}$ và lệch pha $1.4^\circ$).
+\end{itemize}
+\end{workedexample}
+
+% ============================================================================
+\section{Kết quả Thực nghiệm và Chứng minh Ba Tầng}
+% ============================================================================
+
+\subsection{Tầng 1 -- Kiểm chứng phần cứng trực tiếp trên Máy hiện sóng (Rohde \& Schwarz RTH1002)}
+Phép đo trực tiếp bằng máy hiện sóng số cách ly \textbf{Rohde \& Schwarz RTH1002 ($5\text{ GSa/s}$)} cho phép quan sát vật lý xung điện áp ngay tại chân vi điều khiển mà không có bất kỳ tầng phần mềm hay mạng truyền thông trung gian nào.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_1_ds3231_1pps.jpg}
+    \caption{Xung vuông chuẩn $1\text{ Hz}$ từ \texttt{INT/SQW} DS3231 (CH1 vàng, $1\text{ V/div}$, $500\text{ ms/div}$, chu kỳ đúng $1.000\text{ s}$).}
+    \label{fig:scope_ds3231}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_2_isr_latency.jpg}
+    \caption{Đáp ứng ngắt ISR tại $2~\mu\text{s/div}$: sau sườn xuống CH1 khoảng $\sim 3~\mu\text{s}$, CH2 (GPIO 17) bật cao đúng $\Delta t = \mathbf{6.400~\mu\text{s}}$.}
+    \label{fig:scope_isr}
+  \end{subfigure}
+  \caption{Kiểm chứng nguồn xung tham chiếu 1-PPS từ DS3231 và tốc độ thực thi ngắt IRAM trên ESP32.}
+  \label{fig:scope_ref_isr}
+\end{figure}
+
+Hình~\ref{fig:scope_ref_isr} xác nhận hai nền tảng phần cứng: (i) chân \texttt{INT/SQW} của DS3231 phát xung vuông $1\text{ Hz}$ ổn định, biên độ $\sim 3.3\text{ V}$, độ rộng $50\%$; và (ii) hàm ngắt \texttt{pps\_gpio\_isr\_handler()} trên ESP32 phản hồi ngay sau sườn xuống chỉ khoảng $\sim 3~\mu\text{s}$ và hoàn tất toàn bộ tính toán EMA Q10 + cập nhật neo trong đúng $\Delta t = \mathbf{6.400~\mu\text{s}}$ ($1/\Delta t = 156.3\text{ kHz}$), tiêu tốn $< 0.0007\%$ thời gian CPU.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_5_no_1pps_t1.jpg}
+    \caption{Không 1-PPS tại thời điểm đầu ($2\text{ ms/div}$): CH2 (GPIO 25) lệch trước CH1 đúng $\Delta t_1 = \mathbf{7.253\text{ ms}}$.}
+    \label{fig:scope_no_t1}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_6_no_1pps_t2.jpg}
+    \caption{Không 1-PPS sau khoảng $\sim 1\text{ phút}$ ($2\text{ ms/div}$): độ lệch tăng vọt lên $\Delta t_2 = \mathbf{8.213\text{ ms}}$ ($\Delta = +0.960\text{ ms}$).}
+    \label{fig:scope_no_t2}
+  \end{subfigure}
+  \caption{Trôi pha tuyến tính của kênh không hiệu chuẩn 1-PPS (GPIO 25, thạch anh $40\text{ MHz}$ tự do) so với chuẩn DS3231 trên thang $2\text{ ms/div}$.}
+  \label{fig:scope_no_pps}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_3_with_1pps_t1.jpg}
+    \caption{Có 1-PPS tại \texttt{09:37:12} (thang phóng đại $400\times$: $\mathbf{5~\mu\text{s/div}}$): CH2 (GPIO 27) bám sát CH1 trong khoảng $\sim 8.5~\mu\text{s}$.}
+    \label{fig:scope_yes_t1}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.485\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/scope_4_with_1pps_t2.jpg}
+    \caption{Có 1-PPS sau 2 giây (\texttt{09:37:14}, $\mathbf{5~\mu\text{s/div}}$): vòng khóa pha kéo sai lệch tụt về chỉ còn $\mathbf{\sim 2~\mu\text{s}}$ và đứng yên.}
+    \label{fig:scope_yes_t2}
+  \end{subfigure}
+  \caption{Khóa pha chặt của kênh có hiệu chuẩn 1-PPS (GPIO 27) so với xung DS3231 ở độ phân giải $\mathbf{5~\mu\text{s/div}}$ (nhỏ hơn $400\times$ so với thang $2\text{ ms/div}$ ở Hình~\ref{fig:scope_no_pps}).}
+  \label{fig:scope_with_pps}
+\end{figure}
+
+Sự tương phản giữa Hình~\ref{fig:scope_no_pps} và Hình~\ref{fig:scope_with_pps} chứng minh trực quan hiệu quả của phương pháp:
+\begin{itemize}
+  \item \textbf{Không có 1-PPS (\texttt{GPIO 25}, thang $2\text{ ms/div}$):} Chỉ trong khoảng $\sim 1\text{ phút}$ giữa hai lần chụp, độ lệch pha giữa xung $1\text{ Hz}$ của ESP32 và DS3231 tăng từ $7.253\text{ ms}$ lên $8.213\text{ ms}$, tức trôi thêm $\Delta(\Delta t) = +0.960\text{ ms} \approx \mathbf{+16~\mu\text{s/s}} \equiv \mathbf{+16\text{ ppm}}$ và tiếp tục trôi vô hạn.
+  \item \textbf{Có 1-PPS (\texttt{GPIO 27}, thang $5~\mu\text{s/div}$ -- phóng đại $400\times$):} Xung $1\text{ Hz}$ của ESP32 không hề trôi ra khỏi màn hình; bộ điều khiển khóa pha (\ref{eq:scope_corr})--(\ref{eq:scope_half}) kéo nhanh độ lệch từ $\sim 8.5~\mu\text{s}$ về $\sim 2~\mu\text{s}$ chỉ sau 2 chu kỳ và giữ chặt đồng pha quanh mốc $0~\mu\text{s}$.
+\end{itemize}
+
+\subsection{Tầng 2 -- Kiểm chứng nội bộ dài hạn 6 giờ (\texttt{TimeCalibBenchmark}, $N = 21\,600\text{ s}$)}
+Để kiểm định tính ổn định dài hạn, chương trình \texttt{TimeCalibBenchmark} ghi nhận liên tục $N = 21\,600$ chu kỳ 1-PPS ($6.0\text{ giờ}$, dải nhiệt độ DS3231 $24.25\text{--}25.75^\circ\text{C}$). Kết quả tóm tắt ở Bảng~\ref{tab:bench_6h} và Hình~\ref{fig:bench_6h} khẳng định độ trôi thạch anh nội ESP32 là $+15.48\text{ ppm}$ (tích lũy $+334.392\text{ ms}$ sau 6 giờ), trùng khớp hoàn toàn với phép đo $\sim 16\text{ ppm}$ trên máy hiện sóng; trong khi đồng hồ hiệu chuẩn 1-PPS giữ sai số nội bộ dừng hẳn ở $\text{MAE} = 1.13~\mu\text{s}$, $\text{RMSE} = 1.43~\mu\text{s}$, $\text{P95} = 2.75~\mu\text{s}$, $\text{Peak} = 9.04~\mu\text{s}$ (\textbf{cải thiện $36\,970\times$} sai số nội bộ và $7.7\times$ so với UTC).
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp kết quả kiểm chứng dài hạn 6 giờ ($N = 21\,600\text{ s}$) trên \texttt{TimeCalibBenchmark}.}
+\label{tab:bench_6h}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Chỉ tiêu đánh giá} & \textbf{ESP32 tự chạy (XO 40 MHz)} & \textbf{ESP32 + DS3231 1-PPS} & \textbf{Cải thiện} \\
+\midrule
+Độ trôi tần số trung bình & $+15.48\text{ ppm}$ ($+8.0 \dots +23.0$) & $\le \pm 2.00\text{ ppm}$ (TCXO) & \textbf{$7.7\times$} (vs UTC) \\
+Sai số tích lũy sau $21\,600\text{ s}$ & $+334.392\text{ ms}$ & $\text{MAE}=1.13~\mu\text{s}$, $\text{Peak}=9.04~\mu\text{s}$ & \textbf{$36\,970\times$} (nội bộ) \\
+Jitter dư (RMSE / P95) & Tích lũy tuyến tính & $1.43~\mu\text{s}$ / $2.75~\mu\text{s}$ & Không tích lũy \\
+Độ lệch mẫu @ $1000\text{ Hz}$ / $10\,000\text{ Hz}$ & $334.39$ / $3\,343.92$ mẫu & $0$ / $0$ mẫu (nội bộ) & Tuyệt đối \\
+Ngoại suy sau $24\text{ giờ}$ & $1.338\text{ s}$ & $\le 0.173\text{ s}$ (UTC) & \textbf{$7.7\times$} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.53\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/plot_error_comparison.png}
+    \caption{Sai số tích lũy 6 giờ: XO tự do tăng tuyến tính $+334.4\text{ ms}$, còn 1-PPS phẳng ngang ở mức $\sim 1~\mu\text{s}$.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.45\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/plot_residual_hist.png}
+    \caption{Phân bố sai số dư nội bộ của 1-PPS ($\text{MAE}=1.13~\mu\text{s}$, $\text{P95}=2.75~\mu\text{s}$).}
+  \end{subfigure}
+  \caption{Kết quả kiểm chứng nội bộ liên tục 6 giờ ($21\,600$ chu kỳ 1-PPS).}
+  \label{fig:bench_6h}
+\end{figure}
+
+\subsection{Tầng 3 -- Kiểm chứng đầu--cuối Stress Test 1000 Hz qua mạng Wi-Fi Mesh (\texttt{v0.0.5})}
+Cuối cùng, toàn bộ thuật toán (Bước A, B, C cùng kiến trúc 2 nhân CPU0/CPU1) được kiểm chứng trực tiếp trên hệ thống thực tế: Node \texttt{94:51:DC:30:36:9C} phát sóng Sine chuẩn ($f_{\text{sig}} = 1.000\text{ Hz}$, biên độ $0\text{--}1000$) ở tốc độ $f_s = 1000\text{ Hz}$ ($100\text{ mẫu/batch}$, khung \texttt{MSBIN v4}) qua Root $\rightarrow$ Gateway \texttt{GW-F4D0D8} $\rightarrow$ Local AP WebSocket (\texttt{ws://192.168.4.1/ws}) về máy chủ \texttt{websocket-server} trong đúng \textbf{33 phút 21 giây/phiên} cho cả hai chế độ Bật và Tắt 1-PPS.
+
+\begin{table}[H]
+\centering
+\caption{So sánh hiệu năng đồng bộ thời gian và tốc độ lấy mẫu trong kịch bản Stress Test $1000\text{ Hz}$ qua mạng Wi-Fi Mesh (Node \texttt{94:51:DC:30:36:9C}, firmware \texttt{v0.0.5}, thời lượng $33\text{m }21\text{s}$/phiên).}
+\label{tab:1pps_stresstest_comparison}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Chỉ tiêu đánh giá} & \textbf{Không 1-PPS (XO 40 MHz)} & \textbf{Có 1-PPS (DS3231)} & \textbf{Mức cải thiện} \\
+\midrule
+Thời lượng thực đo (\texttt{Ref}) & $2001.1\text{ s}$ ($33\text{m }21\text{s}$) & $2001.4\text{ s}$ ($33\text{m }21\text{s}$) & Trùng khớp $99.98\%$ \\
+Số batch nhận / mất ($100$ mẫu/batch) & $20\,014$ / $0$ mất & $20\,015$ / $0$ mất & \textbf{$0.000\%$ Loss} \\
+Chu kỳ xuất batch tại Node (\texttt{Device $t_0$}) & $100.0000 \pm 0.0000\text{ ms}$ & $100.0000 \pm 0.0000\text{ ms}$ & $100.00\%$ chuẩn \\
+Sai số nội bộ (\texttt{Device vs Expected}) & $0.00\text{ ppm}$ ($0.0\text{ ms}$) & $0.00\text{ ppm}$ ($0.0\text{ ms}$) & Tuyệt đối \\
+Độ trôi đồng hồ vs Ref (P98 lọc jitter) & $+19.81\text{ ppm}$ ($R^2 = 0.9925$) & $+2.40\text{ ppm}$ ($R^2 = 0.7585$) & \textbf{Giảm $8.25\times$ ($-87.9\%$)} \\
+Độ trôi tốc độ lấy mẫu 1 kHz vs Ref (P98) & $+19.81\text{ ppm}$ ($R^2 = 0.9925$) & $+2.40\text{ ppm}$ ($R^2 = 0.7585$) & \textbf{Giảm $8.25\times$ ($-87.9\%$)} \\
+Độ trôi MAX Envelope & $+19.83\text{ ppm}$ ($R^2 = 0.9940$) & $+2.47\text{ ppm}$ ($R^2 = 0.8077$) & \textbf{Giảm $8.03\times$} \\
+Sai số tích lũy thực sau $33\text{m }21\text{s}$ (P98) & $+40.0\text{ ms}$ ($40$ mẫu / $14.4^\circ$) & $+4.0\text{ ms}$ ($4$ mẫu / $1.4^\circ$) & \textbf{Giảm $10.0\times$} \\
+Sai số tích lũy thực sau $33\text{m }21\text{s}$ (MAX) & $+40.0\text{ ms}$ & $+3.0\text{ ms}$ & \textbf{Giảm $13.3\times$} \\
+Ngoại suy sai số sau $1$ giờ & $+71.3\text{ ms}$ ($71.3$ mẫu) & $+8.6\text{ ms}$ ($8.6$ mẫu) & \textbf{Giảm $8.25\times$} \\
+Ngoại suy sai số sau $6$ giờ & $+428\text{ ms}$ ($154^\circ$) & $+52\text{ ms}$ ($18.7^\circ$) & \textbf{Giảm $8.25\times$} \\
+Ngoại suy sai số sau $24$ giờ & $+1.712\text{ s}$ ($1\,712$ mẫu) & $+0.207\text{ s}$ ($207$ mẫu) & \textbf{Giảm $8.25\times$} \\
+Jitter truyền mạng (\texttt{Server Rx} $\sigma$ / P95) & $122.2\text{ ms}$ / $246\text{ ms}$ & $97.8\text{ ms}$ / $245\text{ ms}$ & Ổn định \\
+Biên độ sóng Sine (Min / Max / Avg) & $0$ / $1000$ / $499.5198$ & $0$ / $1000$ / $499.5198$ & Chính xác tuyệt đối \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{images/fig1_clock_drift_envelope.png}
+  \caption{Đường trôi đồng hồ và tốc độ lấy mẫu $1000\text{ Hz}$ theo thời gian sau khi lọc jitter bằng biên trên P98: chế độ Không 1-PPS trôi tuyến tính $+19.81\text{ ppm}$ ($R^2 = 0.9925$, $+40.0\text{ ms}$), còn chế độ Có 1-PPS phẳng gần như nằm ngang ở $+2.40\text{ ppm}$ ($+4.0\text{ ms}$).}
+  \label{fig:mesh_drift}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{images/fig2_sine_phase_overlay.png}
+  \caption{Chồng dạng sóng Sine $1\text{ Hz}$ tại $0\text{ phút}$, $33\text{m }21\text{s}$ thực đo (lệch pha $14.4^\circ$ vs $1.4^\circ$) và ngoại suy sau $6\text{ giờ}$ (lệch pha $154^\circ$ gần ngược pha khi tắt 1-PPS vs $18.7^\circ$ khi bật 1-PPS).}
+  \label{fig:mesh_sine}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/fig3_jitter_and_dt_distribution.png}
+    \caption{Phân bố jitter mạng và chu kỳ batch $100.0000 \pm 0.0000\text{ ms}$ đạt $100.00\%$ trên firmware \texttt{v0.0.5}.}
+    \label{fig:mesh_jitter}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{images/fig4_cumulative_error_projection.png}
+    \caption{Sai số thời gian tích lũy và độ lệch số mẫu @ $1000\text{ Hz}$ (thực đo $33\text{m }21\text{s}$ và ngoại suy đến $24\text{ giờ}$).}
+    \label{fig:mesh_proj}
+  \end{subfigure}
+  \caption{Độ ổn định chu kỳ lấy mẫu phần cứng trên CPU1 và dự báo sai số tích lũy dài hạn.}
+  \label{fig:mesh_jitter_proj}
+\end{figure}
+
+Như minh họa tại Bảng~\ref{tab:1pps_stresstest_comparison} và các Hình~\ref{fig:mesh_drift}--\ref{fig:mesh_jitter_proj}:
+\begin{enumerate}
+  \item \textbf{Tính nhất quán tuyệt đối của bộ lấy mẫu CPU1 (\texttt{v0.0.5}):} Cả hai phiên đều thu trọn $100\%$ dữ liệu ($4\,002\,900$ mẫu, $0.000\%$ mất gói) và $100.00\%$ batch có chu kỳ đúng $100.0000 \pm 0.0000\text{ ms}$ ($\text{Device vs Expected} = 0.00\text{ ppm}$), chứng tỏ kiến trúc tách CPU1 + \texttt{IRAM-safe} + áp dụng trim trong ISR đã loại bỏ hoàn toàn lỗi rớt nhịp ngắt.
+  \item \textbf{Giảm $8.25\times$ độ trôi đồng hồ và tốc độ lấy mẫu:} Khi tắt 1-PPS, độ trôi đạt $+19.81\text{ ppm}$ ($R^2 = 0.9925$), tích lũy $+40.0\text{ ms}$ ($40$ mẫu, lệch pha $14.4^\circ$) sau $33\text{m }21\text{s}$. Khi bật 1-PPS, độ trôi giảm mạnh xuống chỉ còn $+2.40\text{ ppm}$ và sai số tích lũy chỉ $+4.0\text{ ms}$ ($4$ mẫu, $1.4^\circ$ -- \textbf{giảm $10.0\times$}). Phần dư $\sim 2.4\text{ ppm}$ nằm đúng trong giới hạn cộng gộp của DS3231 TCXO ($\pm 2\text{ ppm}$) và đồng hồ máy tính Ubuntu chạy cục bộ offline không có NTP Internet.
+\end{enumerate}
+
+% ============================================================================
+\section{Kết luận}
+% ============================================================================
+
+Báo cáo đã trình bày đầy đủ mô hình toán học và chứng minh thực nghiệm tính hiệu quả của phương pháp đồng bộ thời gian -- tần số lấy mẫu dùng xung 1-PPS từ DS3231 TCXO trên mạng cảm biến Wi-Fi Mesh ESP32. Kết quả từ cả ba tầng đo độc lập đều nhất quán chặt chẽ với nhau:
+\begin{itemize}
+  \item \textbf{Đo trực tiếp trên Oscilloscope RTH1002:} Ngắt ISR thực thi trong $6.400~\mu\text{s}$; kênh không 1-PPS trôi $+0.960\text{ ms}$ chỉ trong $\sim 1\text{ phút}$ ($\approx 16\text{ ppm}$ ở thang $2\text{ ms/div}$), trong khi kênh có 1-PPS khóa chặt ở mức $\sim 2~\mu\text{s}$ trên thang $5~\mu\text{s/div}$ (phóng đại $400\times$).
+  \item \textbf{Kiểm chứng dài hạn 6 giờ:} Sai số tích lũy nội bộ giảm từ $+334.392\text{ ms}$ ($+15.48\text{ ppm}$) xuống $\text{MAE} = 1.13~\mu\text{s}$ ($\text{Peak} = 9.04~\mu\text{s}$), không tích lũy theo thời gian.
+  \item \textbf{Stress Test Wi-Fi Mesh @ $1000\text{ Hz}$ (\texttt{v0.0.5}):} Đạt $0.000\%$ mất gói, $0.00\text{ ppm}$ sai số chu kỳ nội bộ, giảm $8.25\times$ độ trôi ($+19.81\text{ ppm} \rightarrow +2.40\text{ ppm}$) và giảm $10.0\times$ sai số tích lũy ($+40.0\text{ ms} \rightarrow +4.0\text{ ms}$ sau $33\text{m }21\text{s}$).
+\end{itemize}
+Phương pháp hoàn toàn đáp ứng yêu cầu gắn nhãn thời gian và thu thập tín hiệu tốc độ cao ($1\text{--}10\text{ kHz}$) đồng bộ chính xác trên các nút cảm biến ESP32 chi phí thấp mà không cần nâng cấp phần cứng thạch anh ngoài đắt tiền.
+
+\end{document}
