@@ -85,15 +85,17 @@ function sanitizeDownloadName(relPath, prefix) {
   return prefix ? `${prefix}_${clean}` : clean;
 }
 
-function stateBadgeMeta(stateStr, tr) {
+function stateBadgeMeta(stateStr, usedPct, tr) {
   const s = String(stateStr || "unknown").toLowerCase();
+  if (s === "full") {
+    return { tone: "error", label: tr("Full (<2% · Stopped)", "Đầy thẻ (<2% · Đã dừng ghi)") };
+  }
+  if (s === "low" || (Number(usedPct) >= 80 && s === "mounted")) {
+    return { tone: "error", label: tr("Cap ≥80% (Ring Active)", "Đạt ngưỡng ≥80% (Xoay vòng)") };
+  }
   switch (s) {
     case "mounted":
       return { tone: "success", label: tr("Mounted (Logging)", "Đang gắn (Đang ghi)") };
-    case "low":
-      return { tone: "warning", label: tr("Low Space (<10%)", "Sắp đầy (<10%)") };
-    case "full":
-      return { tone: "error", label: tr("Full (<2% · Stopped)", "Đầy thẻ (<2% · Đã dừng ghi)") };
     case "ejected":
       return { tone: "info", label: tr("Safely Unmounted", "Đã tháo an toàn") };
     case "error":
@@ -638,7 +640,6 @@ function SdCardManagerPanel({
     }
   };
 
-  const badge = stateBadgeMeta(effectiveInfo?.state, tr);
   const totalKb = effectiveInfo?.total_kb || 0;
   const freeKb = effectiveInfo?.free_kb || 0;
   const usedKb = Math.max(0, totalKb - freeKb);
@@ -649,6 +650,8 @@ function SdCardManagerPanel({
         ? Math.min(100, Math.round((usedKb * 100) / totalKb))
         : 0;
   const freePct = totalKb > 0 ? Math.max(0, 100 - usedPct) : 0;
+  const isAtCap80 = usedPct >= 80 || effectiveInfo?.state === "low" || effectiveInfo?.state === "full";
+  const badge = stateBadgeMeta(effectiveInfo?.state, usedPct, tr);
   const isBusy = Boolean(busyAction);
   const isMounted = Boolean(effectiveInfo?.mounted);
   const canOperate = Boolean(wsOpen) && !isBusy;
@@ -682,12 +685,12 @@ function SdCardManagerPanel({
           <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.4 }}>
             {scope === "node"
               ? tr(
-                  "Stop-on-full (<2% free), unified DATA.MSB + SESSION.JSONL. Hold BACK ≥ 3s on Node hardware for local safe eject.",
-                  "Chính sách dừng ghi khi đầy (<2%), lưu nhị phân DATA.MSB + SESSION.JSONL. Giữ nút BACK ≥ 3s trên Node để tháo thẻ trực tiếp."
+                  "80% ring-buffer policy, 10 MB split, 1 KB / 2 s fsync (/data/YYMMDD/*.msb + /log/ + /outbox/pending.idx). Hold BACK ≥ 3s on Node hardware for local safe eject.",
+                  "Chính sách xoay vòng 80% dung lượng, tách file 10 MB, flush 1 KB / 2s (/data/YYMMDD/*.msb + /log/ + /outbox/pending.idx). Giữ nút BACK ≥ 3s trên Node để tháo thẻ trực tiếp."
                 )
               : tr(
-                  "Stop-on-full (<2% free), unified DATA.MSB + RETRY.MSB + SESSION.JSONL. Download data before resetting the card.",
-                  "Chính sách dừng ghi khi đầy (<2%), lưu nhị phân DATA.MSB + RETRY.MSB + SESSION.JSONL. Tải dữ liệu về trước khi reset thẻ."
+                  "80% ring-buffer policy, 10 MB split, 1 KB / 2 s fsync (/data/YYMMDD/*.msb + /log/ + /outbox/pending.idx). Download data before resetting the card.",
+                  "Chính sách xoay vòng 80% dung lượng, tách file 10 MB, flush 1 KB / 2s (/data/YYMMDD/*.msb + /log/ + /outbox/pending.idx). Tải dữ liệu về trước khi reset thẻ."
                 )}
           </Typography>
         </Box>
@@ -740,8 +743,8 @@ function SdCardManagerPanel({
         </Box>
       </Box>
 
-      {/* Low / Full Warning Banner */}
-      {(effectiveInfo?.state === "low" || effectiveInfo?.state === "full") && (
+      {/* Ring-Buffer >=80% / Full Warning Banner */}
+      {isAtCap80 && (
         <Box
           sx={{
             mb: 2,
@@ -750,29 +753,26 @@ function SdCardManagerPanel({
             display: "flex",
             alignItems: "center",
             gap: 1,
-            backgroundColor: effectiveInfo.state === "full" ? TOKENS.errorTint : TOKENS.warningTint,
-            border: `1px solid ${effectiveInfo.state === "full" ? TOKENS.errorBorder : TOKENS.warningBorder}`,
+            backgroundColor: TOKENS.errorTint,
+            border: `1px solid ${TOKENS.errorBorder}`,
           }}
         >
-          <IoWarningOutline
-            size={18}
-            color={effectiveInfo.state === "full" ? TOKENS.error : TOKENS.warning}
-          />
+          <IoWarningOutline size={18} color={TOKENS.error} />
           <Typography
             sx={{
               fontSize: "0.8125rem",
-              color: effectiveInfo.state === "full" ? TOKENS.error : TOKENS.warning,
-              fontWeight: 500,
+              color: TOKENS.error,
+              fontWeight: 600,
             }}
           >
-            {effectiveInfo.state === "full"
+            {effectiveInfo?.state === "full"
               ? tr(
-                  "SD card free space is below 2%. SD logging has stopped to protect existing data — download files and reset the SD card.",
-                  "Dung lượng trống thẻ SD dưới 2%. Thiết bị đã DỪNG GHI SD để bảo toàn dữ liệu cũ — hãy tải dữ liệu về rồi nhấn Reset thẻ nhớ."
+                  "SD card free space is below 2% with no older files to prune. Logging paused — download files and reset the SD card.",
+                  "Dung lượng trống thẻ SD dưới 2% và không còn file cũ để xoay vòng. Đã TẠM DỪNG GHI — hãy tải dữ liệu về rồi nhấn Reset thẻ nhớ."
                 )
               : tr(
-                  "SD card free space is below 10%. Please plan to download data and reset the card soon.",
-                  "Dung lượng trống thẻ SD dưới 10%. Vui lòng tải dữ liệu về và reset thẻ sớm để tránh bị dừng ghi."
+                  `SD card usage has reached ${usedPct}% (≥80% ring-buffer ceiling). Oldest .MSB files are being overwritten automatically; alerts repeat every 6 hours until freed.`,
+                  `Bộ nhớ thẻ SD đã đạt ${usedPct}% (mức trần xoay vòng 80%). Hệ thống đang tự động ghi đè xóa file .MSB cũ nhất và nhắc cảnh báo mỗi 6 tiếng cho đến khi tải/reset thẻ.`
                 )}
           </Typography>
         </Box>
@@ -781,10 +781,27 @@ function SdCardManagerPanel({
       {/* Status & Capacity Cards */}
       <Grid container spacing={1.5} mb={2}>
         <Grid item xs={12} md={5}>
-          <Box sx={{ ...wellSx, height: "100%" }}>
+          <Box
+            sx={{
+              ...wellSx,
+              height: "100%",
+              ...(isAtCap80
+                ? { borderColor: TOKENS.errorBorder, backgroundColor: TOKENS.errorTint }
+                : {}),
+            }}
+          >
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <Typography sx={labelCapsSx}>{tr("Capacity", "Dung lượng thẻ")}</Typography>
-              <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, ...monoSx }}>
+              <Typography sx={{ ...labelCapsSx, color: isAtCap80 ? TOKENS.error : labelCapsSx.color }}>
+                {tr("Capacity", "Dung lượng thẻ")}
+              </Typography>
+              <Typography
+                sx={{
+                  fontSize: "0.75rem",
+                  fontWeight: isAtCap80 ? 700 : 500,
+                  color: isAtCap80 ? TOKENS.error : TOKENS.textSecondary,
+                  ...monoSx,
+                }}
+              >
                 {totalKb > 0
                   ? `${formatKbToMbOrGb(usedKb)} / ${formatKbToMbOrGb(totalKb)}`
                   : "0 MB"}
@@ -800,20 +817,29 @@ function SdCardManagerPanel({
                 borderRadius: 4,
                 backgroundColor: TOKENS.borderSubtle,
                 "& .MuiLinearProgress-bar": {
-                  backgroundColor:
-                    usedPct >= 98
-                      ? TOKENS.error
-                      : usedPct >= 90
-                        ? TOKENS.warning
-                        : TOKENS.accent,
+                  backgroundColor: isAtCap80
+                    ? TOKENS.error
+                    : usedPct >= 65
+                      ? TOKENS.warning
+                      : TOKENS.accent,
                 },
               }}
             />
             <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", ...monoSx }}>
-              <span style={{ color: TOKENS.textSecondary }}>
+              <span
+                style={{
+                  color: isAtCap80 ? TOKENS.error : TOKENS.textSecondary,
+                  fontWeight: isAtCap80 ? 700 : 400,
+                }}
+              >
                 {tr("Used", "Đã dùng")}: {usedPct}%
               </span>
-              <span style={{ color: freePct < 10 && totalKb > 0 ? TOKENS.warning : TOKENS.success }}>
+              <span
+                style={{
+                  color: isAtCap80 ? TOKENS.error : TOKENS.success,
+                  fontWeight: isAtCap80 ? 600 : 400,
+                }}
+              >
                 {tr("Free", "Trống")}: {formatKbToMbOrGb(freeKb)} ({freePct}%)
               </span>
             </Box>
@@ -1128,8 +1154,8 @@ function SdCardManagerPanel({
         <DialogContent>
           <Typography sx={{ fontSize: "0.875rem", color: TOKENS.textPrimary }}>
             {tr(
-              "This permanently deletes all date folders (YYYYMMDD), BOOT* folders, and replay cursors on the SD card while preserving the FAT32 filesystem.",
-              "Thao tác này sẽ xóa vĩnh viễn toàn bộ thư mục dữ liệu (YYYYMMDD, BOOT*) và file đánh dấu gửi bù trên thẻ nhớ (giữ nguyên định dạng FAT32)."
+              "This permanently deletes /data, /log, /outbox/pending.idx (and any legacy folders) on the SD card while preserving the FAT32 filesystem.",
+              "Thao tác này sẽ xóa vĩnh viễn toàn bộ thư mục /data, /log, /outbox/pending.idx (và dữ liệu cũ nếu có) trên thẻ nhớ, giữ nguyên định dạng FAT32."
             )}
           </Typography>
           <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.warning, mt: 1 }}>
@@ -1178,9 +1204,15 @@ function SdCardManagerPanel({
               {jsonlPreview.events.map((ev, idx) => {
                 const evName = String(ev.ev || "event");
                 const tone =
-                  evName === "prev_unclean_shutdown" || evName === "sd_full"
+                  evName === "prev_unclean_shutdown" ||
+                  evName === "sd_full" ||
+                  evName === "sd_cap_80pct" ||
+                  evName === "ram_overflow"
                     ? "error"
-                    : evName === "outage" || evName === "sd_low"
+                    : evName === "outage" ||
+                        evName === "sd_low" ||
+                        evName === "ring_prune" ||
+                        evName === "tail_truncated"
                       ? "warning"
                       : evName === "session_end"
                         ? "success"

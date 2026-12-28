@@ -2,6 +2,7 @@
 #include "ButtonManager.h"
 #include "DataManager.h"
 #include "FunctionManager.h"
+#include "MeshManager.h"
 #include "ScreenManager.h"
 #include "SensorTypes.h"
 #include "StorageManager.h"
@@ -46,6 +47,10 @@ DataManager_t *Data;
 static const char *port[NUM_PORTS] = {"Port 1", "Port 2", "Port 3"};
 static char wifi_manager_label[20] = "Wifi Manager";
 static char mesh_manager_label[20] = "Mesh Manager";
+static char mesh_bind_label[24] = "Unbind Mesh";
+static mesh_scanned_gw_t s_scanned_gws[MESH_PAIR_MAX_SCANNED_GWS];
+static size_t s_scanned_gw_count = 0;
+static char s_scanned_gw_labels[MESH_PAIR_MAX_SCANNED_GWS][24];
 static char auto_scan_menu_label[24] = "Auto Scan";
 static char auto_scan_on_label[20] = "Turn ON";
 static char auto_scan_off_label[20] = "Turn OFF";
@@ -68,6 +73,9 @@ static void menu_pps_enable_cb(void *ctx);
 static void menu_pps_disable_cb(void *ctx);
 static void menu_wifi_config_callback(void *ctx);
 static void menu_mesh_node_callback(void *ctx);
+static void menu_scan_gateways_callback(void *ctx);
+static void menu_select_scanned_gw_cb(void *ctx);
+static void menu_unbind_mesh_callback(void *ctx);
 static void menu_information_callback(void *ctx);
 static void menu_battery_status_callback(void *ctx);
 static void menu_actuator_on_callback(void *ctx);
@@ -195,12 +203,33 @@ menu_list_t WiFi_Mesh_Config_Menu = {
     .port_index = -1,
 };
 
-// Submenu: Connect WiFi / Join WiFi Mesh
+static menu_item_t Scanned_Gw_Items[MESH_PAIR_MAX_SCANNED_GWS] = {
+    {s_scanned_gw_labels[0], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)0, NULL},
+    {s_scanned_gw_labels[1], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)1, NULL},
+    {s_scanned_gw_labels[2], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)2, NULL},
+    {s_scanned_gw_labels[3], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)3, NULL},
+    {s_scanned_gw_labels[4], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)4, NULL},
+    {s_scanned_gw_labels[5], MENU_ACTION, menu_select_scanned_gw_cb, (void *)(uintptr_t)5, NULL},
+};
+
+menu_list_t Scanned_Gw_Menu = {
+    .items = Scanned_Gw_Items,
+    .object = OBJECT_NONE,
+    .count = 0,
+    .parent = NULL,
+    .port_index = -1,
+};
+
+// Submenu: Connect WiFi / Join WiFi Mesh / 2-Way Gateway Binding
 menu_item_t WiFi_Mode_Items[] = {
     {wifi_manager_label, MENU_SUBMENU, NULL, NULL, &WiFi_Config_Menu,
      WiFi_Config_Image},
     {mesh_manager_label, MENU_SUBMENU, NULL, NULL, &WiFi_Mesh_Config_Menu,
      WiFi_Mesh_Config_Image},
+    {"Scan Gateways", MENU_ACTION, menu_scan_gateways_callback, NULL, NULL,
+     imageNULL},
+    {mesh_bind_label, MENU_ACTION, menu_unbind_mesh_callback, NULL, NULL,
+     imageNULL},
 };
 
 menu_list_t WiFi_Mode_Menu = {
@@ -434,6 +463,7 @@ __attribute__((constructor)) static void link_menus(void) {
   Application_Menu.parent = &Root_Menu;
   WiFi_Config_Menu.parent = &WiFi_Mode_Menu;
   WiFi_Mesh_Config_Menu.parent = &WiFi_Mode_Menu;
+  Scanned_Gw_Menu.parent = &WiFi_Mode_Menu;
   Battery_Status_Menu.parent = &Root_Menu;
   Actuators_Menu.parent = &Root_Menu;
   Actuator_IO1_Port1_Menu.parent = &Actuators_Menu;
@@ -647,8 +677,11 @@ static void update_network_menu_names(void) {
            wifi_active ? "(v)" : "");
   snprintf(mesh_manager_label, sizeof(mesh_manager_label), "Mesh %s",
            mesh_active ? "(v)" : "");
+  snprintf(mesh_bind_label, sizeof(mesh_bind_label), "%s",
+           MeshManager_IsNodeBound() ? "Unbind (Bound)" : "Unbound (Scan)");
   WiFi_Mode_Items[0].name = wifi_manager_label;
   WiFi_Mode_Items[1].name = mesh_manager_label;
+  WiFi_Mode_Items[3].name = mesh_bind_label;
 }
 
 static void update_auto_scan_menu_names(void) {
@@ -782,6 +815,111 @@ static void menu_mesh_node_callback(void *ctx) {
   }
   data->screen.is_menu_active = false;
   data->screen.is_dashboard_active = true;
+}
+
+static void menu_scan_gateways_callback(void *ctx) {
+  DataManager_t *data = (DataManager_t *)ctx;
+  if (data == NULL) {
+    return;
+  }
+  const char *scanning_lines[] = {
+      " SCAN GATEWAYS  ",
+      "----------------",
+      "Scanning MSMS_* ",
+      "Please wait...  ",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(scanning_lines, 4);
+
+  size_t count = 0;
+  esp_err_t err = MeshManager_ScanGateways(s_scanned_gws, MESH_PAIR_MAX_SCANNED_GWS, &count);
+  s_scanned_gw_count = count;
+
+  if (err != ESP_OK || count == 0) {
+    const char *empty_lines[] = {
+        " SCAN GATEWAYS  ",
+        "----------------",
+        "No Gateway Found",
+        "Check Root Power",
+    };
+    (void)ScreenShowInformation(empty_lines, 4);
+    vTaskDelay(pdMS_TO_TICKS(1800));
+    ScreenManager_SetSuspended(false);
+    data->screen.is_menu_active = true;
+    return;
+  }
+
+  for (size_t i = 0; i < count; i++) {
+    /* Compact label fits 128px OLED: e.g. "MSMS_0A -52dB" */
+    snprintf(s_scanned_gw_labels[i], sizeof(s_scanned_gw_labels[i]),
+             "%.11s %ddB", s_scanned_gws[i].ssid, (int)s_scanned_gws[i].rssi);
+    Scanned_Gw_Items[i].name = s_scanned_gw_labels[i];
+  }
+  Scanned_Gw_Menu.count = count;
+
+  ScreenManager_SetSuspended(false);
+  data->screen.current = &Scanned_Gw_Menu;
+  data->screen.selected = 0;
+  data->screen.prev_selected = 0;
+  data->screen.is_menu_active = true;
+}
+
+static void menu_select_scanned_gw_cb(void *ctx) {
+  size_t idx = (size_t)(uintptr_t)ctx;
+  if (Data == NULL || idx >= s_scanned_gw_count) {
+    return;
+  }
+  const mesh_scanned_gw_t *gw = &s_scanned_gws[idx];
+  (void)MeshManager_RequestJoinGateway(gw);
+
+  char line_ssid[24];
+  snprintf(line_ssid, sizeof(line_ssid), "%.16s", gw->ssid);
+  const char *join_lines[] = {
+      "  JOIN REQUEST  ",
+      line_ssid,
+      "Open Pairing 60s",
+      "or Bind on Web! ",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(join_lines, 4);
+  vTaskDelay(pdMS_TO_TICKS(2200));
+  ScreenManager_SetSuspended(false);
+
+  update_network_menu_names();
+  Data->screen.current = &WiFi_Mode_Menu;
+  Data->screen.selected = 0;
+  Data->screen.is_menu_active = true;
+}
+
+static void menu_unbind_mesh_callback(void *ctx) {
+  DataManager_t *data = (DataManager_t *)ctx;
+  if (data == NULL) {
+    return;
+  }
+  if (!MeshManager_IsNodeBound()) {
+    const char *info_lines[] = {
+        "  UNBOUND MODE  ",
+        "----------------",
+        "Broadcasting... ",
+        "Bind on Web/OLED",
+    };
+    ScreenManager_SetSuspended(true);
+    (void)ScreenShowInformation(info_lines, 4);
+    vTaskDelay(pdMS_TO_TICKS(1800));
+    ScreenManager_SetSuspended(false);
+    data->screen.is_menu_active = true;
+    return;
+  }
+
+  const char *unbind_lines[] = {
+      "  UNBIND MESH   ",
+      "----------------",
+      "Clearing NVS... ",
+      "Rebooting Node! ",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(unbind_lines, 4);
+  MeshManager_UnbindAndReboot(500);
 }
 
 static void menu_information_callback(void *ctx) {
@@ -954,6 +1092,8 @@ void MenuSystemInit(DataManager_t *data) {
   WiFi_Config_Items[0].ctx = Data;
   WiFi_MeshConfig_Items[0].ctx = Data; /* Join as Root */
   WiFi_Mode_Items[1].ctx = Data;       /* Join WiFi Mesh submenu */
+  WiFi_Mode_Items[2].ctx = Data;       /* Scan Gateways */
+  WiFi_Mode_Items[3].ctx = Data;       /* Unbind Mesh */
   Battery_Status_Items[0].ctx = Data;
   Auto_Scan_Items[0].ctx = Data;
   Auto_Scan_Items[1].ctx = Data;

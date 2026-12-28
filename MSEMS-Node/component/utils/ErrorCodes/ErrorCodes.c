@@ -187,6 +187,8 @@ const char *system_err_to_name(system_err_t err)
             return "MRS_ERR_SDCARD_FULL";
         case MRS_ERR_SDCARD_EJECTED:
             return "MRS_ERR_SDCARD_EJECTED";
+        case MRS_ERR_SDCARD_RAM_OVERFLOW:
+            return "MRS_ERR_SDCARD_RAM_OVERFLOW";
 
         /* Utils Module */
         case MRS_ERR_UTILS_INVALID_OPERATION:

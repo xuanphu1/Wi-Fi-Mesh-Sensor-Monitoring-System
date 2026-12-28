@@ -35,7 +35,12 @@ function Alerts() {
   const rowsPerPage = 12;
 
   const { nodes } = useMeshNodesFromWebSocket();
-  const { markAllAlertsRead, alerts: realtimeSummaryAlerts = [] } = useMeshRealtime() || {};
+  const {
+    markAllAlertsRead,
+    alerts: realtimeSummaryAlerts = [],
+    gatewayStatusByGw = {},
+    nodeSdStates = {},
+  } = useMeshRealtime() || {};
 
   useEffect(() => {
     if (typeof markAllAlertsRead === "function" && realtimeSummaryAlerts.length > 0) {
@@ -90,13 +95,44 @@ function Alerts() {
           active: true,
         });
       }
+
+      const macKey = String(node.mac || nodeId || "").trim().toUpperCase();
+      const sdInfo = nodeSdStates[macKey];
+      if (sdInfo && (Number(sdInfo.used_pct) >= 80 || sdInfo.state === "low" || sdInfo.state === "full")) {
+        realtimeAlerts.push({
+          id: `sd_cap:${macKey}`,
+          tsIso: sdInfo.updatedAtIso || tsIso,
+          level: "error",
+          type: "SD Memory >= 80%",
+          nodeId,
+          code: `${sdInfo.used_pct ?? 80}%`,
+          detail: "Node SD memory at >=80% ring-buffer ceiling (reminder every 6h)",
+          active: true,
+        });
+      }
+    });
+
+    Object.entries(gatewayStatusByGw || {}).forEach(([gwKey, gwSt]) => {
+      if (!gwSt) return;
+      if (Number(gwSt.sdUsedPct) >= 80 || gwSt.sdState === "low" || gwSt.sdState === "full") {
+        realtimeAlerts.push({
+          id: `sd_cap_gw:${gwKey}`,
+          tsIso: gwSt.receivedAtIso || new Date().toISOString(),
+          level: "error",
+          type: "Gateway SD >= 80%",
+          nodeId: gwKey,
+          code: `${Math.round(Number(gwSt.sdUsedPct ?? 80))}%`,
+          detail: "Gateway SD memory at >=80% ring-buffer ceiling (reminder every 6h)",
+          active: true,
+        });
+      }
     });
 
     let list = realtimeAlerts;
     if (active !== "all") list = list.filter((a) => (active === "active" ? a.active : !a.active));
     if (level !== "all") list = list.filter((a) => a.level === level);
     return list.slice().sort((a, b) => new Date(b.tsIso).getTime() - new Date(a.tsIso).getTime());
-  }, [active, level, nodes]);
+  }, [active, level, nodes, nodeSdStates, gatewayStatusByGw]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
   const safePage = Math.min(page, totalPages);

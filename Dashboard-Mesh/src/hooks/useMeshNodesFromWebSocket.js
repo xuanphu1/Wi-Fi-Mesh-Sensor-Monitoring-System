@@ -130,6 +130,8 @@ export function useMeshNodesFromWebSocket() {
     deleteGateways: ctx.deleteGateways,
     updateGatewayMeta: ctx.updateGatewayMeta,
     updateNodeMeta: ctx.updateNodeMeta,
+    meshPairStates: ctx.meshPairStates || {},
+    sendMessage: ctx.sendMessage,
     registrySize: ctx.registrySize,
   };
   /*

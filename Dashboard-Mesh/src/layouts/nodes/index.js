@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NavLink } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Grid from "@mui/material/Grid";
@@ -21,6 +21,11 @@ import {
   IoChevronForwardOutline,
   IoTrashOutline,
   IoCloseOutline,
+  IoLockClosedOutline,
+  IoLockOpenOutline,
+  IoRefreshOutline,
+  IoRadioOutline,
+  IoLinkOutline,
 } from "react-icons/io5";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
@@ -38,8 +43,10 @@ import {
   filterInputSx,
   selectMenuProps,
   dialogPaperSx,
+  primaryBtnSx,
   secondaryBtnSx,
   dangerBtnSx,
+  wellSx,
 } from "assets/theme/surfaceStyles";
 
 function Nodes() {
@@ -49,14 +56,98 @@ function Nodes() {
   const [selectedMacs, setSelectedMacs] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [pairGwId, setPairGwId] = useState("");
+  const [pairFeedback, setPairFeedback] = useState("");
+  const [pairNowMs, setPairNowMs] = useState(Date.now());
 
   const {
+    connected = false,
     nodes = [],
     gateways = [],
+    allGateways = [],
     selectedGatewayId = "all",
     setSelectedGatewayId,
     deleteNodes,
+    meshPairStates = {},
+    sendMessage,
   } = useMeshNodesFromWebSocket();
+
+  const availableGateways = allGateways.length > 0 ? allGateways : gateways;
+
+  const activePairGwId = useMemo(() => {
+    if (selectedGatewayId && selectedGatewayId !== "all") return selectedGatewayId;
+    if (pairGwId && availableGateways.some((g) => g.gw_id === pairGwId)) return pairGwId;
+    const onlineGw = availableGateways.find((g) => g.status === "online");
+    return onlineGw?.gw_id || availableGateways[0]?.gw_id || Object.keys(meshPairStates)[0] || "gw-default";
+  }, [selectedGatewayId, pairGwId, availableGateways, meshPairStates]);
+
+  const activePairState = meshPairStates[activePairGwId] || null;
+
+  const pairRemainingSec = useMemo(() => {
+    if (!activePairState || !activePairState.pairing_open) return 0;
+    const baseRem = Number(activePairState.remaining_s || 0);
+    const rxMs = Number(activePairState._receivedAtMs || pairNowMs);
+    const elapsed = Math.max(0, Math.floor((pairNowMs - rxMs) / 1000));
+    return Math.max(0, baseRem - elapsed);
+  }, [activePairState, pairNowMs]);
+
+  const isPairWindowOpen = Boolean(activePairState?.pairing_open) && pairRemainingSec > 0;
+
+  useEffect(() => {
+    if (!activePairState?.pairing_open) return undefined;
+    const timer = setInterval(() => setPairNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activePairState?.pairing_open]);
+
+  useEffect(() => {
+    if (!connected || !sendMessage || !activePairGwId) return;
+    sendMessage({
+      type: "node_power_cmd",
+      command: "mesh_pair_status",
+      gw_id: activePairGwId,
+    });
+  }, [connected, activePairGwId, sendMessage]);
+
+  const handlePairOpenClose = (open) => {
+    if (!sendMessage || !activePairGwId) return;
+    sendMessage({
+      type: "node_power_cmd",
+      command: open ? "mesh_pair_open" : "mesh_pair_close",
+      gw_id: activePairGwId,
+      data: open ? { duration_s: 60 } : {},
+    });
+    setPairFeedback(
+      open
+        ? tr("Opened 60s pairing window (auto-accepts OLED Join requests).", "Đã mở cửa ghép đôi 60s (tự nhận Node gửi Join từ OLED).")
+        : tr("Pairing window locked.", "Đã khóa cửa ghép đôi.")
+    );
+  };
+
+  const handlePairRefresh = () => {
+    if (!sendMessage || !activePairGwId) return;
+    sendMessage({
+      type: "node_power_cmd",
+      command: "mesh_pair_status",
+      gw_id: activePairGwId,
+    });
+    setPairFeedback(tr("Requested latest nearby unbound nodes...", "Đã yêu cầu Root cập nhật danh sách Node lân cận..."));
+  };
+
+  const handlePairBindNode = (nodeMac, nodeName) => {
+    if (!sendMessage || !activePairGwId || !nodeMac) return;
+    sendMessage({
+      type: "node_power_cmd",
+      command: "mesh_pair_bind",
+      gw_id: activePairGwId,
+      data: { node_mac: nodeMac },
+    });
+    setPairFeedback(
+      tr(
+        `Sent AES-128+HMAC bind credentials to ${nodeName || nodeMac}. Node will lock & reboot in ~2s.`,
+        `Đã gửi khóa AES-128+HMAC tới ${nodeName || nodeMac}. Node sẽ tự khóa vào Gateway này và khởi động lại sau ~2s.`
+      )
+    );
+  };
 
   const sortedNodes = useMemo(() => {
     let source = [...(nodes || [])];
@@ -354,6 +445,158 @@ function Nodes() {
               {tr("Show All Gateways", "Hiện tất cả Gateway")}
             </Button>
           </Box>
+        )}
+      </Box>
+
+      {/* 2-Way Mesh Pairing & Gateway Binding Panel */}
+      <Box sx={{ ...panelSx, mb: 2.5 }}>
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1.5,
+            mb: 1.5,
+          }}
+        >
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
+            <IoRadioOutline size={18} color={TOKENS.accent} />
+            <Typography component="h2" sx={sectionTitleSx}>
+              {tr("Mesh Pairing & Gateway Binding (2-Way)", "Ghép đôi & Khóa Node vào Gateway (Quét 2 chiều)")}
+            </Typography>
+            <Box component="span" sx={statusBadgeSx(isPairWindowOpen ? "warning" : "neutral")}>
+              {isPairWindowOpen
+                ? tr(`Pairing Open (${pairRemainingSec}s)`, `Đang mở ghép đôi (${pairRemainingSec}s)`)
+                : tr("Locked", "Đã khóa cửa")}
+            </Box>
+          </Box>
+
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+            {availableGateways.length > 1 && selectedGatewayId === "all" && (
+              <FormControl size="small" sx={{ ...filterInputSx, minWidth: 165 }}>
+                <InputLabel id="pair-gw-select-label">Gateway</InputLabel>
+                <Select
+                  labelId="pair-gw-select-label"
+                  label="Gateway"
+                  value={activePairGwId}
+                  onChange={(e) => setPairGwId(e.target.value)}
+                  MenuProps={selectMenuProps}
+                >
+                  {availableGateways.map((g) => (
+                    <MenuItem key={g.gw_id} value={g.gw_id}>
+                      {g.name || g.gw_id}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+
+            <Button
+              size="small"
+              disabled={!connected}
+              onClick={() => handlePairOpenClose(!isPairWindowOpen)}
+              startIcon={isPairWindowOpen ? <IoLockClosedOutline size={14} /> : <IoLockOpenOutline size={14} />}
+              sx={isPairWindowOpen ? dangerBtnSx : primaryBtnSx}
+            >
+              {isPairWindowOpen
+                ? tr("Lock Now", "Khóa cửa ngay")
+                : tr("Open Pairing 60s", "Mở ghép đôi 60s")}
+            </Button>
+
+            <Button
+              size="small"
+              disabled={!connected}
+              onClick={handlePairRefresh}
+              startIcon={<IoRefreshOutline size={14} />}
+              sx={secondaryBtnSx}
+            >
+              {tr("Refresh", "Làm mới")}
+            </Button>
+          </Box>
+        </Box>
+
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mb: 1.5, fontSize: "0.8125rem", color: TOKENS.textSecondary }}>
+          <span>
+            Gateway: <strong style={{ color: TOKENS.textPrimary, fontFamily: TOKENS.fontMono }}>{activePairGwId}</strong>
+          </span>
+          <span>
+            Mesh SSID:{" "}
+            <strong style={{ color: TOKENS.accent, fontFamily: TOKENS.fontMono }}>
+              {activePairState?.ssid || "—"}
+            </strong>
+          </span>
+          <span>
+            Mesh ID:{" "}
+            <strong style={{ color: TOKENS.textPrimary, fontFamily: TOKENS.fontMono }}>
+              {activePairState?.mesh_id != null ? `0x${Number(activePairState.mesh_id).toString(16).toUpperCase().padStart(2, "0")}` : "—"}
+            </strong>
+          </span>
+          <span>
+            Channel:{" "}
+            <strong style={{ color: TOKENS.textPrimary, fontFamily: TOKENS.fontMono }}>
+              {activePairState?.channel || "—"}
+            </strong>
+          </span>
+        </Box>
+
+        {pairFeedback && (
+          <Typography sx={{ fontSize: "0.75rem", color: TOKENS.accent, mb: 1.25 }}>
+            {pairFeedback}
+          </Typography>
+        )}
+
+        {Array.isArray(activePairState?.nearby) && activePairState.nearby.length > 0 ? (
+          <Grid container spacing={1.5}>
+            {activePairState.nearby.map((nb) => (
+              <Grid item xs={12} sm={6} md={4} key={nb.mac}>
+                <Box
+                  sx={{
+                    ...wellSx,
+                    p: 1.5,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                    borderColor: nb.join_req ? TOKENS.warning : TOKENS.borderDefault,
+                  }}
+                >
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1 }}>
+                    <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: TOKENS.textPrimary, ...monoSx }}>
+                      {nb.name || "UNBOUND_NODE"}
+                    </Typography>
+                    {nb.join_req ? (
+                      <Box component="span" sx={statusBadgeSx("warning")}>
+                        {tr("OLED Join Req", "Yêu cầu từ OLED")}
+                      </Box>
+                    ) : (
+                      <Box component="span" sx={statusBadgeSx("info")}>
+                        Unbound
+                      </Box>
+                    )}
+                  </Box>
+                  <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, ...monoSx }}>
+                    {nb.mac} · {nb.rssi} dBm · {nb.bat ?? 0}% · v{nb.fw || "0.0.0"}
+                  </Typography>
+                  <Button
+                    size="small"
+                    disabled={!connected}
+                    onClick={() => handlePairBindNode(nb.mac, nb.name)}
+                    startIcon={<IoLinkOutline size={14} />}
+                    sx={{ ...primaryBtnSx, alignSelf: "flex-start" }}
+                  >
+                    {tr("Claim & Lock", "Nhận & Khóa")}
+                  </Button>
+                </Box>
+              </Grid>
+            ))}
+          </Grid>
+        ) : (
+          <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textMuted }}>
+            {tr(
+              "No unbound nodes detected nearby. Unbound nodes broadcast ESP-NOW every 2.5s, or select NetworkCfg -> Scan Gateways on a Node OLED.",
+              "Chưa phát hiện Node chưa gán nào trong phạm vi. Node mới (chưa khóa) tự quảng bá ESP-NOW mỗi 2.5s, hoặc vào NetworkCfg -> Scan Gateways trên OLED Node."
+            )}
+          </Typography>
         )}
       </Box>
 

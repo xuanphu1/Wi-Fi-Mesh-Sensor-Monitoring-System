@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   getHttpUrl,
@@ -473,6 +473,11 @@ export function MeshRealtimeProvider({ children }) {
   const [nodePowerStates, setNodePowerStates] = useState({});
   const [nodeActuatorStates, setNodeActuatorStates] = useState({});
   const [nodeFreqStates, setNodeFreqStates] = useState({});
+  const [nodeSdStates, setNodeSdStates] = useState({});
+  const [meshPairStates, setMeshPairStates] = useState({});
+  const [sdCapacityAlerts, setSdCapacityAlerts] = useState({});
+  const [latestSdCapNotification, setLatestSdCapNotification] = useState(null);
+  const dismissSdCapNotification = () => setLatestSdCapNotification(null);
 
   const [gateways, setGateways] = useState([]);
   const [selectedGatewayId, setSelectedGatewayId] = useState("all");
@@ -488,12 +493,12 @@ export function MeshRealtimeProvider({ children }) {
     }
   });
 
-  const sendMessage = (data) => {
+  const sendMessage = useCallback((data) => {
     if (!wsRef.current || wsRef.current.readyState !== 1) return false;
     const payload = typeof data === "string" ? data : JSON.stringify(data);
     wsRef.current.send(payload);
     return true;
-  };
+  }, []);
 
   const sendTimeSync = () => {
     if (!wsRef.current || wsRef.current.readyState !== 1) return false;
@@ -735,10 +740,58 @@ export function MeshRealtimeProvider({ children }) {
           }
         }
 
+        if (msg && msg.type === "sd_capacity_alert" && msg.key) {
+          setSdCapacityAlerts((prev) => ({
+            ...prev,
+            [msg.key]: msg,
+          }));
+          setLatestSdCapNotification({
+            ...msg,
+            receivedAtMs: Date.now(),
+          });
+          return;
+        }
+
+        if (msg && msg.type === "sd_capacity_alert_clear" && msg.key) {
+          setSdCapacityAlerts((prev) => {
+            if (!prev[msg.key]) return prev;
+            const next = { ...prev };
+            delete next[msg.key];
+            return next;
+          });
+          setLatestSdCapNotification((prev) => (prev && prev.key === msg.key ? null : prev));
+          return;
+        }
+
         if (msg && (msg.type === "sd_resp" || msg.type === "sd_chunk")) {
           if (msg.type === "sd_resp" && msg.scope === "node" && msg.mac) {
             const macTarget = String(msg.mac).trim().toUpperCase();
             const sdState = String(msg.state || "").toLowerCase();
+            if (msg.state !== undefined || msg.total_kb !== undefined || msg.mounted !== undefined) {
+              setNodeSdStates((prev) => {
+                const cur = prev[macTarget] || {};
+                return {
+                  ...prev,
+                  [macTarget]: {
+                    ...cur,
+                    mac: macTarget,
+                    gw_id: msg.gw_id || cur.gw_id || "gw-default",
+                    state: msg.state ?? cur.state ?? "unknown",
+                    mounted: msg.mounted !== undefined ? Boolean(msg.mounted) : Boolean(cur.mounted),
+                    total_kb: msg.total_kb != null ? Number(msg.total_kb) : (cur.total_kb ?? 0),
+                    free_kb: msg.free_kb != null ? Number(msg.free_kb) : (cur.free_kb ?? 0),
+                    used_pct: msg.used_pct != null ? Number(msg.used_pct) : (cur.used_pct ?? 0),
+                    boot_cnt: msg.boot_cnt != null ? Number(msg.boot_cnt) : (cur.boot_cnt ?? 0),
+                    outage_count: msg.outage_count != null ? Number(msg.outage_count) : (cur.outage_count ?? 0),
+                    replayed_frames: msg.replayed_frames != null ? Number(msg.replayed_frames) : (cur.replayed_frames ?? 0),
+                    ram_drops: msg.ram_drops != null ? Number(msg.ram_drops) : (cur.ram_drops ?? 0),
+                    cur_dir: msg.cur_dir !== undefined ? String(msg.cur_dir) : (cur.cur_dir ?? ""),
+                    cur_file: msg.cur_file !== undefined ? String(msg.cur_file) : (cur.cur_file ?? ""),
+                    updatedAtIso: new Date().toISOString(),
+                  },
+                };
+              });
+            }
             if (sdState === "mounted" || sdState === "ejected") {
               setRegistry((prev) => {
                 let changed = false;
@@ -752,7 +805,8 @@ export function MeshRealtimeProvider({ children }) {
                         c !== "0X5052" &&
                         c !== "0X5053" &&
                         c !== "0X5054" &&
-                        c !== "0X5055"
+                        c !== "0X5055" &&
+                        c !== "0X5056"
                       );
                     });
                     if (filtered.length !== node.runtimeErrors.length) {
@@ -887,6 +941,26 @@ export function MeshRealtimeProvider({ children }) {
           }
           if (msg.nodeFreqStates && typeof msg.nodeFreqStates === "object") {
             setNodeFreqStates((prev) => ({ ...msg.nodeFreqStates, ...prev }));
+          }
+          if (msg.nodeSdStates && typeof msg.nodeSdStates === "object") {
+            setNodeSdStates((prev) => ({ ...msg.nodeSdStates, ...prev }));
+          }
+          if (msg.gatewayPairStates && typeof msg.gatewayPairStates === "object") {
+            const nowSeed = Date.now();
+            const seededPair = {};
+            Object.entries(msg.gatewayPairStates).forEach(([gwKey, st]) => {
+              if (st && typeof st === "object") {
+                seededPair[gwKey] = { ...st, _receivedAtMs: nowSeed };
+              }
+            });
+            setMeshPairStates((prev) => ({ ...seededPair, ...prev }));
+          }
+          if (Array.isArray(msg.sdCapacityAlerts)) {
+            const seeded = {};
+            msg.sdCapacityAlerts.forEach((a) => {
+              if (a && a.key) seeded[a.key] = a;
+            });
+            setSdCapacityAlerts(seeded);
           }
           if (Array.isArray(msg.gateways)) {
             setGateways(msg.gateways);
@@ -1056,6 +1130,15 @@ export function MeshRealtimeProvider({ children }) {
               },
             ].slice(-GATEWAY_SERIES_LIMIT)
           );
+        }
+
+        if (msg && msg.type === "mesh_pair_status") {
+          const gwKey = String(msg.gw_id || msg.gwId || "gw-default").trim() || "gw-default";
+          setMeshPairStates((prev) => ({
+            ...prev,
+            [gwKey]: { ...msg, gw_id: gwKey, _receivedAtMs: Date.now() },
+          }));
+          return;
         }
 
         if (msg && (msg.type === "node_power_status" || msg.type === "power_status")) {
@@ -1537,6 +1620,9 @@ export function MeshRealtimeProvider({ children }) {
 
   const alerts = useMemo(() => {
     const items = [];
+    const sixHourBucket = Math.floor(now / (6 * 60 * 60 * 1000));
+    const seenSdKeys = new Set();
+
     filteredNodes.forEach((n) => {
       if (!n.online) {
         const message = `No telemetry received within ${Math.round(UNIFIED_STALE_MS / 1000)}s`;
@@ -1583,12 +1669,112 @@ export function MeshRealtimeProvider({ children }) {
           message,
         });
       }
+
+      const macKey = String(n.mac || n.id || "").trim().toUpperCase();
+      const sdInfo = nodeSdStates[macKey];
+      const sdKey = `node:${macKey}`;
+      const serverAlert = sdCapacityAlerts[sdKey];
+      const hasSdErr =
+        Array.isArray(n.runtimeErrors) &&
+        n.runtimeErrors.some((e) => {
+          const c = String(e || "").trim().toUpperCase();
+          return c === "0X5053" || c === "0X5054";
+        });
+      const usedPct =
+        sdInfo?.used_pct != null
+          ? Number(sdInfo.used_pct)
+          : serverAlert?.used_pct != null
+            ? Number(serverAlert.used_pct)
+            : hasSdErr
+              ? 80
+              : 0;
+      const isAtCap80 =
+        usedPct >= 80 ||
+        sdInfo?.state === "low" ||
+        sdInfo?.state === "full" ||
+        Boolean(serverAlert) ||
+        hasSdErr;
+      if (isAtCap80 && macKey) {
+        seenSdKeys.add(sdKey);
+        const cycle = serverAlert?.notify_count ?? sixHourBucket;
+        const message = `SD memory at ${usedPct}% (>=80% ring-buffer cap — reminder every 6h)`;
+        items.push({
+          id: `sd-cap-${macKey}`,
+          alertKey: `sd-cap-${macKey}::cycle-${cycle}`,
+          scope: "node",
+          nodeId: n.id,
+          nodeName: n.name || n.id,
+          mac: n.mac || macKey,
+          gw_id: n.gw_id || "gw-default",
+          severity: "error",
+          type: "SD Memory >= 80%",
+          usedPct,
+          message,
+        });
+      }
     });
+
+    // Gateway SD >= 80% alerts (repeats every 6 hours while at >= 80%)
+    Object.entries(gatewayStatusByGw || {}).forEach(([gwKey, gwSt]) => {
+      if (!gwSt) return;
+      if (selectedGatewayId && selectedGatewayId !== "all" && gwKey !== selectedGatewayId) return;
+      const sdKey = `gateway:${gwKey}`;
+      const serverAlert = sdCapacityAlerts[sdKey];
+      const usedPct =
+        gwSt.sdUsedPct != null
+          ? Number(gwSt.sdUsedPct)
+          : serverAlert?.used_pct != null
+            ? Number(serverAlert.used_pct)
+            : 0;
+      const isAtCap80 =
+        usedPct >= 80 ||
+        gwSt.sdState === "low" ||
+        gwSt.sdState === "full" ||
+        Boolean(serverAlert);
+      if (isAtCap80) {
+        seenSdKeys.add(sdKey);
+        const cycle = serverAlert?.notify_count ?? sixHourBucket;
+        items.push({
+          id: `sd-cap-gw-${gwKey}`,
+          alertKey: `sd-cap-gw-${gwKey}::cycle-${cycle}`,
+          scope: "gateway",
+          nodeId: null,
+          nodeName: gwSt.name || gwKey,
+          mac: gwSt.mac || "",
+          gw_id: gwKey,
+          severity: "error",
+          type: "Gateway SD >= 80%",
+          usedPct,
+          message: `Gateway SD memory at ${usedPct}% (>=80% ring-buffer cap — reminder every 6h)`,
+        });
+      }
+    });
+
+    // Include any server-pushed sd_capacity_alert not already matched above
+    Object.values(sdCapacityAlerts || {}).forEach((a) => {
+      if (!a || !a.key || seenSdKeys.has(a.key)) return;
+      if (selectedGatewayId && selectedGatewayId !== "all" && a.gw_id && a.gw_id !== selectedGatewayId) return;
+      const cycle = a.notify_count ?? sixHourBucket;
+      items.push({
+        id: `sd-cap-${a.key}`,
+        alertKey: `sd-cap-${a.key}::cycle-${cycle}`,
+        scope: a.scope || "node",
+        nodeId: a.scope === "node" ? a.mac : null,
+        nodeName: a.scope === "gateway" ? a.gw_id : a.mac,
+        mac: a.mac || "",
+        gw_id: a.gw_id || "gw-default",
+        severity: "error",
+        type: a.scope === "gateway" ? "Gateway SD >= 80%" : "SD Memory >= 80%",
+        usedPct: Number(a.used_pct ?? 80),
+        message: `SD memory at ${a.used_pct ?? 80}% (>=80% ring-buffer cap — reminder every 6h)`,
+      });
+    });
+
     return items.map((item) => ({
       ...item,
       unread: !readAlertKeys.has(item.alertKey),
     }));
-  }, [filteredNodes, readAlertKeys]);
+  }, [filteredNodes, gatewayStatusByGw, selectedGatewayId, nodeSdStates, sdCapacityAlerts, now, readAlertKeys]);
 
   const unreadAlertCount = useMemo(
     () => alerts.reduce((acc, a) => acc + (a.unread ? 1 : 0), 0),
@@ -1665,6 +1851,11 @@ export function MeshRealtimeProvider({ children }) {
       nodePowerStates,
       nodeActuatorStates,
       nodeFreqStates,
+      nodeSdStates,
+      meshPairStates,
+      sdCapacityAlerts,
+      latestSdCapNotification,
+      dismissSdCapNotification,
       sensorCatalog,
       sensorCatalogVersion,
     }),
@@ -1700,6 +1891,10 @@ export function MeshRealtimeProvider({ children }) {
       nodePowerStates,
       nodeActuatorStates,
       nodeFreqStates,
+      nodeSdStates,
+      meshPairStates,
+      sdCapacityAlerts,
+      latestSdCapNotification,
       sensorCatalog,
       sensorCatalogVersion,
     ]

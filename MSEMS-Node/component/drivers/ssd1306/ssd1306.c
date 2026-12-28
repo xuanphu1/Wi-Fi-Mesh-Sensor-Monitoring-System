@@ -303,7 +303,10 @@ void ssd1306_draw_line(ssd1306_handle_t dev, int16_t chXpos1, int16_t chYpos1,
 esp_err_t ssd1306_init(ssd1306_handle_t dev) {
   esp_err_t ret;
 
-  ssd1306_write_cmd_byte(dev, 0xAE); //--turn off oled panel
+  ret = ssd1306_write_cmd_byte(dev, 0xAE); //--turn off oled panel (probe ACK)
+  if (ret != ESP_OK) {
+    return ret;
+  }
   ssd1306_write_cmd_byte(dev, 0x40); //--set start line address  Set Mapping RAM
                                      //Display Start Line (0x00~0x3F)
   ssd1306_write_cmd_byte(dev, 0x81); //--set contrast control register
@@ -338,16 +341,25 @@ esp_err_t ssd1306_init(ssd1306_handle_t dev) {
   ssd1306_write_cmd(dev, cmd2, sizeof(cmd2)); //--set row address to zero
 
   ret = ssd1306_write_cmd_byte(dev, 0xAF); //--turn on oled panel
+  if (ret != ESP_OK) {
+    return ret;
+  }
 
   ssd1306_clear_screen(dev, 0x00);
-  return ret;
+  return ESP_OK;
 }
 
 ssd1306_handle_t ssd1306_create(i2c_port_t bus, uint16_t dev_addr) {
   ssd1306_dev_t *dev = (ssd1306_dev_t *)calloc(1, sizeof(ssd1306_dev_t));
+  if (dev == NULL) {
+    return NULL;
+  }
   dev->bus = bus;
   dev->dev_addr = dev_addr << 1;
-  ssd1306_init((ssd1306_handle_t)dev);
+  if (ssd1306_init((ssd1306_handle_t)dev) != ESP_OK) {
+    free(dev);
+    return NULL;
+  }
   return (ssd1306_handle_t)dev;
 }
 

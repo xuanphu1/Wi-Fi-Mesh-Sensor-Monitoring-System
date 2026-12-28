@@ -795,6 +795,19 @@ function Gateway() {
                 </Typography>
                 <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.5, ...monoSx }}>
                   Internal Temp: {g?.chipTempInternalSupported ? fmtNumber(g?.chipTempC, 1, " °C") : "N/A"}
+                  {" · "}
+                  SD:{" "}
+                  <span
+                    style={{
+                      color:
+                        g?.sdUsedPct != null && Number(g.sdUsedPct) >= 80
+                          ? TOKENS.error
+                          : TOKENS.textSecondary,
+                      fontWeight: g?.sdUsedPct != null && Number(g.sdUsedPct) >= 80 ? 700 : 400,
+                    }}
+                  >
+                    {g?.sdReady ? `${Math.round(Number(g.sdUsedPct ?? 0))}%` : "0%"}
+                  </span>
                 </Typography>
               </Box>
             </Grid>

@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "mesh_highrate.h"
+#include "mesh_pairing.h"
 #include "mesh_telemetry.h"
 #include "sdkconfig.h"
 #include <arpa/inet.h>
@@ -428,6 +429,10 @@ static void emit_upstream_control_frame(mesh_tcp_transport_t *transport,
   }
 }
 
+static void pairing_upstream_emit_cb(const char *json, size_t len, void *ctx) {
+  emit_upstream_control_frame((mesh_tcp_transport_t *)ctx, json, len);
+}
+
 void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport) {
   if (transport == NULL || !transport->running) {
     return;
@@ -493,6 +498,55 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
     }
   }
 
+  if (is_power) {
+    cJSON *cmd_pre = cJSON_GetObjectItem(root, "command");
+    const char *pre_cmd = (cmd_pre != NULL && cJSON_IsString(cmd_pre))
+                              ? cmd_pre->valuestring
+                              : "";
+    if (strcmp(pre_cmd, "mesh_pair_open") == 0 ||
+        strcmp(pre_cmd, "mesh_pair_close") == 0 ||
+        strcmp(pre_cmd, "mesh_pair_status") == 0 ||
+        strcmp(pre_cmd, "mesh_pair_bind") == 0) {
+      if (transport != NULL && transport->active_role == MESH_ROLE_ROOT) {
+        cJSON *data_obj = cJSON_GetObjectItem(root, "data");
+        if (strcmp(pre_cmd, "mesh_pair_open") == 0) {
+          uint32_t dur = 60U;
+          if (data_obj != NULL && cJSON_IsObject(data_obj)) {
+            cJSON *d = cJSON_GetObjectItem(data_obj, "duration_s");
+            if (d != NULL && cJSON_IsNumber(d) && d->valueint > 0) {
+              dur = (uint32_t)d->valueint;
+            }
+          }
+          mesh_pairing_open_window(dur);
+        } else if (strcmp(pre_cmd, "mesh_pair_close") == 0) {
+          mesh_pairing_close_window();
+        } else if (strcmp(pre_cmd, "mesh_pair_status") == 0) {
+          mesh_pairing_emit_status_now();
+        } else if (strcmp(pre_cmd, "mesh_pair_bind") == 0) {
+          const char *node_mac = NULL;
+          if (data_obj != NULL && cJSON_IsObject(data_obj)) {
+            cJSON *m = cJSON_GetObjectItem(data_obj, "node_mac");
+            if (m == NULL) m = cJSON_GetObjectItem(data_obj, "mac");
+            if (m != NULL && cJSON_IsString(m)) {
+              node_mac = m->valuestring;
+            }
+          }
+          if (node_mac == NULL) {
+            cJSON *m = cJSON_GetObjectItem(root, "node_mac");
+            if (m != NULL && cJSON_IsString(m)) {
+              node_mac = m->valuestring;
+            }
+          }
+          if (node_mac != NULL) {
+            (void)mesh_pairing_send_bind_offer_to_mac(node_mac);
+          }
+        }
+      }
+      cJSON_Delete(root);
+      return true;
+    }
+  }
+
   cJSON *target_item = cJSON_GetObjectItem(root, "targetMac");
   if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "target");
   if (target_item == NULL) target_item = cJSON_GetObjectItem(root, "mac");
@@ -537,6 +591,21 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
                                              : (pps_item->valueint != 0);
         (void)TimeManager_SetPpsEnabled(en_pps);
       }
+    } else if (strcmp(cmd, "mesh_pair_unbind") == 0) {
+      if (transport != NULL && transport->active_role != MESH_ROLE_ROOT) {
+        char resp[128];
+        int resp_len = snprintf(
+            resp, sizeof(resp),
+            "{\"type\":\"mesh_pair_unbound\",\"mac\":\"%s\"}", self_mac);
+        if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
+          emit_upstream_control_frame(transport, resp, (size_t)resp_len);
+        }
+        ESP_LOGW(TAG, "Remote UNBIND received on %s -> clearing NVS binding & rebooting",
+                 self_mac);
+        mesh_pairing_unbind_and_reboot(400);
+      }
+      cJSON_Delete(root);
+      return true;
     }
 
     bool state_5v = PowerManager_GetState(POWER_CHANNEL_5V);
@@ -666,7 +735,7 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
       bool has_more = false;
       int total = 0;
       esp_err_t lerr = StorageManager_ListFilesJson(
-          s_sd_work, sizeof(s_sd_work), page, 6, &has_more, &total);
+          s_sd_work, sizeof(s_sd_work), page, 5, &has_more, &total);
       sd_storage_status_t st;
       StorageManager_GetStatus(&st);
       int n = snprintf(
@@ -695,18 +764,18 @@ bool mesh_tcp_transport_handle_control_cmd(mesh_tcp_transport_t *transport,
       }
       sd_storage_status_t st;
       StorageManager_GetStatus(&st);
-      char resp[384];
+      char resp[512];
       int n = snprintf(
           resp, sizeof(resp),
           "{\"type\":\"sd_resp\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"%s\","
           "\"action\":\"%s\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
           "\"total_kb\":%" PRIu32 ",\"free_kb\":%" PRIu32 ",\"used_pct\":%u,"
           "\"boot_cnt\":%" PRIu32 ",\"outage_count\":%" PRIu32 ",\"replayed_frames\":%" PRIu32
-          ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\",\"deleted\":%" PRIu32 "}",
+          ",\"ram_drops\":%" PRIu32 ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\",\"deleted\":%" PRIu32 "}",
           self_mac, req_id, action, (op_err == ESP_OK) ? "true" : "false",
           StorageManager_StateToStr(st.state), st.mounted ? "true" : "false",
           st.total_kb, st.free_kb, (unsigned)st.used_pct,
-          st.boot_cnt, st.outage_count, st.replayed_frames,
+          st.boot_cnt, st.outage_count, st.replayed_frames, st.ram_overflow_drops,
           st.cur_dir, st.cur_file, deleted);
       if (n > 0 && (size_t)n < sizeof(resp)) {
         emit_upstream_control_frame(transport, resp, (size_t)n);
@@ -1467,26 +1536,34 @@ static void run_node(mesh_tcp_transport_t *transport) {
       }
     }
 
-    /* Proactive SD state sync upstream whenever hardware button or storage changes state */
+    /* Proactive SD state sync upstream on connect, state change, or every 5 min while mounted */
     sd_storage_status_t sd_st;
     StorageManager_GetStatus(&sd_st);
-    if (transport->has_sd_state && (uint8_t)sd_st.state != transport->last_sd_state) {
+    static int64_t s_last_sd_sync_us = 0;
+    int64_t now_sd_us = esp_timer_get_time();
+    bool periodic_sd_sync =
+        (!transport->has_sd_state) ||
+        ((uint8_t)sd_st.state != transport->last_sd_state) ||
+        (sd_st.mounted && (now_sd_us - s_last_sd_sync_us) >= (300LL * 1000000LL));
+    if (periodic_sd_sync) {
       char self_mac[18] = {0};
       get_self_sta_mac_str(self_mac);
-      char sd_sync[384];
+      char sd_sync[512];
       int sn = snprintf(
           sd_sync, sizeof(sd_sync),
           "{\"type\":\"sd_resp\",\"scope\":\"node\",\"mac\":\"%s\",\"req_id\":\"\","
           "\"action\":\"sync\",\"ok\":true,\"state\":\"%s\",\"mounted\":%s,"
           "\"total_kb\":%" PRIu32 ",\"free_kb\":%" PRIu32 ",\"used_pct\":%u,"
           "\"boot_cnt\":%" PRIu32 ",\"outage_count\":%" PRIu32 ",\"replayed_frames\":%" PRIu32
-          ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\"}\n",
+          ",\"ram_drops\":%" PRIu32 ",\"cur_dir\":\"%s\",\"cur_file\":\"%s\"}\n",
           self_mac, StorageManager_StateToStr(sd_st.state),
           sd_st.mounted ? "true" : "false", sd_st.total_kb, sd_st.free_kb,
           (unsigned)sd_st.used_pct, sd_st.boot_cnt, sd_st.outage_count,
-          sd_st.replayed_frames, sd_st.cur_dir, sd_st.cur_file);
+          sd_st.replayed_frames, sd_st.ram_overflow_drops, sd_st.cur_dir,
+          sd_st.cur_file);
       if (sn > 0 && (size_t)sn < sizeof(sd_sync)) {
         (void)send_all(transport->node_socket, (const uint8_t *)sd_sync, (size_t)sn);
+        s_last_sd_sync_us = now_sd_us;
       }
     }
     transport->last_sd_state = (uint8_t)sd_st.state;
@@ -1947,6 +2024,7 @@ static void transport_task(void *parameter) {
 
     bool link_up = esp_mesh_lite_get_level() > 0;
     transport->data->meshIo.link_up = link_up;
+    mesh_pairing_poll();
     if (transport->active_role == MESH_ROLE_ROOT) {
       run_root(transport);
     } else {
@@ -2007,6 +2085,7 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
   }
 
   transport->running = true;
+  mesh_pairing_set_upstream_emitter(pairing_upstream_emit_cb, transport);
   if (mesh_highrate_init(highrate_wake_transport_cb,
                          highrate_wake_transport_isr_cb, transport) == ESP_OK) {
     if (initial_role == MESH_ROLE_NODE) {
@@ -2083,6 +2162,7 @@ esp_err_t mesh_tcp_transport_stop(mesh_tcp_transport_t *transport,
       return ESP_ERR_TIMEOUT;
     }
   }
+  mesh_pairing_set_upstream_emitter(NULL, NULL);
   mesh_highrate_deinit();
   if (transport->broadcast_queue != NULL) {
     vQueueDelete(transport->broadcast_queue);

@@ -1,4 +1,5 @@
 #include "mesh_network.h"
+#include "mesh_pairing.h"
 
 #include "esp_bridge.h"
 #include "esp_event.h"
@@ -46,28 +47,29 @@ static void configure_wifi(void) {
   }
 }
 
-static void configure_softap_identity(void) {
-  char ssid[33] = {0};
-  char password[64] = {0};
-  size_t ssid_size = sizeof(ssid);
-  size_t password_size = sizeof(password);
+static void apply_pairing_net_cfg(mesh_role_t role) {
+  mesh_pair_net_cfg_t pcfg;
+  mesh_pairing_get_active_net_cfg(role, &pcfg);
 
-  if (esp_mesh_lite_get_softap_ssid_from_nvs(ssid, &ssid_size) != ESP_OK) {
-    uint8_t mac[6] = {0};
-    esp_wifi_get_mac(WIFI_IF_AP, mac);
-#ifdef CONFIG_BRIDGE_SOFTAP_SSID_END_WITH_THE_MAC
-    snprintf(ssid, sizeof(ssid), "%.25s_%02x%02x%02x",
-             CONFIG_BRIDGE_SOFTAP_SSID, mac[3], mac[4], mac[5]);
-#else
-    snprintf(ssid, sizeof(ssid), "%.32s", CONFIG_BRIDGE_SOFTAP_SSID);
-#endif
-  }
+  wifi_config_t access_point = {0};
+  strlcpy((char *)access_point.ap.ssid, pcfg.ssid, sizeof(access_point.ap.ssid));
+  strlcpy((char *)access_point.ap.password, pcfg.password,
+          sizeof(access_point.ap.password));
+  access_point.ap.channel = pcfg.channel;
+  access_point.ap.pmf_cfg.capable = false;
+  access_point.ap.pmf_cfg.required = false;
+  (void)esp_bridge_wifi_set_config(WIFI_IF_AP, &access_point);
 
-  if (esp_mesh_lite_get_softap_psw_from_nvs(password, &password_size) !=
-      ESP_OK) {
-    strlcpy(password, CONFIG_BRIDGE_SOFTAP_PASSWORD, sizeof(password));
-  }
-  esp_mesh_lite_set_softap_info(ssid, password);
+  esp_mesh_lite_set_mesh_id(pcfg.mesh_id, true);
+  (void)esp_mesh_lite_set_softap_info(pcfg.ssid, pcfg.password);
+  /* Isolation is enforced by unique per-Root mesh_id + unique SSID + random 16-char WPA2-PSK
+   * password (delivered only via AES-128+HMAC BIND_OFFER). Keep allow_others_to_join(true)
+   * because libesp_mesh_lite_core v2.x argot-check timer deauths valid stations every 8s. */
+  (void)esp_mesh_lite_allow_others_to_join(true);
+
+  ESP_LOGI(TAG, "Applied Mesh isolation (%s): SSID=%s, mesh_id=%u, ch=%u, bound=%d",
+           role == MESH_ROLE_ROOT ? "ROOT" : "NODE", pcfg.ssid,
+           (unsigned)pcfg.mesh_id, (unsigned)pcfg.channel, (int)pcfg.is_bound);
 }
 
 static esp_err_t start_wifi(void) {
@@ -116,17 +118,22 @@ static void log_system_info(TimerHandle_t timer) {
   wifi_ap_record_t parent = {0};
   wifi_sta_list_t children = {0};
 
+  wifi_mode_t cur_mode = WIFI_MODE_NULL;
+  (void)esp_wifi_get_mode(&cur_mode);
   esp_wifi_get_channel(&channel, &secondary);
   esp_wifi_get_mac(WIFI_IF_STA, station_mac);
   if (esp_mesh_lite_get_level() > 1) {
     esp_wifi_sta_get_ap_info(&parent);
   }
-  esp_wifi_ap_get_sta_list(&children);
+  if (cur_mode == WIFI_MODE_AP || cur_mode == WIFI_MODE_APSTA) {
+    esp_wifi_ap_get_sta_list(&children);
+  }
 
   ESP_LOGI(TAG,
-           "ch=%u level=%d self=" MACSTR " parent=" MACSTR
+           "ch=%u level=%d bound=%d self=" MACSTR " parent=" MACSTR
            " rssi=%d children=%u heap=%" PRIu32,
-           (unsigned)channel, esp_mesh_lite_get_level(), MAC2STR(station_mac),
+           (unsigned)channel, esp_mesh_lite_get_level(),
+           (int)mesh_pairing_is_node_bound(), MAC2STR(station_mac),
            MAC2STR(parent.bssid), parent.rssi, (unsigned)children.num,
            esp_get_free_heap_size());
 }
@@ -138,6 +145,8 @@ esp_err_t mesh_network_set_role(mesh_role_t role) {
   }
 
   if (role == MESH_ROLE_ROOT) {
+    (void)esp_wifi_set_mode(WIFI_MODE_APSTA);
+    apply_pairing_net_cfg(MESH_ROLE_ROOT);
     result = esp_mesh_lite_set_allowed_level(1);
     esp_mesh_lite_set_wifi_reconnect_interval(4000000, 0, 4000000);
     esp_err_t disconnect_result = esp_wifi_disconnect();
@@ -147,15 +156,36 @@ esp_err_t mesh_network_set_role(mesh_role_t role) {
       ESP_LOGW(TAG, "Detach old parent failed: %s",
                esp_err_to_name(disconnect_result));
     }
+    if (!s_started_once) {
+      esp_mesh_lite_start();
+      s_started_once = true;
+    }
   } else {
-    esp_mesh_lite_set_allowed_level(0);
-    result = esp_mesh_lite_set_disallowed_level(1);
-    esp_mesh_lite_set_wifi_reconnect_interval(3, 2, 5);
-    esp_wifi_disconnect();
-    if (result == ESP_OK && s_started_once) {
-      esp_mesh_lite_connect();
+    if (!mesh_pairing_is_node_bound()) {
+      /* UNBOUND Node: stay in quiet STA-only ESP-NOW discovery mode!
+       * Do NOT start Mesh-Lite reconnect/scan loop so Wi-Fi never spams
+       * "Haven't to connect to a suitable AP now!" and channel switching works cleanly. */
+      esp_mesh_lite_set_wifi_reconnect_interval(4000000, 0, 4000000);
+      (void)esp_wifi_scan_stop();
+      (void)esp_wifi_disconnect();
+      (void)esp_wifi_set_mode(WIFI_MODE_STA);
+      (void)esp_wifi_set_channel(CONFIG_MESH_CHANNEL, WIFI_SECOND_CHAN_NONE);
+      ESP_LOGI(TAG, "Node UNBOUND: silent STA discovery mode (ch=%u, ESP-NOW ready)",
+               (unsigned)CONFIG_MESH_CHANNEL);
+      result = ESP_OK;
+    } else {
+      (void)esp_wifi_set_mode(WIFI_MODE_APSTA);
+      apply_pairing_net_cfg(MESH_ROLE_NODE);
+      esp_mesh_lite_set_allowed_level(0);
+      result = esp_mesh_lite_set_disallowed_level(1);
+      esp_mesh_lite_set_wifi_reconnect_interval(3, 2, 5);
+      esp_wifi_disconnect();
+      if (result == ESP_OK && s_started_once) {
+        esp_mesh_lite_connect();
+      }
     }
   }
+  mesh_pairing_set_role(role);
   return result;
 }
 
@@ -173,23 +203,29 @@ esp_err_t mesh_network_start(mesh_role_t role) {
   configure_wifi();
 
   if (!s_initialized) {
+    mesh_pair_net_cfg_t pcfg;
+    mesh_pairing_get_active_net_cfg(role, &pcfg);
+
     esp_mesh_lite_config_t config = ESP_MESH_LITE_DEFAULT_INIT();
+    config.mesh_id = pcfg.mesh_id;
+    config.softap_ssid = pcfg.ssid;
+    config.softap_password = pcfg.password;
     config.join_mesh_ignore_router_status = true;
     config.join_mesh_without_configured_wifi = true;
     esp_mesh_lite_init(&config);
     s_initialized = true;
   }
 
-  configure_softap_identity();
   result = mesh_network_set_role(role);
   if (result != ESP_OK) {
     return result;
   }
 
-  if (!s_started_once) {
+  if (!s_started_once && (role == MESH_ROLE_ROOT || mesh_pairing_is_node_bound())) {
     esp_mesh_lite_start();
     s_started_once = true;
   }
+  (void)mesh_pairing_start_runtime(role);
   disable_pmf();
   (void)esp_wifi_set_ps(WIFI_PS_NONE);
 
@@ -204,6 +240,7 @@ esp_err_t mesh_network_start(mesh_role_t role) {
 }
 
 void mesh_network_stop_runtime(void) {
+  mesh_pairing_stop_runtime();
   if (s_info_timer != NULL) {
     xTimerStop(s_info_timer, 0);
     xTimerDelete(s_info_timer, 0);

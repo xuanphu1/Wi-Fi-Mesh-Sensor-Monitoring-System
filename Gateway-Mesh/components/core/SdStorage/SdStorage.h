@@ -18,11 +18,11 @@ typedef enum {
 } gw_sd_record_status_t;
 
 typedef enum {
-  GW_SD_STATE_MOUNTED = 0,
-  GW_SD_STATE_LOW = 1,
-  GW_SD_STATE_FULL = 2,
-  GW_SD_STATE_EJECTED = 3,
-  GW_SD_STATE_ERROR = 4,
+  GW_SD_STATE_MOUNTED = 0, /**< Mounted and logging normally (used < 80%) */
+  GW_SD_STATE_LOW = 1,     /**< Mounted, used >= 80% (ring-buffer active, red alert) */
+  GW_SD_STATE_FULL = 2,    /**< Mounted, free < 2% after pruning -> logging paused */
+  GW_SD_STATE_EJECTED = 3, /**< Safely unmounted by user */
+  GW_SD_STATE_ERROR = 4,   /**< Missing card or mount/IO error */
 } gw_sd_state_t;
 
 typedef bool (*gw_sd_replay_send_fn)(const uint8_t *frame, size_t len, void *context);
@@ -41,14 +41,15 @@ typedef struct {
   uint32_t boot_cnt;
   uint32_t outage_count;
   uint32_t replayed_frames;
-  char cur_dir[24];
-  char cur_file[24];
+  uint32_t ram_overflow_drops;
+  char cur_dir[32];
+  char cur_file[48];
 } gw_sd_status_t;
 
-/** Start Gateway continuous SD logging (stop-on-full <2%, warn <10%, 50MB split, SESSION.JSONL). */
+/** Start Gateway continuous SD logging (ring@80%, 10MB split, 1KB/2s fsync, /data + /log + /outbox/pending.idx). */
 void sd_storage_start(dm_ws_t *ws_state, gw_sd_replay_send_fn replay_fn, void *replay_ctx);
 
-/** Optional callback invoked on outage recovery (in addition to SESSION.JSONL). */
+/** Optional callback invoked on outage recovery (in addition to /log/<day>.jsonl). */
 void sd_storage_set_outage_cb(gw_sd_outage_cb_t cb, void *context);
 
 /** Non-blocking cached snapshot of SD card health & replay state. */
@@ -69,10 +70,10 @@ esp_err_t sd_storage_safe_eject(void);
 /** Remount SD card after safe eject or insertion without rebooting. */
 esp_err_t sd_storage_remount(void);
 
-/** Clear all recorded data folders (YYYYMMDD, BOOT*) and replay.pos while keeping FAT32. */
+/** Clear all recorded data (/data, /log, /outbox, and legacy folders) while keeping FAT32. */
 esp_err_t sd_storage_reset_card(uint32_t *deleted_files_out);
 
-/** List files under /sdcard/<day|boot>/<hh>/ into compact JSON array. */
+/** List files under /sdcard/data/, /sdcard/log/ (and legacy folders) into compact JSON array. */
 esp_err_t sd_storage_list_files_json(char *out_buf, size_t out_sz,
                                      int page, int page_size,
                                      bool *has_more_out, int *total_out);

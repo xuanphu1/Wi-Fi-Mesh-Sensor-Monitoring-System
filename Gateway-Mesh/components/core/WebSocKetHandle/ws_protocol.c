@@ -330,7 +330,7 @@ void ws_handle_sd_command(cJSON *root, const char *raw_json) {
     bool has_more = false;
     int total = 0;
     esp_err_t lerr = sd_storage_list_files_json(
-        s_gw_files, sizeof(s_gw_files), page, 24, &has_more, &total);
+        s_gw_files, sizeof(s_gw_files), page, 20, &has_more, &total);
     gw_sd_status_t st = {0};
     sd_storage_get_status(&st);
     int n = snprintf(
@@ -364,20 +364,20 @@ void ws_handle_sd_command(cJSON *root, const char *raw_json) {
 
   gw_sd_status_t st = {0};
   sd_storage_get_status(&st);
-  static char s_gw_resp[512];
+  static char s_gw_resp[640];
   int n = snprintf(
       s_gw_resp, sizeof(s_gw_resp),
       "{\"type\":\"sd_resp\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
       "\"req_id\":\"%s\",\"action\":\"%s\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
       "\"total_kb\":%lu,\"free_kb\":%lu,\"used_pct\":%u,\"boot_cnt\":%lu,"
-      "\"outage_count\":%lu,\"replayed_frames\":%lu,\"cur_dir\":\"%s\",\"cur_file\":\"%s\","
-      "\"deleted\":%lu}",
+      "\"outage_count\":%lu,\"replayed_frames\":%lu,\"ram_drops\":%lu,"
+      "\"cur_dir\":\"%s\",\"cur_file\":\"%s\",\"deleted\":%lu}",
       gw_id_buf, mac_buf, req_id, action, (op_err == ESP_OK) ? "true" : "false",
       sd_storage_state_to_str(st.state), st.mounted ? "true" : "false",
       (unsigned long)st.total_kb, (unsigned long)st.free_kb, (unsigned)st.used_pct,
       (unsigned long)st.boot_cnt, (unsigned long)st.outage_count,
-      (unsigned long)st.replayed_frames, st.cur_dir, st.cur_file,
-      (unsigned long)deleted);
+      (unsigned long)st.replayed_frames, (unsigned long)st.ram_overflow_drops,
+      st.cur_dir, st.cur_file, (unsigned long)deleted);
   if (n > 0 && (size_t)n < sizeof(s_gw_resp)) {
     ws_send_text_locked(s_gw_resp, (size_t)n, pdMS_TO_TICKS(5000));
   }

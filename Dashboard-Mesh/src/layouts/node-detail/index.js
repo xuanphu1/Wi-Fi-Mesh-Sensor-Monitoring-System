@@ -95,6 +95,7 @@ function NodeDetail() {
     nodePowerStates,
     nodeActuatorStates,
     nodeFreqStates = {},
+    nodeSdStates = {},
     sensorCatalog = [],
   } = useMeshRealtime();
 
@@ -590,6 +591,38 @@ function NodeDetail() {
     });
   };
 
+  const executeUnbindNode = () => {
+    if (!nodeKey || !sendMessage) return;
+    const payload = {
+      type: "node_power_cmd",
+      command: "mesh_pair_unbind",
+      targetMac: nodeKey,
+      gw_id: node?.gw_id || "gw-default",
+      timestamp: Math.floor(Date.now() / 1000),
+    };
+    sendMessage(payload);
+    setLastActionStatus({
+      time: new Date().toLocaleTimeString([], { hour12: false }),
+      text: tr(
+        `Unbind command sent to ${nodeKey}. Node will erase NVS binding & reboot to UNBOUND scan mode.`,
+        `Đã gửi lệnh gỡ khóa tới ${nodeKey}. Node sẽ xóa cấu hình NVS và khởi động lại ở chế độ chờ ghép đôi.`
+      ),
+      payload,
+    });
+  };
+
+  const requestUnbindNode = () => {
+    setPendingConfirm({
+      title: tr("Unbind Node from Gateway", "Gỡ khóa Node khỏi Gateway"),
+      body: tr(
+        `Unbind ${nodeKey} from Gateway "${node?.gw_id || "gw-default"}"? The node will erase its saved Mesh credentials, reboot into UNBOUND discovery mode, and wait to be claimed by a Gateway.`,
+        `Gỡ khóa Node ${nodeKey} khỏi Gateway "${node?.gw_id || "gw-default"}"? Node sẽ xóa thông tin mạng Mesh trong NVS, khởi động lại sang chế độ chưa gán (UNBOUND) để chuyển sang Gateway khác.`
+      ),
+      danger: true,
+      onConfirm: executeUnbindNode,
+    });
+  };
+
   const sensorRows = useMemo(() => {
     if (!node || !Array.isArray(node.ports)) return [];
     const rows = [];
@@ -625,8 +658,25 @@ function NodeDetail() {
     });
   }, [sensorRows]);
 
+  const nodeSdInfo = useMemo(() => {
+    const k = String(node?.mac || node?.ip || node?.id || decodedNodeId || "").trim().toUpperCase();
+    return (k && nodeSdStates?.[k]) || null;
+  }, [node, decodedNodeId, nodeSdStates]);
+
   const infoRows = useMemo(() => {
     if (!node) return [];
+    const sdPct = nodeSdInfo?.used_pct != null ? Number(nodeSdInfo.used_pct) : null;
+    const sdAtCap80 =
+      (sdPct != null && sdPct >= 80) ||
+      nodeSdInfo?.state === "low" ||
+      nodeSdInfo?.state === "full";
+    const sdText = nodeSdInfo
+      ? nodeSdInfo.mounted
+        ? `${sdPct ?? 0}% (${(Math.max(0, (nodeSdInfo.total_kb || 0) - (nodeSdInfo.free_kb || 0)) / 1024).toFixed(1)} / ${((nodeSdInfo.total_kb || 0) / 1024).toFixed(1)} MB)`
+        : nodeSdInfo.state === "ejected"
+          ? tr("Ejected", "Đã tháo an toàn")
+          : tr("No Card", "Không có thẻ")
+      : "—";
     return [
       { label: tr("Name", "Tên Node"), value: node.name || "Mesh Node" },
       { label: "Node IP / MAC", value: node.ip || node.id || "—", mono: true },
@@ -639,6 +689,12 @@ function NodeDetail() {
       { label: tr("Reconnects", "Số lần kết nối lại"), value: `${node.reconnectCount || 0}`, mono: true },
       { label: tr("Sensor Ports", "Số cổng cảm biến"), value: String(node.portCount ?? 0), mono: true },
       {
+        label: tr("SD Storage", "Bộ nhớ thẻ SD"),
+        value: sdText,
+        mono: true,
+        danger: sdAtCap80,
+      },
+      {
         label: tr("Runtime Errors", "Lỗi Runtime"),
         badge:
           Array.isArray(node.runtimeErrors) && node.runtimeErrors.length > 0
@@ -649,7 +705,7 @@ function NodeDetail() {
       { label: tr("Latency", "Độ trễ"), value: formatLatency(node.latencyMs), mono: true },
       { label: tr("Last Seen", "Gần nhất"), value: node.lastSeenIso ? new Date(node.lastSeenIso).toLocaleString() : "—", mono: true },
     ];
-  }, [node, tr]);
+  }, [node, nodeSdInfo, tr]);
 
   const runtimeErrorDetails = useMemo(() => {
     const codes = Array.isArray(node?.runtimeErrors) ? node.runtimeErrors : [];
@@ -718,8 +774,8 @@ function NodeDetail() {
                         <Typography
                           sx={{
                             fontSize: "0.8125rem",
-                            fontWeight: 500,
-                            color: TOKENS.textPrimary,
+                            fontWeight: row.danger ? 700 : 500,
+                            color: row.danger ? TOKENS.error : TOKENS.textPrimary,
                             textAlign: "right",
                             wordBreak: "break-word",
                             ...(row.mono ? monoSx : {}),
@@ -733,6 +789,19 @@ function NodeDetail() {
                   </Box>
                 ))}
               </Box>
+              {node.meshLevel !== 0 && node.meshLevel !== 1 && (
+                <Box sx={{ mt: 2, pt: 1.5, borderTop: `1px solid ${TOKENS.borderSubtle}` }}>
+                  <Button
+                    fullWidth
+                    size="small"
+                    disabled={!wsConnected}
+                    onClick={requestUnbindNode}
+                    sx={dangerBtnSx}
+                  >
+                    {tr("Unbind from Gateway", "Gỡ khóa khỏi Gateway (Unbind)")}
+                  </Button>
+                </Box>
+              )}
             </Box>
           </Grid>
 
@@ -1478,6 +1547,7 @@ function NodeDetail() {
                   gwId={node?.gw_id || ""}
                   targetMac={nodeKey}
                   deviceLabel={node?.nodeName || ""}
+                  initialStatus={nodeSdInfo}
                   online={Boolean(node?.online)}
                   title={tr(`Node SD Card (${nodeKey})`, `Quản lý thẻ nhớ SD Node (${nodeKey})`)}
                 />

@@ -7,6 +7,7 @@ import IconButton from "@mui/material/IconButton";
 import Badge from "@mui/material/Badge";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
+import Snackbar from "@mui/material/Snackbar";
 import FormControl from "@mui/material/FormControl";
 import Select from "@mui/material/Select";
 import Box from "@mui/material/Box";
@@ -43,7 +44,10 @@ function DashboardNavbar({ isMini }) {
     alerts = [],
     unreadAlertCount = 0,
     markAllAlertsRead,
+    latestSdCapNotification,
+    dismissSdCapNotification,
   } = useMeshRealtime() || {};
+  const { tr } = useLanguage();
 
   const activeAlerts = Array.isArray(alerts) ? alerts.slice(0, 6) : [];
   const alertCount = Array.isArray(alerts) ? alerts.length : 0;
@@ -288,6 +292,10 @@ function DashboardNavbar({ isMini }) {
                     key={al.id || `${al.mac || al.nodeId || "al"}-${idx}`}
                     onClick={() => {
                       handleCloseAlerts();
+                      if (al.scope === "gateway") {
+                        history.push("/gateway");
+                        return;
+                      }
                       const targetId = al.nodeId || al.node_id || al.mac;
                       if (targetId) {
                         history.push(`/nodes/${encodeURIComponent(targetId)}`);
@@ -353,6 +361,66 @@ function DashboardNavbar({ isMini }) {
           </Box>
         )}
       </Toolbar>
+      <Snackbar
+        open={Boolean(latestSdCapNotification)}
+        autoHideDuration={15000}
+        onClose={dismissSdCapNotification}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
+        sx={{ mt: 7 }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            px: 2,
+            py: 1.25,
+            borderRadius: "10px",
+            backgroundColor: TOKENS.bgElevated,
+            border: `1px solid ${TOKENS.errorBorder}`,
+            boxShadow: "0 10px 28px rgba(0, 0, 0, 0.45)",
+            maxWidth: 460,
+          }}
+        >
+          <IoWarningOutline size={20} color={TOKENS.error} style={{ flexShrink: 0 }} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 700, color: TOKENS.error }}>
+              {latestSdCapNotification?.scope === "gateway"
+                ? tr(
+                    `Gateway SD Memory ≥ 80% (${latestSdCapNotification?.used_pct ?? 80}%)`,
+                    `Bộ nhớ SD Gateway đạt ${latestSdCapNotification?.used_pct ?? 80}% (≥80%)`
+                  )
+                : tr(
+                    `Node ${latestSdCapNotification?.mac || ""} SD Memory ≥ 80% (${latestSdCapNotification?.used_pct ?? 80}%)`,
+                    `Bộ nhớ SD Node ${latestSdCapNotification?.mac || ""} đạt ${latestSdCapNotification?.used_pct ?? 80}% (≥80%)`
+                  )}
+            </Typography>
+            <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25 }}>
+              {tr(
+                "Ring-buffer overwriting oldest files. Reminder repeats every 6 hours until freed.",
+                "Đang xoay vòng ghi đè dữ liệu cũ. Thông báo nhắc lại mỗi 6 tiếng cho đến khi tải/reset thẻ."
+              )}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            onClick={() => {
+              const notif = latestSdCapNotification;
+              dismissSdCapNotification();
+              if (notif?.scope === "gateway") {
+                history.push("/gateway");
+              } else if (notif?.mac) {
+                history.push(`/nodes/${encodeURIComponent(notif.mac)}`);
+              } else {
+                history.push("/alerts");
+              }
+            }}
+            sx={{ color: TOKENS.error, fontWeight: 700, fontSize: "0.75rem", minWidth: "auto", px: 1 }}
+          >
+            {tr("Open", "Xem")}
+          </Button>
+        </Box>
+      </Snackbar>
     </AppBar>
   );
 }

@@ -5,6 +5,7 @@
 #include "freertos/queue.h"
 #include "mesh_highrate.h"
 #include "mesh_network.h"
+#include "mesh_pairing.h"
 #include "mesh_tcp_transport.h"
 #include "mesh_telemetry.h"
 #include "sdkconfig.h"
@@ -119,6 +120,9 @@ esp_err_t MeshManager_StartMesh(DataManager_t *data, mesh_role_t initial_role) {
   data->meshIo.role = initial_role;
   data->meshIo.link_up = false;
   data->objectInfo.meshInfo.ipRoot = CONFIG_MESH_ROOT_FALLBACK_IP;
+
+  /* Load/generate per-Root unique Mesh credentials & Node binding from NVS */
+  (void)mesh_pairing_init(data);
 
   s_manager.gateway_queue =
       xQueueCreate(MESH_GATEWAY_QUEUE_DEPTH, sizeof(mesh_gateway_frame_t));
@@ -502,6 +506,28 @@ bool MeshManager_GetRootStressNode(size_t active_index,
 
 void MeshManager_ResetRootStressStats(void) {
   mesh_tcp_transport_reset_root_stress();
+}
+
+bool MeshManager_IsNodeBound(void) {
+  return mesh_pairing_is_node_bound();
+}
+
+void MeshManager_GetBoundSsid(char *out_buf, size_t cap) {
+  mesh_pairing_get_bound_ssid(out_buf, cap);
+}
+
+esp_err_t MeshManager_ScanGateways(mesh_scanned_gw_t *out_list,
+                                   size_t max_count,
+                                   size_t *out_count) {
+  return mesh_pairing_scan_gateways(out_list, max_count, out_count);
+}
+
+esp_err_t MeshManager_RequestJoinGateway(const mesh_scanned_gw_t *gw) {
+  return mesh_pairing_request_join_gateway(gw);
+}
+
+void MeshManager_UnbindAndReboot(uint32_t delay_ms) {
+  mesh_pairing_unbind_and_reboot(delay_ms);
 }
 
 int mesh_manager_get_throughput(void) { return 167; }

@@ -318,7 +318,75 @@ const SENSOR_VALUE_FIELD_NAMES = {};
 const sensorCatalogMap = new Map();
 const pendingSchemaQueries = new Map();
 const nodeFreqStates = new Map();
+const nodeSdStates = new Map();
+const gatewayPairStates = new Map();
+const sdCapAlertState = new Map();
+const SD_CAP_ALERT_THRESHOLD_PCT = 80;
+const SD_CAP_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const SCHEMA_QUERY_COOLDOWN_MS = 15000;
+
+function evaluateSdCapacityAlert({
+  scope,
+  gwId = "",
+  mac = "",
+  usedPct = null,
+  state = "",
+  totalKb = null,
+  freeKb = null,
+  sourceWs = null,
+}) {
+  const normScope = scope === "node" ? "node" : "gateway";
+  const normMac = String(mac || "").trim().toUpperCase();
+  const normGwId = String(gwId || "gw-default").trim() || "gw-default";
+  const key = normScope === "node" ? `node:${normMac}` : `gateway:${normGwId}`;
+  if (normScope === "node" && !normMac) return;
+
+  const stLower = String(state || "").toLowerCase();
+  const pctNum = usedPct != null && Number.isFinite(Number(usedPct)) ? Number(usedPct) : null;
+  const isAtCap =
+    (pctNum != null && pctNum >= SD_CAP_ALERT_THRESHOLD_PCT) ||
+    stLower === "low" ||
+    stLower === "full";
+
+  const nowMs = Date.now();
+  if (isAtCap) {
+    const prev = sdCapAlertState.get(key);
+    const shouldNotify = !prev || nowMs - prev.lastNotifiedMs >= SD_CAP_ALERT_INTERVAL_MS;
+    const entry = {
+      key,
+      scope: normScope,
+      gw_id: normGwId,
+      mac: normMac,
+      used_pct: pctNum != null ? pctNum : (prev?.used_pct ?? SD_CAP_ALERT_THRESHOLD_PCT),
+      total_kb: totalKb != null ? Number(totalKb) : (prev?.total_kb ?? 0),
+      free_kb: freeKb != null ? Number(freeKb) : (prev?.free_kb ?? 0),
+      state: stLower || prev?.state || "low",
+      threshold_pct: SD_CAP_ALERT_THRESHOLD_PCT,
+      interval_hours: 6,
+      lastNotifiedMs: shouldNotify ? nowMs : prev.lastNotifiedMs,
+      notify_count: shouldNotify ? (prev ? prev.notify_count + 1 : 1) : prev.notify_count,
+      ts_iso: new Date(nowMs).toISOString(),
+    };
+    sdCapAlertState.set(key, entry);
+    if (shouldNotify) {
+      console.log(
+        `[sd-alert] ${key} reached ${entry.used_pct}% (>=${SD_CAP_ALERT_THRESHOLD_PCT}%) -> alert #${entry.notify_count} (repeats every 6h)`
+      );
+      broadcastToDashboards({ type: "sd_capacity_alert", ...entry }, sourceWs);
+    }
+  } else if (
+    (pctNum != null && pctNum < SD_CAP_ALERT_THRESHOLD_PCT - 5) ||
+    stLower === "ejected"
+  ) {
+    if (sdCapAlertState.has(key)) {
+      sdCapAlertState.delete(key);
+      broadcastToDashboards(
+        { type: "sd_capacity_alert_clear", key, scope: normScope, gw_id: normGwId, mac: normMac },
+        sourceWs
+      );
+    }
+  }
+}
 let sensorCatalogLoaded = false;
 let sensorCatalogLoadPromise = null;
 
@@ -2458,6 +2526,25 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
         if (binNodeStatus) {
           handledAny = true;
           stampGatewayContext(binNodeStatus, state);
+          if (Array.isArray(binNodeStatus.err)) {
+            const hasSdCapErr = binNodeStatus.err.some((e) => {
+              const s = String(e || "").trim().toUpperCase();
+              return s === "0X5053" || s === "0X5054";
+            });
+            if (hasSdCapErr && binNodeStatus.mac) {
+              const cachedSd = nodeSdStates.get(String(binNodeStatus.mac).trim().toUpperCase());
+              evaluateSdCapacityAlert({
+                scope: "node",
+                gwId: binNodeStatus.gw_id || state.gwId,
+                mac: binNodeStatus.mac,
+                usedPct: cachedSd?.used_pct ?? SD_CAP_ALERT_THRESHOLD_PCT,
+                state: binNodeStatus.err.some((e) => String(e || "").toUpperCase() === "0X5054") ? "full" : "low",
+                totalKb: cachedSd?.total_kb ?? null,
+                freeKb: cachedSd?.free_kb ?? null,
+                sourceWs: ws,
+              });
+            }
+          }
           Promise.resolve(
             store.persistMeshPacket(binNodeStatus, ip, receivedAt)
           ).catch((error) =>
@@ -2546,6 +2633,16 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
         }
         if (parsed.type === "gateway_status") {
           stampGatewayContext(parsed, state);
+          evaluateSdCapacityAlert({
+            scope: "gateway",
+            gwId: parsed.gw_id || state.gwId,
+            mac: parsed.mac || state.gwMac,
+            usedPct: parsed.sd_used_pct,
+            state: parsed.sd_state,
+            totalKb: parsed.sd_total_mb != null ? Math.round(Number(parsed.sd_total_mb) * 1024) : null,
+            freeKb: parsed.sd_free_mb != null ? Math.round(Number(parsed.sd_free_mb) * 1024) : null,
+            sourceWs: ws,
+          });
         }
         if (parsed.type === "register" && typeof store.recordGatewayConnectionEvent === "function") {
           Promise.resolve(
@@ -2593,6 +2690,36 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
         }
       }
 
+      // Gateway-scoped routing for node_power_cmd (especially 2-way mesh_pair_* commands)
+      if (parsed.type === "node_power_cmd") {
+        const targetGwId = String(parsed.gw_id || parsed.gwId || "").trim();
+        if (targetGwId && targetGwId !== "all") {
+          sendToDeviceClients(parsed, targetGwId);
+          return;
+        }
+      }
+
+      // 2-Way Mesh Pairing status & unbind notifications from Root -> Dashboards
+      if (parsed.type === "mesh_pair_status") {
+        ws.isDeviceClient = true;
+        stampGatewayContext(parsed, state);
+        const gwKey = String(parsed.gw_id || state.gwId || "gw-default").trim() || "gw-default";
+        gatewayPairStates.set(gwKey, {
+          ...parsed,
+          gw_id: gwKey,
+          updatedAtIso: new Date().toISOString(),
+        });
+        broadcastToDashboards(parsed, ws);
+        return;
+      }
+
+      if (parsed.type === "mesh_pair_unbound") {
+        ws.isDeviceClient = true;
+        stampGatewayContext(parsed, state);
+        broadcastToDashboards(parsed, ws);
+        return;
+      }
+
       // Remote SD Card Management relay (Dashboard <-> Gateway / Mesh Node)
       if (parsed.type === "sd_cmd") {
         const targetGwId = String(parsed.gw_id || parsed.gwId || "").trim();
@@ -2617,6 +2744,52 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
       if (parsed.type === "sd_resp" || parsed.type === "sd_chunk") {
         ws.isDeviceClient = true;
         stampGatewayContext(parsed, state);
+        if (parsed.type === "sd_resp") {
+          const respScope = parsed.scope === "node" ? "node" : "gateway";
+          if (respScope === "node" && parsed.mac) {
+            const macKey = String(parsed.mac).trim().toUpperCase();
+            const prevSd = nodeSdStates.get(macKey) || {};
+            const mergedSd = {
+              ...prevSd,
+              mac: macKey,
+              gw_id: parsed.gw_id || state.gwId || prevSd.gw_id || "gw-default",
+              state: parsed.state ?? prevSd.state ?? "unknown",
+              mounted: parsed.mounted !== undefined ? Boolean(parsed.mounted) : Boolean(prevSd.mounted),
+              total_kb: parsed.total_kb != null ? Number(parsed.total_kb) : (prevSd.total_kb ?? 0),
+              free_kb: parsed.free_kb != null ? Number(parsed.free_kb) : (prevSd.free_kb ?? 0),
+              used_pct: parsed.used_pct != null ? Number(parsed.used_pct) : (prevSd.used_pct ?? 0),
+              boot_cnt: parsed.boot_cnt != null ? Number(parsed.boot_cnt) : (prevSd.boot_cnt ?? 0),
+              outage_count: parsed.outage_count != null ? Number(parsed.outage_count) : (prevSd.outage_count ?? 0),
+              replayed_frames: parsed.replayed_frames != null ? Number(parsed.replayed_frames) : (prevSd.replayed_frames ?? 0),
+              ram_drops: parsed.ram_drops != null ? Number(parsed.ram_drops) : (prevSd.ram_drops ?? 0),
+              cur_dir: parsed.cur_dir !== undefined ? String(parsed.cur_dir) : (prevSd.cur_dir ?? ""),
+              cur_file: parsed.cur_file !== undefined ? String(parsed.cur_file) : (prevSd.cur_file ?? ""),
+              updatedAtIso: new Date().toISOString(),
+            };
+            nodeSdStates.set(macKey, mergedSd);
+            evaluateSdCapacityAlert({
+              scope: "node",
+              gwId: mergedSd.gw_id,
+              mac: macKey,
+              usedPct: mergedSd.used_pct,
+              state: mergedSd.state,
+              totalKb: mergedSd.total_kb,
+              freeKb: mergedSd.free_kb,
+              sourceWs: ws,
+            });
+          } else if (respScope === "gateway") {
+            evaluateSdCapacityAlert({
+              scope: "gateway",
+              gwId: parsed.gw_id || state.gwId,
+              mac: parsed.mac || state.gwMac,
+              usedPct: parsed.used_pct,
+              state: parsed.state,
+              totalKb: parsed.total_kb,
+              freeKb: parsed.free_kb,
+              sourceWs: ws,
+            });
+          }
+        }
         broadcastToDashboards(parsed, ws);
         return;
       }
@@ -2674,6 +2847,20 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
       const uartPackets = parseUartFrames(parsed, state);
       uartPackets.forEach(({ idx, obj }) => {
         stampGatewayContext(obj, state);
+        if (obj && obj.type === "mesh_pair_status") {
+          const gwKey = String(obj.gw_id || state.gwId || "gw-default").trim() || "gw-default";
+          gatewayPairStates.set(gwKey, {
+            ...obj,
+            gw_id: gwKey,
+            updatedAtIso: new Date().toISOString(),
+          });
+          broadcastToDashboards(obj, ws);
+          return;
+        }
+        if (obj && obj.type === "mesh_pair_unbound") {
+          broadcastToDashboards(obj, ws);
+          return;
+        }
         maybeQueryUnknownSensors(obj, ws, ip);
         trackSeq(obj, ip);
         logMeshUdpJson(ip, "uart_rx", idx, obj);
@@ -2879,6 +3066,9 @@ wss.on("connection", async (ws, req) => {
         localBridge: getLocalBridgeSnapshot(),
         sensorCatalog: getSensorCatalogList(),
         nodeFreqStates: Object.fromEntries(nodeFreqStates),
+        nodeSdStates: Object.fromEntries(nodeSdStates),
+        gatewayPairStates: Object.fromEntries(gatewayPairStates),
+        sdCapacityAlerts: Array.from(sdCapAlertState.values()),
       })
     );
   }

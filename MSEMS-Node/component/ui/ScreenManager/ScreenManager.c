@@ -28,18 +28,33 @@ static SemaphoreHandle_t oled_mutex = NULL;
 static volatile bool s_screen_suspended = false;
 static volatile screen_lifecycle_state_t s_screen_state = SCREEN_STATE_UNINITIALIZED;
 static volatile int s_active_screen_users = 0;
+static uint8_t s_oled_fail_streak = 0;
+#define OLED_RUNTIME_FAIL_LIMIT 3U
 
 /* Serialize ONLY the actual SSD1306 I2C GRAM flush against i2cdev sensors (HTU21D, DS3231, IP5306).
- * Strict lock order: oled_mutex -> i2cdev port lock (never reversed), so zero deadlock is possible. */
+ * Strict lock order: oled_mutex -> i2cdev port lock (never reversed), so zero deadlock is possible.
+ * If OLED stops responding on I2C for 3 consecutive refreshes, auto-disable OLED tasks cleanly. */
 static esp_err_t oled_refresh_gram_i2c_safe(ssd1306_handle_t dev) {
-  if (dev == NULL) {
-    return ESP_ERR_INVALID_ARG;
+  if (dev == NULL || s_screen_state != SCREEN_STATE_READY) {
+    return ESP_ERR_INVALID_STATE;
   }
   if (i2cdev_lock_port(PIN_I2C_PORT_NUM, 500) != ESP_OK) {
     return ESP_ERR_TIMEOUT;
   }
   esp_err_t ret = ssd1306_refresh_gram(dev);
   (void)i2cdev_unlock_port(PIN_I2C_PORT_NUM);
+  if (ret == ESP_OK) {
+    s_oled_fail_streak = 0;
+  } else if (ret != ESP_ERR_TIMEOUT) {
+    s_oled_fail_streak++;
+    if (s_oled_fail_streak >= OLED_RUNTIME_FAIL_LIMIT) {
+      s_screen_state = SCREEN_STATE_UNINITIALIZED;
+      s_screen_suspended = true;
+      ESP_LOGW(TAG_SCREEN_MANAGER,
+               "OLED SSD1306 lost on I2C (%u consecutive failures) -> disabling all OLED tasks",
+               (unsigned)s_oled_fail_streak);
+    }
+  }
   return ret;
 }
 
@@ -169,6 +184,7 @@ system_err_t ScreenManager_Init(void) {
   }
   s_screen_state = SCREEN_STATE_INITIALIZING;
   s_screen_suspended = false;
+  s_oled_fail_streak = 0;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   (void)i2cdev_lock_port(PIN_I2C_PORT_NUM, 500);
@@ -176,8 +192,11 @@ system_err_t ScreenManager_Init(void) {
   (void)i2cdev_unlock_port(PIN_I2C_PORT_NUM);
 #pragma GCC diagnostic pop
   if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenManager_Init: failed to create SSD1306 handle");
+    ESP_LOGW(TAG_SCREEN_MANAGER,
+             "OLED SSD1306 not detected on I2C (0x%02X) -> OLED UI & tasks disabled",
+             SSD1306_I2C_ADDRESS);
     s_screen_state = SCREEN_STATE_UNINITIALIZED;
+    s_screen_suspended = true;
     return MRS_ERR_SSD1306_INIT_FAILED;
   }
   if (oled_mutex == NULL) {
@@ -572,7 +591,7 @@ void ScreenDashboard(DataManager_t *data) {
 }
 
 void ScreenSensors(DataManager_t *data) {
-  if (oled == NULL || data == NULL)
+  if (s_screen_state != SCREEN_STATE_READY || s_screen_suspended || oled == NULL || data == NULL)
     return;
   if (oled_mutex != NULL && xSemaphoreTake(oled_mutex, portMAX_DELAY) != pdTRUE)
     return;
@@ -621,7 +640,7 @@ void ScreenSensors(DataManager_t *data) {
 }
 
 void ScreenPerformance(DataManager_t *data) {
-  if (oled == NULL || data == NULL)
+  if (s_screen_state != SCREEN_STATE_READY || s_screen_suspended || oled == NULL || data == NULL)
     return;
   if (oled_mutex != NULL && xSemaphoreTake(oled_mutex, portMAX_DELAY) != pdTRUE)
     return;
@@ -770,9 +789,23 @@ void ScreenMeshTopology(DataManager_t *data) {
 
 void MenuRender_Task(void *pvParameters) {
   DataManager_t *data = (DataManager_t *)pvParameters;
+  if (!ScreenManager_IsReady()) {
+    ESP_LOGW(TAG_SCREEN_MANAGER, "MenuRender_Task: OLED not detected -> exiting task");
+    vTaskDelete(NULL);
+    return;
+  }
   ESP_LOGI(TAG_SCREEN_MANAGER, "MenuRender_Task started");
   while (1) {
-    if (s_screen_suspended || oled == NULL || oled_mutex == NULL) {
+    if (s_screen_state != SCREEN_STATE_READY || oled == NULL || oled_mutex == NULL) {
+      if (data != NULL && s_oled_fail_streak >= OLED_RUNTIME_FAIL_LIMIT) {
+        ErrorCodes_PushError(data->error_code, DATA_MANAGER_ERROR_CAPACITY,
+                             MRS_ERR_SSD1306_DISPLAY_FAILED);
+      }
+      ESP_LOGW(TAG_SCREEN_MANAGER, "MenuRender_Task: OLED disabled/lost -> stopping task");
+      vTaskDelete(NULL);
+      return;
+    }
+    if (s_screen_suspended) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
@@ -805,9 +838,7 @@ void MenuRender_Task(void *pvParameters) {
  * @brief Animated “Connecting to WiFi…” line while STA is disconnected.
  */
 system_err_t ScreenWifiConnecting(DataManager_t *data) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER,
-             "ScreenWifiConnecting: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
 
@@ -859,9 +890,7 @@ system_err_t ScreenWifiConnecting(DataManager_t *data) {
  * @brief Status line while mesh child attempts to reach root IP.
  */
 system_err_t ScreenShowMeshInformation(DataManager_t *data) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER,
-             "ScreenShowMeshInformation: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
   if (data == NULL) {
@@ -916,8 +945,7 @@ system_err_t ScreenShowMeshInformation(DataManager_t *data) {
  * @brief Show a short user message (validation / errors) full-screen one line.
  */
 system_err_t ScreenShowMessage(Message_t message) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenShowMessage: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
 
@@ -960,9 +988,7 @@ system_err_t ScreenShowMessage(Message_t message) {
  * line.
  */
 system_err_t ScreenShowInformation(const char **lines, size_t n_lines) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER,
-             "ScreenShowInformation: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
   if (lines == NULL || n_lines == 0) {
@@ -1008,9 +1034,7 @@ void ScreenSensorResetField(void) {
 system_err_t ScreenShowDataSensor(const char *const *field_names,
                                   const float *values,
                                   const char *const *units, size_t count) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER,
-             "ScreenShowDataSensor: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
 
@@ -1135,8 +1159,7 @@ void ScreenManager_RootStressReset(void) {
 }
 
 system_err_t ScreenMeshRoot(DataManager_t *data) {
-  if (oled == NULL) {
-    ESP_LOGE(TAG_SCREEN_MANAGER, "ScreenMeshRoot: oled is not initialized");
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
   if (data == NULL) {
@@ -1267,10 +1290,10 @@ system_err_t SensorRender(PortId_t port, SensorData_t *data) {
 system_err_t ScreenShowOtaProgress(const char *status, uint8_t percent,
                                    uint32_t bytes_read, uint32_t total_bytes,
                                    const char *version) {
-  s_screen_suspended = true;
-  if (oled == NULL) {
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
+  s_screen_suspended = true;
   if (oled_mutex != NULL &&
       xSemaphoreTake(oled_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
     return MRS_ERR_SCREENMANAGER_DISPLAY_FAIL;
@@ -1324,7 +1347,7 @@ system_err_t ScreenShowOtaProgress(const char *status, uint8_t percent,
 
 system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
                                   bool stress_test) {
-  if (oled == NULL) {
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
   if (oled_mutex != NULL &&
@@ -1380,7 +1403,7 @@ system_err_t ScreenShowFreqConfig(uint16_t freq_hz, uint16_t step_hz,
 }
 
 system_err_t ScreenShowSdEjectModal(uint8_t stage, const char *detail_line) {
-  if (oled == NULL) {
+  if (!ScreenManager_IsReady()) {
     return MRS_ERR_SCREENMANAGER_NOT_INIT;
   }
   if (oled_mutex != NULL &&

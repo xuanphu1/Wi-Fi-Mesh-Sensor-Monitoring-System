@@ -175,9 +175,10 @@ extern "C" {
 #define MRS_ERR_SDCARD_BASE         (MRS_ERR_DRIVERS_BASE + 0x50)
 #define MRS_ERR_SDCARD_INIT_FAILED      (MRS_ERR_SDCARD_BASE + 0x01)  ///< SD Card initialization failed (0x5051)
 #define MRS_ERR_SDCARD_WRITE_FAILED     (MRS_ERR_SDCARD_BASE + 0x02)  ///< SD Card write failed (0x5052)
-#define MRS_ERR_SDCARD_LOW_SPACE        (MRS_ERR_SDCARD_BASE + 0x03)  ///< SD Card free space < 10% (0x5053)
+#define MRS_ERR_SDCARD_LOW_SPACE        (MRS_ERR_SDCARD_BASE + 0x03)  ///< SD Card usage >= 80%, ring-buffer active (0x5053)
 #define MRS_ERR_SDCARD_FULL             (MRS_ERR_SDCARD_BASE + 0x04)  ///< SD Card free space < 2%, logging paused (0x5054)
 #define MRS_ERR_SDCARD_EJECTED          (MRS_ERR_SDCARD_BASE + 0x05)  ///< SD Card safely unmounted (0x5055)
+#define MRS_ERR_SDCARD_RAM_OVERFLOW     (MRS_ERR_SDCARD_BASE + 0x06)  ///< SD Card RAM write queue overflow (0x5056)
 
 /* ============================================================================
  * UTILS MODULE ERROR CODES (0x06xx)

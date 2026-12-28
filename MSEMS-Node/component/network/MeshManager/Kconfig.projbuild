@@ -61,4 +61,20 @@ menu "WiFi Mesh TCP config"
             bool "JSON integer array (auto-switches to Binary > 500 Hz)"
     endchoice
 
+    config MESH_PAIRING_MASTER_KEY
+        string "Mesh 2-Way Pairing AES-128/HMAC Master Key (32 hex chars)"
+        default "4D534D535F504149525F4B45595F3031"
+        help
+            16-byte (32 hex characters) shared master key used to encrypt (AES-128-CTR)
+            and authenticate (HMAC-SHA256) ESP-NOW BIND_OFFER packets during 2-way
+            Gateway <-> Node commissioning. Uses ESP32 hardware crypto with 0 heap.
+
+    config MESH_PAIRING_DEFAULT_WINDOW_S
+        int "Default pairing open window duration on Root (seconds)"
+        range 15 300
+        default 60
+        help
+            How long the Root stays open to auto-approve OLED JOIN_REQ requests when
+            pairing mode is opened from the Web Dashboard.
+
 endmenu

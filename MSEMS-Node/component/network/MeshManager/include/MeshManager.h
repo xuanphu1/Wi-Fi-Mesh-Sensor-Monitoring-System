@@ -167,6 +167,25 @@ bool MeshManager_GetRootStressNode(size_t active_index,
                                    mesh_root_stress_node_t *out);
 void MeshManager_ResetRootStressStats(void);
 
+#define MESH_PAIR_MAX_SCANNED_GWS 6
+
+typedef struct {
+  char ssid[33];
+  uint8_t bssid[6];
+  uint8_t channel;
+  int8_t rssi;
+  uint8_t mesh_id;
+} mesh_scanned_gw_t;
+
+/** 2-Way Mesh Pairing & Gateway Binding public APIs (for OLED Menu & diagnostics). */
+bool MeshManager_IsNodeBound(void);
+void MeshManager_GetBoundSsid(char *out_buf, size_t cap);
+esp_err_t MeshManager_ScanGateways(mesh_scanned_gw_t *out_list,
+                                   size_t max_count,
+                                   size_t *out_count);
+esp_err_t MeshManager_RequestJoinGateway(const mesh_scanned_gw_t *gw);
+void MeshManager_UnbindAndReboot(uint32_t delay_ms);
+
 #if CONFIG_MSMS_ENABLE_TESTS
 void MeshManager_TestInjectStartFault(int fault_type);
 #endif
