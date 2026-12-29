@@ -7,6 +7,8 @@
 #include "SensorTypes.h"
 #include "StorageManager.h"
 #include "TimeManager.h"
+#include "WSHandle.h"
+#include "WifiManager.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -45,8 +47,11 @@ static const char *MENU_INTERFACE_NAMES[] = {"UART", "I2C", "SPI", "PULSE"};
 menu_list_t WiFi_Config_Menu;
 DataManager_t *Data;
 static const char *port[NUM_PORTS] = {"Port 1", "Port 2", "Port 3"};
-static char wifi_manager_label[20] = "Wifi Manager";
-static char mesh_manager_label[20] = "Mesh Manager";
+static char wifi_manager_label[20] = "Wi-Fi Mode";
+static char wifi_sta_label[20] = "Wi-Fi STA";
+static char wifi_direct_ap_label[20] = "Direct AP";
+static char wifi_ws_target_label[22] = "WS: Local";
+static char mesh_manager_label[20] = "Mesh Mode";
 static char mesh_bind_label[24] = "Unbind Mesh";
 static mesh_scanned_gw_t s_scanned_gws[MESH_PAIR_MAX_SCANNED_GWS];
 static size_t s_scanned_gw_count = 0;
@@ -71,7 +76,10 @@ static void menu_select_freq_preset_cb(void *ctx);
 static void menu_select_stress_wave_cb(void *ctx);
 static void menu_pps_enable_cb(void *ctx);
 static void menu_pps_disable_cb(void *ctx);
-static void menu_wifi_config_callback(void *ctx);
+static void menu_wifi_sta_callback(void *ctx);
+static void menu_wifi_direct_ap_callback(void *ctx);
+static void menu_wifi_ws_target_callback(void *ctx);
+static void menu_wifi_setup_portal_callback(void *ctx);
 static void menu_mesh_node_callback(void *ctx);
 static void menu_scan_gateways_callback(void *ctx);
 static void menu_select_scanned_gw_cb(void *ctx);
@@ -152,9 +160,12 @@ menu_list_t Sensor_Menu = {
 };
 const image_t imageNULL = {0};
 
-// Submenu "WiFi Config" (standard STA Wi‑Fi)
+// Submenu "Wi-Fi Mode" (Standalone Wi-Fi STA / Direct AP / WS Target / Setup Portal)
 menu_item_t WiFi_Config_Items[] = {
-    {"OK", MENU_ACTION, menu_wifi_config_callback, NULL, NULL},
+    {wifi_sta_label, MENU_ACTION, menu_wifi_sta_callback, NULL, NULL},
+    {wifi_direct_ap_label, MENU_ACTION, menu_wifi_direct_ap_callback, NULL, NULL},
+    {wifi_ws_target_label, MENU_ACTION, menu_wifi_ws_target_callback, NULL, NULL},
+    {"Setup Portal", MENU_ACTION, menu_wifi_setup_portal_callback, NULL, NULL},
 };
 
 const image_t WiFi_Config_Image = {.image = imageManager,
@@ -170,9 +181,7 @@ const text_t WiFi_Config_Text = {
 
 menu_list_t WiFi_Config_Menu = {
     .items = WiFi_Config_Items,
-    .text = WiFi_Config_Text,
-    .image = WiFi_Config_Image,
-    .object = OBJECT_WIFI,
+    .object = OBJECT_NONE,
     .count = ARRAY_SIZE(WiFi_Config_Items),
     .parent = NULL,
     .port_index = -1,
@@ -668,13 +677,28 @@ static void menu_on_sensor_selected(DataManager_t *data, int port) {
 static void update_network_menu_names(void) {
   InternetManagerStatus_t status = {0};
   system_err_t result = FunctionManager_GetNetworkStatus(&status);
-  bool wifi_active =
-      result == MRS_OK && status.mode == INTERNET_MODE_WIFI;
+  bool sta_active =
+      result == MRS_OK && status.mode == INTERNET_MODE_WIFI_STA;
+  bool ap_active =
+      result == MRS_OK && status.mode == INTERNET_MODE_WIFI_DIRECT_AP;
+  bool wifi_active = sta_active || ap_active;
   bool mesh_active =
       result == MRS_OK && status.mode == INTERNET_MODE_MESH;
 
-  snprintf(wifi_manager_label, sizeof(wifi_manager_label), "Wifi %s",
+  snprintf(wifi_manager_label, sizeof(wifi_manager_label), "Wi-Fi %s",
            wifi_active ? "(v)" : "");
+  snprintf(wifi_sta_label, sizeof(wifi_sta_label), "Wi-Fi STA %s",
+           sta_active ? "(v)" : "");
+  snprintf(wifi_direct_ap_label, sizeof(wifi_direct_ap_label), "Direct AP %s",
+           ap_active ? "(v)" : "");
+
+  ws_handle_target_t ws_t = WSHandle_GetTarget();
+  const char *ws_lbl =
+      (ws_t == WS_HANDLE_TARGET_SERVER)
+          ? "WS: Cloud"
+          : (ws_t == WS_HANDLE_TARGET_CUSTOM ? "WS: Custom" : "WS: Local");
+  snprintf(wifi_ws_target_label, sizeof(wifi_ws_target_label), "%s", ws_lbl);
+
   snprintf(mesh_manager_label, sizeof(mesh_manager_label), "Mesh %s",
            mesh_active ? "(v)" : "");
   snprintf(mesh_bind_label, sizeof(mesh_bind_label), "%s",
@@ -682,6 +706,9 @@ static void update_network_menu_names(void) {
   WiFi_Mode_Items[0].name = wifi_manager_label;
   WiFi_Mode_Items[1].name = mesh_manager_label;
   WiFi_Mode_Items[3].name = mesh_bind_label;
+  WiFi_Config_Items[0].name = wifi_sta_label;
+  WiFi_Config_Items[1].name = wifi_direct_ap_label;
+  WiFi_Config_Items[2].name = wifi_ws_target_label;
 }
 
 static void update_auto_scan_menu_names(void) {
@@ -789,17 +816,111 @@ static void show_operation_error(system_err_t error) {
   (void)ScreenShowMessage(MESSAGE_SENSOR_NOT_INITIALIZED);
 }
 
-static void menu_wifi_config_callback(void *ctx) {
+static void menu_wifi_sta_callback(void *ctx) {
   DataManager_t *data = (DataManager_t *)ctx;
   if (data == NULL) {
     return;
   }
-  system_err_t result = FunctionManager_RequestWifiConfiguration();
+  system_err_t result = FunctionManager_RequestWifiSta();
   if (result != MRS_OK) {
     show_operation_error(result);
     return;
   }
+  ws_handle_target_t ws_t = WSHandle_GetTarget();
+  const char *dst_line =
+      (ws_t == WS_HANDLE_TARGET_SERVER)
+          ? "WS: msems.click"
+          : (ws_t == WS_HANDLE_TARGET_CUSTOM ? "WS: Custom URL"
+                                             : "WS: systemmsems");
+  const char *lines[] = {
+      "  WI-FI STA     ",
+      "----------------",
+      dst_line,
+      "Saved! Booting..",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(lines, 4);
+  vTaskDelay(pdMS_TO_TICKS(1600));
+  ScreenManager_SetSuspended(false);
   data->screen.is_menu_active = false;
+  data->screen.is_dashboard_active = true;
+}
+
+static void menu_wifi_direct_ap_callback(void *ctx) {
+  DataManager_t *data = (DataManager_t *)ctx;
+  if (data == NULL) {
+    return;
+  }
+  system_err_t result = FunctionManager_RequestWifiDirectAp();
+  if (result != MRS_OK) {
+    show_operation_error(result);
+    return;
+  }
+  char ssid_line[24];
+  snprintf(ssid_line, sizeof(ssid_line), "%.16s", wifi_manager_get_ap_ssid());
+  const char *lines[] = {
+      "   DIRECT AP    ",
+      ssid_line,
+      "Open (No Pass)  ",
+      "192.168.4.1/ws  ",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(lines, 4);
+  vTaskDelay(pdMS_TO_TICKS(2400));
+  ScreenManager_SetSuspended(false);
+  data->screen.is_menu_active = false;
+  data->screen.is_dashboard_active = true;
+}
+
+static void menu_wifi_ws_target_callback(void *ctx) {
+  DataManager_t *data = (DataManager_t *)ctx;
+  if (data == NULL) {
+    return;
+  }
+  ws_handle_target_t cur = WSHandle_GetTarget();
+  ws_handle_target_t next = (cur == WS_HANDLE_TARGET_LOCAL)
+                                ? WS_HANDLE_TARGET_SERVER
+                                : WS_HANDLE_TARGET_LOCAL;
+  (void)WSHandle_SelectTarget(next);
+  update_network_menu_names();
+
+  const char *lines[] = {
+      "  WS TARGET     ",
+      "----------------",
+      (next == WS_HANDLE_TARGET_SERVER) ? "Cloud Server    " : "Local mDNS      ",
+      (next == WS_HANDLE_TARGET_SERVER) ? "msems.click/ws  " : "systemmsems.loc ",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(lines, 4);
+  vTaskDelay(pdMS_TO_TICKS(1500));
+  ScreenManager_SetSuspended(false);
+  data->screen.is_menu_active = true;
+}
+
+static void menu_wifi_setup_portal_callback(void *ctx) {
+  DataManager_t *data = (DataManager_t *)ctx;
+  if (data == NULL) {
+    return;
+  }
+  system_err_t result = FunctionManager_RequestWifiSetupPortal();
+  if (result != MRS_OK) {
+    show_operation_error(result);
+    return;
+  }
+  char ssid_line[24];
+  snprintf(ssid_line, sizeof(ssid_line), "%.16s", wifi_manager_get_ap_ssid());
+  const char *lines[] = {
+      "  SETUP PORTAL  ",
+      ssid_line,
+      "Open (No Pass)  ",
+      "http:192.168.4.1",
+  };
+  ScreenManager_SetSuspended(true);
+  (void)ScreenShowInformation(lines, 4);
+  vTaskDelay(pdMS_TO_TICKS(2400));
+  ScreenManager_SetSuspended(false);
+  data->screen.is_menu_active = false;
+  data->screen.is_dashboard_active = true;
 }
 
 static void menu_mesh_node_callback(void *ctx) {
@@ -1089,8 +1210,11 @@ void MenuSystemInit(DataManager_t *data) {
   Show_Data_Sensor[1].name = port[1];
   Show_Data_Sensor[2].name = port[2];
 
-  WiFi_Config_Items[0].ctx = Data;
-  WiFi_MeshConfig_Items[0].ctx = Data; /* Join as Root */
+  WiFi_Config_Items[0].ctx = Data; /* Wi-Fi STA */
+  WiFi_Config_Items[1].ctx = Data; /* Direct AP */
+  WiFi_Config_Items[2].ctx = Data; /* WS Target toggle */
+  WiFi_Config_Items[3].ctx = Data; /* Setup Portal */
+  WiFi_MeshConfig_Items[0].ctx = Data; /* Join as Node */
   WiFi_Mode_Items[1].ctx = Data;       /* Join WiFi Mesh submenu */
   WiFi_Mode_Items[2].ctx = Data;       /* Scan Gateways */
   WiFi_Mode_Items[3].ctx = Data;       /* Unbind Mesh */

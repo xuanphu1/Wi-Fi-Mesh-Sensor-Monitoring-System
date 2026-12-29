@@ -11,6 +11,7 @@ import SystemChart from '../../src/components/SystemChart';
 
 import { useMeshStore } from '../../src/store/useMeshStore';
 import { useToastStore } from '../../src/store/useToastStore';
+import { getModeLabel } from '../../src/services/connectionConfig';
 
 export default function DashboardScreen() {
   const router = useRouter();
@@ -27,6 +28,8 @@ export default function DashboardScreen() {
 
   const nodesRecord = useMeshStore((s) => s.nodes);
   const wsStatus = useMeshStore((s) => s.wsStatus);
+  const connectionMode = useMeshStore((s) => s.connectionMode);
+  const wsUrl = useMeshStore((s) => s.wsUrl);
   const eventLog = useMeshStore((s) => s.eventLog);
   const allNodes = Object.values(nodesRecord);
   const onlineCount = allNodes.filter(n => n.status === 'Online').length;
@@ -87,7 +90,11 @@ export default function DashboardScreen() {
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         
-        {/* Root Status Hero Card */}
+        {/* Root Status Hero Card (tap to switch 3 connection modes) */}
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push('/settings/gateway' as any)}
+        >
         <LinearGradient
           colors={['#101633', '#151e45']}
           style={styles.heroCard}
@@ -102,14 +109,18 @@ export default function DashboardScreen() {
             </View>
             
             <View style={styles.heroTextContent}>
-              <Text style={styles.heroLabel}>Server Status</Text>
+              <Text style={styles.heroLabel}>{getModeLabel(connectionMode)}</Text>
               <View style={styles.heroStatusRow}>
                 <Text style={styles.heroValue}>{wsStatus}</Text>
                 <View style={styles.heroBadge}>
-                  <Text style={styles.heroBadgeText}>WebSocket</Text>
+                  <Text style={styles.heroBadgeText}>
+                    {connectionMode === 'gateway_ap' ? 'AP Direct' : connectionMode === 'local' ? 'Local LAN' : 'Cloud'}
+                  </Text>
                 </View>
               </View>
-              <Text style={styles.heroDetail}>Connection established and active</Text>
+              <Text style={styles.heroDetail} numberOfLines={1}>
+                {wsUrl} • Chạm để đổi chế độ
+              </Text>
             </View>
 
             {/* Placeholder for ESP Chip */}
@@ -129,6 +140,7 @@ export default function DashboardScreen() {
             <View style={styles.heroDot} />
           </View>
         </LinearGradient>
+        </TouchableOpacity>
 
         {/* Metrics Grid */}
         <View style={styles.grid}>

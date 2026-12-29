@@ -1,8 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { LineChart } from 'react-native-gifted-charts';
-import { Cpu, MemoryStick, Clock, Thermometer, Activity, HardDrive } from 'lucide-react-native';
+import { Cpu, MemoryStick, Clock, Thermometer, Activity, HardDrive, Wifi } from 'lucide-react-native';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { useMeshStore } from '../../src/store/useMeshStore';
 
@@ -20,10 +21,15 @@ const formatUptime = (seconds: number) => {
 };
 
 export default function ServerScreen() {
+  const router = useRouter();
   const serverMetrics = useMeshStore(state => state.serverMetrics);
   const serverMetricsSeries = useMeshStore(state => state.serverMetricsSeries);
+  const connectionMode = useMeshStore(state => state.connectionMode);
+  const wsUrl = useMeshStore(state => state.wsUrl);
+  const wsStatus = useMeshStore(state => state.wsStatus);
 
-  const isOnline = serverMetrics && (Date.now() - new Date(serverMetrics.receivedAtIso).getTime() < 30000);
+  const isDirectAp = connectionMode === 'gateway_ap';
+  const isOnline = !isDirectAp && serverMetrics && (Date.now() - new Date(serverMetrics.receivedAtIso).getTime() < 30000);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -42,7 +48,31 @@ export default function ServerScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {!serverMetrics ? (
+        {isDirectAp ? (
+          <View style={styles.emptyState}>
+            <Wifi size={48} color={COLORS.success} />
+            <Text style={[styles.emptyText, { color: COLORS.textMain, fontWeight: '700', marginTop: 12 }]}>
+              Chế độ Gateway Wi-Fi AP Trực tiếp
+            </Text>
+            <Text style={[styles.emptyText, { textAlign: 'center', marginTop: 6, paddingHorizontal: 20 }]}>
+              Ứng dụng đang nhận dữ liệu thẳng từ ESP32 Gateway ({wsUrl}) — trạng thái: {wsStatus}. Không sử dụng Server trung gian.
+            </Text>
+            <TouchableOpacity
+              onPress={() => router.push('/settings/gateway' as any)}
+              style={{
+                marginTop: 18,
+                backgroundColor: COLORS.primary,
+                paddingHorizontal: 18,
+                paddingVertical: 10,
+                borderRadius: 12,
+              }}
+            >
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13.5 }}>
+                Đổi chế độ kết nối
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : !serverMetrics ? (
           <View style={styles.emptyState}>
             <Activity size={48} color={COLORS.secondary} />
             <Text style={styles.emptyText}>Waiting for Server status...</Text>

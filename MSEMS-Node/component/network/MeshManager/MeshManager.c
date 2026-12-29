@@ -6,6 +6,7 @@
 #include "mesh_highrate.h"
 #include "mesh_network.h"
 #include "mesh_pairing.h"
+#include "mesh_standalone.h"
 #include "mesh_tcp_transport.h"
 #include "mesh_telemetry.h"
 #include "sdkconfig.h"
@@ -382,16 +383,20 @@ bool MeshManager_HandleControlCommand(DataManager_t *data, const char *json_str,
 }
 
 esp_err_t MeshManager_SetSendFreqHz(uint16_t freq_hz) {
-  if (!s_manager.started) {
+  if (!s_manager.started && !mesh_standalone_is_running()) {
     return ESP_ERR_INVALID_STATE;
   }
-  if (freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+  if (s_manager.started && freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
   esp_err_t err = mesh_highrate_configure(freq_hz, mesh_highrate_is_stress_test(),
                                           mesh_highrate_get_encoding());
   if (err == ESP_OK) {
-    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    if (s_manager.started) {
+      mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    } else if (mesh_standalone_is_running()) {
+      mesh_standalone_notify_freq_status();
+    }
   }
   return err;
 }
@@ -401,15 +406,19 @@ uint16_t MeshManager_GetSendFreqHz(void) {
 }
 
 esp_err_t MeshManager_SetPortSendFreqHz(uint8_t port, uint16_t freq_hz) {
-  if (!s_manager.started) {
+  if (!s_manager.started && !mesh_standalone_is_running()) {
     return ESP_ERR_INVALID_STATE;
   }
-  if (freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+  if (s_manager.started && freq_hz > 0 && MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
   esp_err_t err = mesh_highrate_set_port_freq_hz(port, freq_hz);
   if (err == ESP_OK) {
-    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    if (s_manager.started) {
+      mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    } else if (mesh_standalone_is_running()) {
+      mesh_standalone_notify_freq_status();
+    }
   }
   return err;
 }
@@ -419,16 +428,20 @@ uint16_t MeshManager_GetPortSendFreqHz(uint8_t port) {
 }
 
 esp_err_t MeshManager_SetStressTestEnabled(bool enabled) {
-  if (!s_manager.started) {
+  if (!s_manager.started && !mesh_standalone_is_running()) {
     return ESP_ERR_INVALID_STATE;
   }
-  if (enabled && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+  if (s_manager.started && enabled && MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
   esp_err_t err = mesh_highrate_configure(mesh_highrate_get_freq_hz(), enabled,
                                           mesh_highrate_get_encoding());
   if (err == ESP_OK) {
-    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    if (s_manager.started) {
+      mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    } else if (mesh_standalone_is_running()) {
+      mesh_standalone_notify_freq_status();
+    }
   }
   return err;
 }
@@ -438,16 +451,21 @@ bool MeshManager_IsStressTestEnabled(void) {
 }
 
 esp_err_t MeshManager_SetStressWave(mesh_stress_wave_t wave) {
-  if (!s_manager.started) {
+  if (!s_manager.started && !mesh_standalone_is_running()) {
     return ESP_ERR_INVALID_STATE;
   }
-  if (wave != MESH_STRESS_WAVE_OFF && MeshManager_GetRole() == MESH_ROLE_ROOT) {
+  if (s_manager.started && wave != MESH_STRESS_WAVE_OFF &&
+      MeshManager_GetRole() == MESH_ROLE_ROOT) {
     return ESP_ERR_NOT_SUPPORTED;
   }
   esp_err_t err = mesh_highrate_configure_wave(mesh_highrate_get_freq_hz(), wave,
                                                mesh_highrate_get_encoding());
   if (err == ESP_OK) {
-    mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    if (s_manager.started) {
+      mesh_tcp_transport_notify_freq_status(&s_manager.transport);
+    } else if (mesh_standalone_is_running()) {
+      mesh_standalone_notify_freq_status();
+    }
   }
   return err;
 }
@@ -465,7 +483,7 @@ uint16_t MeshManager_GetBatchSize(void) {
 }
 
 esp_err_t MeshManager_SetBatchEncoding(mesh_highrate_encoding_t encoding) {
-  if (!s_manager.started) {
+  if (!s_manager.started && !mesh_standalone_is_running()) {
     return ESP_ERR_INVALID_STATE;
   }
   return mesh_highrate_configure(mesh_highrate_get_freq_hz(),
@@ -528,6 +546,31 @@ esp_err_t MeshManager_RequestJoinGateway(const mesh_scanned_gw_t *gw) {
 
 void MeshManager_UnbindAndReboot(uint32_t delay_ms) {
   mesh_pairing_unbind_and_reboot(delay_ms);
+}
+
+esp_err_t MeshManager_StartStandalone(DataManager_t *data,
+                                      const mesh_standalone_io_t *io) {
+  return mesh_standalone_start(data, io);
+}
+
+esp_err_t MeshManager_StopStandalone(void) {
+  return mesh_standalone_stop();
+}
+
+bool MeshManager_IsStandaloneRunning(void) {
+  return mesh_standalone_is_running();
+}
+
+void MeshManager_StandaloneNotifyLinkState(bool online) {
+  mesh_standalone_notify_link_state(online);
+}
+
+void MeshManager_StandaloneHandleRx(const char *json_str, size_t len) {
+  mesh_standalone_handle_rx(json_str, len);
+}
+
+void MeshManager_StandaloneGetGwId(char *out, size_t out_sz) {
+  mesh_standalone_get_gw_id(out, out_sz);
 }
 
 int mesh_manager_get_throughput(void) { return 167; }

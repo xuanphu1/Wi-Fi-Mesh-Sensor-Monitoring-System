@@ -527,9 +527,13 @@ void ScreenDashboard(DataManager_t *data) {
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   my_draw_small_string(oled, 0, 56, mac_str);
 
-  // NetworkSig text (dBm)
+  // NetworkSig text (dBm / AP mode)
+  InternetManagerStatus_t net_st = {0};
+  bool have_net_st = (FunctionManager_GetNetworkStatus(&net_st) == MRS_OK);
   char rssi_str[16] = "--dBm";
-  if (data->objectInfo.wifiInfo.wifiStatus == CONNECTED) {
+  if (have_net_st && net_st.mode == INTERNET_MODE_WIFI_DIRECT_AP) {
+    snprintf(rssi_str, sizeof(rssi_str), "AP:Open");
+  } else if (data->objectInfo.wifiInfo.wifiStatus == CONNECTED || is_wifi_connected()) {
     snprintf(rssi_str, sizeof(rssi_str), "%ddBm", wifi_manager_get_rssi());
   }
   my_draw_small_string(oled, 22, 46, rssi_str);
@@ -563,8 +567,19 @@ void ScreenDashboard(DataManager_t *data) {
   // Vertical line 10
   ssd1306_draw_line(oled, 71, 18, 71, 40);
 
-  // StatusMesh
-  my_draw_small_string(oled, 85, 20, "Active");
+  // Active Network Mode / Link Status
+  const char *mode_lbl = "Active";
+  if (have_net_st) {
+    if (net_st.mode == INTERNET_MODE_WIFI_DIRECT_AP) {
+      mode_lbl = net_st.ws_connected ? "AP+WS" : "AP Wait";
+    } else if (net_st.mode == INTERNET_MODE_WIFI_STA) {
+      mode_lbl = net_st.ws_connected ? "STA+WS"
+                                     : (is_wifi_connected() ? "STA OK" : "STA...");
+    } else if (net_st.mode == INTERNET_MODE_MESH) {
+      mode_lbl = net_st.ws_connected ? "Mesh OK" : "Mesh...";
+    }
+  }
+  my_draw_small_string(oled, 76, 20, mode_lbl);
 
   // Version
   char ver_str[16];

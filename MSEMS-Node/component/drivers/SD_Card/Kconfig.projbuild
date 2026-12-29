@@ -2,25 +2,25 @@ menu "SD Card Configuration"
 
 	config MISO_SDCARD
 		int "MISO Pin"
-		default 19
+		default 34
 		help
 			Config MISO Pin
 
 	config MOSI_SDCARD
 		int "MOSI Pin"
-		default 23	
+		default 18
 		help
 			Config MOSI Pin
 
 	config CLK_SDCARD
 		int "CLK Pin"
-		default 18
+		default 19
 		help
 			Config CLK Pin
 
 	config CS_SDCARD
 		int "CS Pin"
-		default 5
+		default 23
 		help
 			Config CS Pin
 

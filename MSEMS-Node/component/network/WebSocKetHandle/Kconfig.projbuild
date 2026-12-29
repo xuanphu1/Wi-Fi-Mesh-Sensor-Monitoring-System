@@ -1,0 +1,28 @@
+menu "WebSocKetHandle (Standalone Wi-Fi Client)"
+
+    choice WS_TARGET
+        prompt "Default WebSocket destination (Wi-Fi STA mode)"
+        default WS_TARGET_LOCAL
+        help
+            Select the default WebSocket server used when the node runs in Standalone Wi-Fi STA mode.
+
+        config WS_TARGET_LOCAL
+            bool "Local server (mDNS: systemmsems.local)"
+
+        config WS_TARGET_SERVER
+            bool "Cloud server (wss://systemmsems.msems.click/ws)"
+    endchoice
+
+    config WS_LOCAL_URL
+        string "Local WebSocket URI"
+        default "ws://systemmsems.local:9090/ws"
+        help
+            Local WebSocket server advertised through mDNS as systemmsems.local.
+
+    config WS_SERVER_URL
+        string "Cloud WebSocket URI"
+        default "wss://systemmsems.msems.click/ws"
+        help
+            Public Cloud WebSocket server URI.
+
+endmenu

@@ -16,9 +16,11 @@ export const COLORS = {
   warning: "#ffb547", // Orange/Yellow
   warningDark: "rgba(255, 181, 71, 0.15)",
   error: "#ff285c", // Bright red
+  errorDark: "rgba(255, 40, 92, 0.15)",
   info: "#8a2be2", // Purple for nodes
   
   // Typography
+  text: "#ffffff",
   textMain: "#ffffff",
   textMuted: "#a0aec0", // Light gray for secondary text
 };
@@ -29,6 +31,7 @@ export const SIZES = {
   font: 14,
   medium: 16,
   large: 18,
+  xl: 24,
   extraLarge: 24,
   radius: 16,
   cardRadius: 20,

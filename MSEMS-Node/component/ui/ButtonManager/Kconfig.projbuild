@@ -2,7 +2,7 @@ menu "Button Manager"
 
     choice BUTTON_MODE
         prompt "Button Mode"
-        default BUTTON_MODE_ANALOG
+        default BUTTON_MODE_DIGITAL
         help
             Select between Analog (ADC resistor ladder) or Digital (Discrete GPIOs).
 

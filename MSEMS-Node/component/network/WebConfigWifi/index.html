@@ -150,12 +150,15 @@
                 <input type="password" id="password" name="password">
             </div>
             
-            <h2 class="section-title">WebSocket</h2>
+            <h2 class="section-title">WebSocket Server (Wi-Fi STA)</h2>
             <div class="form-group">
-                <label for="ws_url">URL WebSocket (gồm cổng, ví dụ Node <code>:8080</code>):</label>
-                <input type="text" id="ws_url" name="ws_url" placeholder="ws://192.168.1.6:8080/ws"
-                    title="Thiếu :port → client dùng cổng 80; server Node mặc định 8080">
-                <p class="subtitle" style="margin-top:6px;font-size:0.9em;color:#666;">Chỉ lưu trong RAM (không ghi flash) — mất khi tắt nguồn; sau reset dùng mặc định menuconfig nếu trống.</p>
+                <label for="ws_url">URL WebSocket:</label>
+                <input type="text" id="ws_url" name="ws_url" placeholder="ws://systemmsems.local:9090/ws">
+                <div style="display:flex;gap:8px;margin-top:8px;">
+                    <button type="button" onclick="document.getElementById('ws_url').value='ws://systemmsems.local:9090/ws'" style="flex:1;padding:8px;font-size:0.85em;background:#16a085;">Local (systemmsems.local)</button>
+                    <button type="button" onclick="document.getElementById('ws_url').value='wss://systemmsems.msems.click/ws'" style="flex:1;padding:8px;font-size:0.85em;background:#2980b9;">Cloud (msems.click)</button>
+                </div>
+                <p class="subtitle" style="margin-top:6px;font-size:0.88em;color:#666;">Lưu bền vững trong Flash (NVS). Mặc định dùng <code>ws://systemmsems.local:9090/ws</code> (mDNS) giống Gateway.</p>
             </div>
             
             <h2 class="section-title">HTTP</h2>

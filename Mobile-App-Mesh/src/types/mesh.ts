@@ -1,6 +1,30 @@
+export type ConnectionMode = 'server' | 'local' | 'gateway_ap';
+
+export type ConnectionConfig = {
+  mode: ConnectionMode;
+  serverWsUrl: string;
+  localHost: string;
+  localPort: string;
+  gatewayApWsUrl: string;
+  recentLocalHosts: string[];
+};
+
+export type ResolvedEndpoints = {
+  mode: ConnectionMode;
+  wsUrl: string;
+  apiBaseUrl: string;
+  hasHttpBackend: boolean;
+  isDirectGatewayAp: boolean;
+  label: string;
+};
+
 export type GatewayStatus = {
   type: 'gateway_status';
-  clientType: string;
+  clientType?: string;
+  gw_id?: string;
+  mesh_id?: string;
+  mac?: string;
+  sta_mac?: string;
   cpu_load_percent: number;
   ram_used_kb: number;
   ram_used_percent: number;
@@ -15,6 +39,91 @@ export type GatewayStatus = {
   sta_ip: string;
   sta_gateway: string;
   firmware_version?: string;
+  firmware_ver?: string;
+  ws_connected?: boolean;
+  connection_mode?: string;
+  ws_reconnect_count?: number;
+  time_synced?: boolean;
+  sd_ready?: boolean;
+  sd_state?: string;
+  sd_total_mb?: number;
+  sd_free_mb?: number;
+  sd_used_pct?: number;
+  sd_replaying?: boolean;
+  outage_count?: number;
+};
+
+export type RootStatus = {
+  type: 'root_status';
+  mac: string;
+  n: number;
+  ver: string;
+  uptime_s: number;
+  wifi_channel: number;
+  connected_nodes: number;
+  rx_frames: number;
+  queued_frames: number;
+  dropped_frames: number;
+  uart_queue_used: number;
+  uart_queue_total: number;
+  free_heap_kb: number;
+  b: number;
+  c: number;
+  err: string[];
+  encoding?: string;
+};
+
+export type NodeStatusPacket = {
+  type: 'node_status';
+  v: number;
+  seq: number;
+  n: number;
+  M: string;
+  mac: string;
+  ver: string;
+  b: number;
+  c: number;
+  rtc_valid?: boolean;
+  rail_5v?: boolean;
+  rail_3v3?: boolean;
+  event_triggered?: boolean;
+  replayed?: boolean;
+  pps_enabled?: boolean;
+  pps_active?: boolean;
+  parent_rssi?: number;
+  io_mask?: number;
+  uptime_s?: number;
+  free_heap_kb?: number;
+  err: string[];
+  encoding?: string;
+};
+
+export type HighRateBurstPacket = {
+  type: 'burst';
+  v: number;
+  mac: string;
+  M: string;
+  seq: number;
+  n: number;
+  level: number;
+  rateHz: number;
+  fs: number;
+  t0Ms: number;
+  port: number;
+  sensorType?: number;
+  fieldCount?: number;
+  scale: number;
+  peak: number;
+  stressTest: boolean;
+  waveType: string;
+  replayed?: boolean;
+  encoding: string;
+  count: number;
+  sampleCount: number;
+  min: number;
+  max: number;
+  avg: number;
+  samples: number[];
 };
 
 export type ServerMetrics = {
@@ -50,6 +159,8 @@ export type ParsedMeshPacket = {
   rtcIso: string;
   firmwareVersion: string;
   runtimeErrors: string[];
+  batteryPercent?: number;
+  isCharging?: boolean;
   ports: MeshPort[];
   raw: unknown;
 };
@@ -67,6 +178,25 @@ export type MeshNode = {
   runtimeErrors: string[];
   sensorEntries: Array<SensorReading & { sensorName: string; port: number }>;
   portCount: number;
+  batteryPercent?: number;
+  isCharging?: boolean;
+  parentRssi?: number;
+  uptimeS?: number;
+  freeHeapKb?: number;
+  rail5v?: boolean;
+  rail3v3?: boolean;
+  ppsEnabled?: boolean;
+  ppsActive?: boolean;
+  packetLoss?: number;
+  highRate?: {
+    rateHz: number;
+    waveType: string;
+    stressTest: boolean;
+    encoding: string;
+    avg?: number;
+    min?: number;
+    max?: number;
+  };
 };
 
 export type ServerNetwork = {

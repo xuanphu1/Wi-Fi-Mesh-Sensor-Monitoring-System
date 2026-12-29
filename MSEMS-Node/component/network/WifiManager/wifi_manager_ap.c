@@ -233,10 +233,11 @@ void dns_server_task(void *pvParameters)
     vTaskDelete(NULL);
 }
 
-void wifi_init_ap(void)
+void wifi_init_ap_ex(bool start_dns, bool ap_only)
 {
     wifi_manager_ctx_t *ctx = wifi_manager_ctx();
-    ESP_LOGI(WIFI_TAG, "Initializing WiFi AP mode");
+    ESP_LOGI(WIFI_TAG, "Initializing WiFi %s mode (dns=%d)",
+             ap_only ? "Direct AP" : "APSTA Portal", start_dns ? 1 : 0);
     if (!ctx->initialized) {
         wifi_init_common();
     }
@@ -263,27 +264,26 @@ void wifi_init_ap(void)
 
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ctx->ap_netif));
 
-    wifi_config_t wifi_config = {
-        .ap =
-            {
-                .ssid = AP_SSID,
-                .ssid_len = strlen(AP_SSID),
-                .password = "",
-                .max_connection = AP_MAX_CONN,
-                .authmode = WIFI_AUTH_OPEN,
-                .channel = AP_CHANNEL,
-            },
-    };
+    const char *ap_ssid = wifi_manager_get_ap_ssid();
+    wifi_config_t wifi_config = {0};
+    strncpy((char *)wifi_config.ap.ssid, ap_ssid, sizeof(wifi_config.ap.ssid) - 1);
+    wifi_config.ap.ssid_len = (uint8_t)strlen((const char *)wifi_config.ap.ssid);
+    wifi_config.ap.password[0] = '\0';
+    wifi_config.ap.max_connection = AP_MAX_CONN;
+    wifi_config.ap.authmode = WIFI_AUTH_OPEN;
+    wifi_config.ap.channel = AP_CHANNEL;
 
-    // APSTA giúp captive portal vẫn phát AP và đồng thời quét được Wi-Fi xung quanh.
-    esp_wifi_set_mode(WIFI_MODE_APSTA);
+    /* Direct AP runs pure WIFI_MODE_AP (zero STA scan/retry interference).
+     * Setup Portal runs WIFI_MODE_APSTA so the user can scan nearby Wi-Fi routers. */
+    esp_wifi_set_mode(ap_only ? WIFI_MODE_AP : WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
+    esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_start();
 
-    ESP_LOGI(WIFI_TAG, "WiFi AP started with SSID: %s (No password required)", AP_SSID);
-    ESP_LOGI(WIFI_TAG, "AP IP address: %s", ctx->ap_ip);
+    ESP_LOGI(WIFI_TAG, "WiFi AP started: SSID=%s (Open, no password) | IP=%s | WS=ws://%s/ws",
+             ap_ssid, ctx->ap_ip, ctx->ap_ip);
 
-    if (ctx->dns_server_task_handle == NULL) {
+    if (start_dns && ctx->dns_server_task_handle == NULL) {
         ctx->dns_stop = false;
         xTaskCreatePinnedToCore(dns_server_task, "dns_server", 4096, NULL, 5,
                                 &ctx->dns_server_task_handle, 0);
@@ -293,4 +293,9 @@ void wifi_init_ap(void)
     xEventGroupSetBits(ctx->event_group, WIFI_AP_MODE_BIT);
 
     (void)start_webserver();
+}
+
+void wifi_init_ap(void)
+{
+    wifi_init_ap_ex(true, false);
 }

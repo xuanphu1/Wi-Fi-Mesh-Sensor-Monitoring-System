@@ -96,19 +96,19 @@ menu "PinManager — SPI"
 
     config PIN_SPI_MISO
         int "SPI MISO GPIO"
-        default 4
+        default 19
         help
             Chân MISO cho SPI Peripheral.
 
     config PIN_SPI_MOSI
         int "SPI MOSI GPIO"
-        default 13
+        default 23
         help
             Chân MOSI cho SPI Peripheral.
 
     config PIN_SPI_SCLK
         int "SPI SCLK GPIO"
-        default 15
+        default 18
         help
             Chân SCLK cho SPI Peripheral.
 

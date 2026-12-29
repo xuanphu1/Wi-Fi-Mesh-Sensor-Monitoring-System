@@ -95,10 +95,14 @@ void wifi_manager_task(void *pvParameters)
     wifi_manager_ctx_t *ctx = wifi_manager_ctx();
     ctx->manager_task_handle = xTaskGetCurrentTaskHandle();
     while (!ctx->stop_requested) {
+        if (ctx->direct_ap_only) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
         if (xSemaphoreTake(ctx->mutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
-            if (ctx->stop_requested) {
+            if (ctx->stop_requested || ctx->direct_ap_only) {
                 xSemaphoreGive(ctx->mutex);
-                break;
+                continue;
             }
 
             EventBits_t bits = xEventGroupGetBits(ctx->event_group);
@@ -112,7 +116,9 @@ void wifi_manager_task(void *pvParameters)
                 bits = xEventGroupGetBits(ctx->event_group);
             }
 
-            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending) {
+            /* Pause STA retry spam while a Local AP WebSocket client is actively connected */
+            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending &&
+                !wifi_manager_local_ws_is_connected()) {
                 if (ctx->user_sta_configured) {
                     TickType_t now = xTaskGetTickCount();
                     if (!(bits & WIFI_AP_MODE_BIT)) {

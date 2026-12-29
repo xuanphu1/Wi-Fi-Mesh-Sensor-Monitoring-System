@@ -186,6 +186,28 @@ esp_err_t MeshManager_ScanGateways(mesh_scanned_gw_t *out_list,
 esp_err_t MeshManager_RequestJoinGateway(const mesh_scanned_gw_t *gw);
 void MeshManager_UnbindAndReboot(uint32_t delay_ms);
 
+/** Standalone Wi-Fi (STA / Direct AP) telemetry & command engine (no Mesh-Lite needed). */
+typedef bool (*mesh_standalone_tx_bin_fn)(const uint8_t *data, size_t len, void *ctx);
+typedef bool (*mesh_standalone_tx_text_fn)(const char *text, size_t len, void *ctx);
+typedef bool (*mesh_standalone_link_fn)(void *ctx);
+
+typedef struct {
+  mesh_standalone_tx_bin_fn tx_bin;
+  mesh_standalone_tx_text_fn tx_text;
+  mesh_standalone_link_fn is_online;
+  void *user_ctx;
+  bool is_direct_ap;
+  const char *ap_ssid;
+} mesh_standalone_io_t;
+
+esp_err_t MeshManager_StartStandalone(DataManager_t *data,
+                                      const mesh_standalone_io_t *io);
+esp_err_t MeshManager_StopStandalone(void);
+bool MeshManager_IsStandaloneRunning(void);
+void MeshManager_StandaloneNotifyLinkState(bool online);
+void MeshManager_StandaloneHandleRx(const char *json_str, size_t len);
+void MeshManager_StandaloneGetGwId(char *out, size_t out_sz);
+
 #if CONFIG_MSMS_ENABLE_TESTS
 void MeshManager_TestInjectStartFault(int fault_type);
 #endif

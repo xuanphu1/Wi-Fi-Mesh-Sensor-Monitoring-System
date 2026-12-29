@@ -109,15 +109,12 @@ static uint32_t s_sd_port_seq[NUM_PORTS] = {0};
 
 static bool sd_node_link_online_cb(void *context) {
   (void)context;
-  return MeshManager_IsTcpConnected();
+  return InternetManager_IsDataLinkOnline();
 }
 
 static bool sd_node_replay_send_cb(const uint8_t *frame, size_t len, void *context) {
   (void)context;
-  if (frame == NULL || len == 0 || !MeshManager_IsTcpConnected()) {
-    return false;
-  }
-  return MeshManager_SendFrameToRoot((const char *)frame, len) == ESP_OK;
+  return InternetManager_SendReplayFrame(frame, len);
 }
 
 static void sensor_sample_to_mesh_cb(PortId_t port, SensorType_t type,
@@ -144,7 +141,7 @@ static void sensor_sample_to_mesh_cb(PortId_t port, SensorType_t type,
         data->data_fl, rate_hz, seq);
     if (flen > 0) {
       (void)StorageManager_EnqueueFrame(sd_frame, (size_t)flen,
-                                        MeshManager_IsTcpConnected());
+                                        InternetManager_IsDataLinkOnline());
     }
   }
 }
@@ -512,14 +509,15 @@ system_err_t FunctionManager_Init(DataManager_t *data) {
   StorageManager_SetReplayHandlers(sd_node_link_online_cb, sd_node_replay_send_cb, NULL);
   s_init_stage = STAGE_TELEMETRY_PROVIDER_SET;
 
-  // Stage 10: Internet Manager (Boot default: MESH mode)
+  // Stage 10: Internet Manager (Restore last saved mode from NVS; default MESH)
 #if CONFIG_MSMS_ENABLE_TESTS
   if (s_fm_init_fault_stage == 10) {
     s_fm_init_fault_stage = 0;
     return function_manager_handle_init_failure(STAGE_TELEMETRY_PROVIDER_SET, MRS_FAIL);
   }
 #endif
-  result = InternetManager_Init(data, INTERNET_MODE_MESH);
+  internet_mode_t boot_mode = InternetManager_LoadSavedMode();
+  result = InternetManager_Init(data, boot_mode);
   if (result != MRS_OK) {
     return function_manager_handle_init_failure(STAGE_TELEMETRY_PROVIDER_SET, result);
   }
@@ -794,7 +792,34 @@ system_err_t FunctionManager_RequestWifiConfiguration(void) {
   system_err_t gate = fm_api_enter();
   if (gate != MRS_OK) return gate;
 
-  system_err_t result = InternetManager_RequestWifiConfiguration(s_data);
+  system_err_t result = InternetManager_RequestWifiSta(s_data);
+  fm_api_exit();
+  return result;
+}
+
+system_err_t FunctionManager_RequestWifiSta(void) {
+  system_err_t gate = fm_api_enter();
+  if (gate != MRS_OK) return gate;
+
+  system_err_t result = InternetManager_RequestWifiSta(s_data);
+  fm_api_exit();
+  return result;
+}
+
+system_err_t FunctionManager_RequestWifiDirectAp(void) {
+  system_err_t gate = fm_api_enter();
+  if (gate != MRS_OK) return gate;
+
+  system_err_t result = InternetManager_RequestWifiDirectAp(s_data);
+  fm_api_exit();
+  return result;
+}
+
+system_err_t FunctionManager_RequestWifiSetupPortal(void) {
+  system_err_t gate = fm_api_enter();
+  if (gate != MRS_OK) return gate;
+
+  system_err_t result = InternetManager_RequestWifiSetupPortal(s_data);
   fm_api_exit();
   return result;
 }

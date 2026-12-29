@@ -1,10 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { LineChart } from 'react-native-gifted-charts';
-import { Cpu, Database, Battery, Wifi, Clock, Thermometer, Zap, AlertTriangle, Activity } from 'lucide-react-native';
+import { Cpu, Database, Battery, Wifi, Clock, Thermometer, Zap, AlertTriangle, Activity, Settings } from 'lucide-react-native';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { useMeshStore } from '../../src/store/useMeshStore';
+import { getModeLabel } from '../../src/services/connectionConfig';
 
 const formatUptime = (seconds: number) => {
   const d = Math.floor(seconds / (3600 * 24));
@@ -19,9 +21,12 @@ const formatUptime = (seconds: number) => {
 };
 
 export default function GatewayScreen() {
+  const router = useRouter();
   const gateway = useMeshStore(state => state.gateway);
   const isOnline = useMeshStore(state => state.isGatewayOnline());
   const gatewaySeries = useMeshStore(state => state.gatewaySeries);
+  const connectionMode = useMeshStore(state => state.connectionMode);
+  const isLocalApLink = connectionMode === 'gateway_ap' || gateway?.connection_mode === 'local_ap';
 
   const getBatteryColor = (percent: number) => {
     if (percent > 50) return COLORS.success;
@@ -41,13 +46,30 @@ export default function GatewayScreen() {
       <View style={styles.header}>
         <View style={styles.headerTitleContainer}>
           <Text style={styles.headerTitle}>Gateway</Text>
-          <Text style={styles.headerSubtitle}>Core system metrics</Text>
+          <Text style={styles.headerSubtitle}>{getModeLabel(connectionMode)}</Text>
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: isOnline ? COLORS.successDark : COLORS.warningDark }]}>
-          <View style={[styles.statusDot, { backgroundColor: isOnline ? COLORS.success : COLORS.warning }]} />
-          <Text style={[styles.statusText, { color: isOnline ? COLORS.success : COLORS.warning }]}>
-            {isOnline ? 'Online' : 'Offline'}
-          </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => router.push('/settings/gateway' as any)}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              backgroundColor: COLORS.surface,
+              borderWidth: 1,
+              borderColor: COLORS.border,
+              justifyContent: 'center',
+              alignItems: 'center',
+            }}
+          >
+            <Settings size={16} color={COLORS.secondary} />
+          </TouchableOpacity>
+          <View style={[styles.statusBadge, { backgroundColor: isOnline ? COLORS.successDark : COLORS.warningDark }]}>
+            <View style={[styles.statusDot, { backgroundColor: isOnline ? COLORS.success : COLORS.warning }]} />
+            <Text style={[styles.statusText, { color: isOnline ? COLORS.success : COLORS.warning }]}>
+              {isOnline ? 'Online' : 'Offline'}
+            </Text>
+          </View>
         </View>
       </View>
 
@@ -159,13 +181,23 @@ export default function GatewayScreen() {
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={[styles.iconBox, { backgroundColor: 'rgba(255, 181, 71, 0.1)' }]}>
-                  <Wifi size={20} color={COLORS.warning} />
+                  <Wifi size={20} color={isLocalApLink ? COLORS.success : COLORS.warning} />
                 </View>
                 <Text style={styles.cardTitle}>Network</Text>
               </View>
-              <Text style={styles.cardValue}>{gateway.wifi_rssi || 0} dBm</Text>
-              <Text style={styles.cardSubValue}>{gateway.wifi_ssid || 'Unknown'}</Text>
-              <Text style={styles.cardSubValue}>{gateway.sta_ip || 'No IP'}</Text>
+              <Text style={styles.cardValue}>
+                {isLocalApLink && !gateway.wifi_rssi ? 'AP Direct' : `${gateway.wifi_rssi || 0} dBm`}
+              </Text>
+              <Text style={styles.cardSubValue}>
+                {gateway.wifi_ssid || (isLocalApLink ? 'ESP32 SoftAP' : 'Unknown')}
+              </Text>
+              <Text style={styles.cardSubValue}>
+                {gateway.sta_ip && gateway.sta_ip !== '0.0.0.0'
+                  ? gateway.sta_ip
+                  : isLocalApLink
+                    ? '192.168.4.1'
+                    : 'No IP'}
+              </Text>
             </View>
 
             {/* Temperature */}

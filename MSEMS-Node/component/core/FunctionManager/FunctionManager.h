@@ -77,6 +77,9 @@ bool FunctionManager_IsAutoScanEnabled(void);
 void FunctionManager_TriggerSensorScan(void);
 
 system_err_t FunctionManager_RequestWifiConfiguration(void);
+system_err_t FunctionManager_RequestWifiSta(void);
+system_err_t FunctionManager_RequestWifiDirectAp(void);
+system_err_t FunctionManager_RequestWifiSetupPortal(void);
 system_err_t FunctionManager_RequestMeshRole(mesh_role_t role);
 system_err_t FunctionManager_GetNetworkStatus(InternetManagerStatus_t *out);
 

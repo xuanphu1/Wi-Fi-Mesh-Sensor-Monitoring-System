@@ -11,9 +11,15 @@ import FirmwareCard from '../../src/components/FirmwareCard';
 export default function FirmwareScreen() {
   const gateway = useMeshStore((s) => s.gateway);
   const nodesByIp = useMeshStore((s) => s.nodes);
+  const hasHttpBackend = useMeshStore((s) => s.hasHttpBackend);
+  const apiBaseUrl = useMeshStore((s) => s.apiBaseUrl);
   const nodes = Object.values(nodesByIp);
   
-  const firmwareQuery = useQuery({ queryKey: ['firmware'], queryFn: listFirmware });
+  const firmwareQuery = useQuery({
+    queryKey: ['firmware', apiBaseUrl],
+    queryFn: listFirmware,
+    enabled: hasHttpBackend,
+  });
 
   const variants = nodes.reduce<Record<string, number>>((acc, node) => {
     acc[node.firmwareVersion] = (acc[node.firmwareVersion] || 0) + 1;
@@ -45,7 +51,7 @@ export default function FirmwareScreen() {
       return {
         title: `${item.object} Firmware`,
         version: item.version,
-        releaseTime: new Date(item.uploadedAt).toLocaleDateString(),
+        releaseTime: item.uploadedAt ? new Date(item.uploadedAt).toLocaleDateString() : 'N/A',
         size: `${(item.size / 1024 / 1024).toFixed(1)} MB`,
         iconColor,
         isLatest: index === 0

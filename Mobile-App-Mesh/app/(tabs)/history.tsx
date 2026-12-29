@@ -7,6 +7,8 @@ import { LineChart as GiftedLineChart } from 'react-native-gifted-charts';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { getHistoryMeta, getHistorySeries } from '../../src/services/modules/history';
 import { getSensorTypeByName, getFieldsForSensorType } from '../../src/constants/mesh';
+import { useMeshStore } from '../../src/store/useMeshStore';
+import type { HistoryMacRow } from '../../src/types/mesh';
 import SelectorCard from '../../src/components/SelectorCard';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useHistoryFilterStore } from '../../src/store/useHistoryFilterStore';
@@ -41,10 +43,31 @@ export default function HistoryScreen() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [tempDate, setTempDate] = useState(new Date());
 
-  // Queries
-  const metaQuery = useQuery({ queryKey: ['history-meta'], queryFn: () => getHistoryMeta(200) });
-  
-  const macs = metaQuery.data || [];
+  const hasHttpBackend = useMeshStore((s) => s.hasHttpBackend);
+  const apiBaseUrl = useMeshStore((s) => s.apiBaseUrl);
+  const localHistory = useMeshStore((s) => s.localHistory);
+
+  // Queries (only run against HTTP backend in Server / Local LAN modes)
+  const metaQuery = useQuery({
+    queryKey: ['history-meta', apiBaseUrl],
+    queryFn: () => getHistoryMeta(200),
+    enabled: hasHttpBackend,
+  });
+
+  const localMacs: HistoryMacRow[] = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    localHistory.forEach((item) => {
+      if (!item.mac) return;
+      if (!map.has(item.mac)) map.set(item.mac, new Set());
+      if (item.sensorName) map.get(item.mac)!.add(item.sensorName);
+    });
+    return Array.from(map.entries()).map(([mac, sensors]) => ({
+      mac,
+      sensors: Array.from(sensors),
+    }));
+  }, [localHistory]);
+
+  const macs = hasHttpBackend ? metaQuery.data || [] : localMacs;
   
   // Derived state
   const availableSensors = useMemo(() => {
@@ -90,12 +113,27 @@ export default function HistoryScreen() {
   }, [timeRange, customStartTime]);
 
   const seriesQuery = useQuery({
-    queryKey: ['history-series', selectedMac, selectedSensorName, selectedField, from, to],
+    queryKey: ['history-series', apiBaseUrl, selectedMac, selectedSensorName, selectedField, from, to],
     queryFn: () => getHistorySeries({ mac: selectedMac, sensorName: selectedSensorName, field: selectedField, from, to, limit: 2000 }),
-    enabled: Boolean(selectedMac && selectedSensorName && selectedField),
+    enabled: hasHttpBackend && Boolean(selectedMac && selectedSensorName && selectedField),
   });
 
-  const items = seriesQuery.data || [];
+  const items = useMemo(() => {
+    if (hasHttpBackend) {
+      return seriesQuery.data || [];
+    }
+    const fromMs = new Date(from).getTime();
+    const toMs = new Date(to).getTime();
+    return localHistory.filter((it) => {
+      if (selectedMac && it.mac !== selectedMac) return false;
+      if (selectedSensorName && it.sensorName !== selectedSensorName) return false;
+      if (selectedField && it.field !== selectedField) return false;
+      const tMs = new Date(it.time).getTime();
+      if (Number.isFinite(fromMs) && tMs < fromMs) return false;
+      if (Number.isFinite(toMs) && tMs > toMs) return false;
+      return true;
+    });
+  }, [hasHttpBackend, seriesQuery.data, localHistory, selectedMac, selectedSensorName, selectedField, from, to]);
 
   // Compute Statistics
   const stats = useMemo(() => {

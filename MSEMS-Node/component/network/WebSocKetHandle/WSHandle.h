@@ -15,6 +15,13 @@ extern "C" {
 #define WS_HANDLE_URL_MAX_LEN 128
 #define WS_HANDLE_DEFAULT_NVS_NAMESPACE "websocket"
 #define WS_HANDLE_DEFAULT_NVS_KEY "ws_url"
+#define WS_HANDLE_TARGET_NVS_KEY "ws_target"
+
+typedef enum {
+  WS_HANDLE_TARGET_LOCAL = 0,   /**< ws://systemmsems.local:9090/ws (mDNS) */
+  WS_HANDLE_TARGET_SERVER = 1,  /**< wss://systemmsems.msems.click/ws (Cloud) */
+  WS_HANDLE_TARGET_CUSTOM = 2,  /**< Custom URL saved in NVS via Captive Portal */
+} ws_handle_target_t;
 
 typedef enum {
   WS_HANDLE_EVENT_CONNECTED = 0,
@@ -61,12 +68,18 @@ esp_err_t WSHandle_Deinit(void);
 
 bool WSHandle_IsStarted(void);
 bool WSHandle_IsConnected(void);
+bool WSHandle_TakeRestartRequest(void);
 esp_websocket_client_handle_t WSHandle_GetClient(void);
+
+esp_err_t WSHandle_SelectTarget(ws_handle_target_t target);
+ws_handle_target_t WSHandle_GetTarget(void);
 
 esp_err_t WSHandle_SetUrl(const char *url);
 const char *WSHandle_GetUrl(void);
 esp_err_t WSHandle_SaveUrl(const char *url);
 esp_err_t WSHandle_LoadUrl(char *url, size_t len);
+esp_err_t WSHandle_ResolveLocalUrl(const char *url, char *resolved_out,
+                                   size_t resolved_sz);
 
 esp_err_t WSHandle_SendText(const char *text, TickType_t timeout_ticks);
 esp_err_t WSHandle_SendBinary(const void *data, size_t len,

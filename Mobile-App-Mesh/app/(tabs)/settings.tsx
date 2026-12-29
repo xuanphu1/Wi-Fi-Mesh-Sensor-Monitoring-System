@@ -46,8 +46,8 @@ export default function SettingsScreen() {
       route: '/settings/data-history'
     },
     {
-      title: 'Gateway',
-      subtitle: 'Root, UART, WebSocket and server settings',
+      title: 'Gateway & Connection',
+      subtitle: '1. Server Cloud • 2. Mạng Local LAN • 3. Gateway Wi-Fi AP',
       icon: <Router size={24} color="#3b82f6" />, // Blue
       iconColor: '#3b82f6',
       route: '/settings/gateway'
