@@ -90,6 +90,20 @@ static void get_timestamp(char value[20]) {
   snprintf(value, 20, "%s", "1970-01-01T00:00:00");
 }
 
+static inline int effective_telemetry_mesh_level(void) {
+  if (MeshManager_IsStandaloneRunning()) {
+    return 255;
+  }
+  int mesh_level = esp_mesh_lite_get_level();
+  if (mesh_level <= 0 && MeshManager_IsRoot()) {
+    mesh_level = 1;
+  }
+  if (mesh_level < 0) {
+    return 0;
+  }
+  return mesh_level > 255 ? 255 : mesh_level;
+}
+
 int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
                          uint32_t sequence) {
   if (buffer == NULL || data == NULL || capacity < 64) {
@@ -112,10 +126,7 @@ int mesh_telemetry_build(char *buffer, size_t capacity, DataManager_t *data,
   }
   int is_charging = data->objectInfo.batteryInfo.is_charging ? 1 : 0;
 
-  int mesh_level = esp_mesh_lite_get_level();
-  if (mesh_level <= 0 && MeshManager_IsRoot()) {
-    mesh_level = 1;
-  }
+  int mesh_level = effective_telemetry_mesh_level();
 
   size_t offset = 0;
   if (!append_format(buffer, capacity, &offset,
@@ -242,10 +253,7 @@ int mesh_telemetry_build_binary(uint8_t *buffer, size_t capacity,
     flags |= 0x02U;
   }
 
-  int mesh_level = esp_mesh_lite_get_level();
-  if (mesh_level <= 0 && MeshManager_IsRoot()) {
-    mesh_level = 1;
-  }
+  int mesh_level = effective_telemetry_mesh_level();
   if (mesh_level < 0) {
     mesh_level = 0;
   } else if (mesh_level > 255) {
@@ -424,10 +432,7 @@ int mesh_telemetry_build_sensor_v4_float(
   uint8_t mac[6] = {0};
   (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
 
-  int mesh_level = esp_mesh_lite_get_level();
-  if (mesh_level <= 0 && MeshManager_IsRoot()) {
-    mesh_level = 1;
-  }
+  int mesh_level = effective_telemetry_mesh_level();
   if (mesh_level < 0) {
     mesh_level = 0;
   } else if (mesh_level > 255) {
@@ -524,10 +529,7 @@ int mesh_telemetry_build_node_status_v5(
     flags |= MESH_V5_FLAG_PPS_ACTIVE;
   }
 
-  int mesh_level = esp_mesh_lite_get_level();
-  if (mesh_level <= 0 && MeshManager_IsRoot()) {
-    mesh_level = 1;
-  }
+  int mesh_level = effective_telemetry_mesh_level();
   if (mesh_level < 0) {
     mesh_level = 0;
   } else if (mesh_level > 255) {

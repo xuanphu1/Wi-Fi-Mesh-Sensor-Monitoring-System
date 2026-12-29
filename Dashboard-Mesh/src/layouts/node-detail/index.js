@@ -681,7 +681,7 @@ function NodeDetail() {
       { label: tr("Name", "Tên Node"), value: node.name || "Mesh Node" },
       { label: "Node IP / MAC", value: node.ip || node.id || "—", mono: true },
       { label: tr("Status", "Trạng thái"), badge: node.online ? { text: "Online", tone: "success" } : { text: "Offline", tone: "error" } },
-      { label: "Mesh Level", badge: { text: node.meshLevel === 0 || node.meshLevel === 1 ? "ROOT (L1)" : node.meshLevel != null ? `Level ${node.meshLevel}` : "—", tone: node.meshLevel === 0 || node.meshLevel === 1 ? "info" : "neutral" } },
+      { label: "Mesh Level", badge: { text: node.meshLevel === 255 ? "Wi-Fi Standalone" : node.meshLevel === 0 || node.meshLevel === 1 ? "ROOT (L1)" : node.meshLevel != null ? `Level ${node.meshLevel}` : "—", tone: node.meshLevel === 255 ? "success" : node.meshLevel === 0 || node.meshLevel === 1 ? "info" : "neutral" } },
       { label: "Gateway", value: node.gw_id || "gw-default", mono: true },
       { label: "Firmware", value: node.firmwareVersion || "0.0.0", mono: true },
       { label: "Schema Version", value: node.schemaVersion != null ? `v${node.schemaVersion}` : "—", mono: true },

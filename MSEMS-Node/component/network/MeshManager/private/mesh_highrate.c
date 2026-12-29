@@ -1168,7 +1168,8 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
       flags |= MESH_V4_FLAG_RTC_VALID;
     }
     p[1] = flags;
-    p[2] = (uint8_t)esp_mesh_lite_get_level();
+    p[2] = MeshManager_IsStandaloneRunning() ? 255U
+                                             : (uint8_t)esp_mesh_lite_get_level();
     p[3] = batch->port;
     memcpy(p + 4, mac, 6);
     p[10] = batch->stress_test ? 255U : batch->sensor_type;
@@ -1220,7 +1221,8 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
         "{\"v\":%d,\"type\":\"burst\",\"seq\":%" PRIu32
         ",\"n\":%d,\"M\":\"%s\",\"fs\":%u,\"t0\":%" PRIu64
         ",\"p\":%u,\"s\":%u,\"st\":%d,\"wt\":%d,\"pk\":%u,\"enc\":\"i16_b64\",\"cnt\":%u,\"b64\":\"%s\"}",
-        MESH_TELEMETRY_JSON_SCHEMA, batch->seq, esp_mesh_lite_get_level(),
+        MESH_TELEMETRY_JSON_SCHEMA, batch->seq,
+        MeshManager_IsStandaloneRunning() ? 255 : esp_mesh_lite_get_level(),
         mac_string, (unsigned)batch->rate_hz, batch->t0_ms,
         (unsigned)batch->port, (unsigned)batch->scale, st_flag, wt_flag,
         (unsigned)batch->peak, (unsigned)batch->count, b64);
@@ -1236,7 +1238,8 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
       "{\"v\":%d,\"type\":\"burst\",\"seq\":%" PRIu32
       ",\"n\":%d,\"M\":\"%s\",\"fs\":%u,\"t0\":%" PRIu64
       ",\"p\":%u,\"s\":%u,\"st\":%d,\"wt\":%d,\"pk\":%u,\"enc\":\"i16_json\",\"cnt\":%u,\"d\":[",
-      MESH_TELEMETRY_JSON_SCHEMA, batch->seq, esp_mesh_lite_get_level(),
+      MESH_TELEMETRY_JSON_SCHEMA, batch->seq,
+      MeshManager_IsStandaloneRunning() ? 255 : esp_mesh_lite_get_level(),
       mac_string, (unsigned)batch->rate_hz, batch->t0_ms,
       (unsigned)batch->port, (unsigned)batch->scale, st_flag, wt_flag,
       (unsigned)batch->peak, (unsigned)batch->count);

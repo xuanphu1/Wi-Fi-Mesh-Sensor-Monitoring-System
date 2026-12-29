@@ -553,7 +553,7 @@ export default function MeshMap() {
       const tooltipHtml = `
         <div style="background:#131A27;color:#F1F5F9;padding:10px 12px;border-radius:8px;border:1px solid #2D3B54;min-width:205px;font-family:inherit;box-shadow:0 8px 20px rgba(0,0,0,0.45);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px;">
-            <span style="font-weight:700;font-size:10px;letter-spacing:0.05em;color:${palette.primary};text-transform:uppercase;">Mesh Node L${meshLevel}</span>
+            <span style="font-weight:700;font-size:10px;letter-spacing:0.05em;color:${palette.primary};text-transform:uppercase;">${meshLevel === 255 ? "Wi-Fi Standalone Node" : `Mesh Node L${meshLevel}`}</span>
             <span style="font-size:10px;font-weight:600;color:${isOnline ? "#22C55E" : "#EF4444"};">${isOnline ? "ONLINE" : "OFFLINE"}</span>
           </div>
           <div style="font-size:13px;font-weight:600;margin-bottom:4px;">${safeName}</div>
@@ -572,7 +572,7 @@ export default function MeshMap() {
       const popupHtml = `
         <div style="background:#131A27;color:#F1F5F9;padding:12px 14px;border-radius:8px;border:1px solid #2D3B54;min-width:220px;font-family:inherit;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <span style="font-weight:700;font-size:11px;color:${palette.primary};text-transform:uppercase;">Mesh Node L${meshLevel}</span>
+            <span style="font-weight:700;font-size:11px;color:${palette.primary};text-transform:uppercase;">${meshLevel === 255 ? "Wi-Fi Standalone Node" : `Mesh Node L${meshLevel}`}</span>
             <span style="font-size:10px;font-weight:600;color:${isOnline ? "#22C55E" : "#EF4444"};">${isOnline ? "ONLINE" : "OFFLINE"}</span>
           </div>
           <div style="font-size:13px;font-weight:600;margin-bottom:4px;">${safeName}</div>
@@ -988,7 +988,7 @@ export default function MeshMap() {
               </MenuItem>
               {nodes.map((n) => (
                 <MenuItem key={`node-${n.mac || n.id}`} value={`node:${n.mac || n.id}`}>
-                  [Node L{n.meshLevel ?? 1}] {n.nodeName || n.name || n.mac || n.id}
+                  [{n.meshLevel === 255 ? "Wi-Fi Node" : `Node L${n.meshLevel ?? 1}`}] {n.nodeName || n.name || n.mac || n.id}
                 </MenuItem>
               ))}
             </Select>

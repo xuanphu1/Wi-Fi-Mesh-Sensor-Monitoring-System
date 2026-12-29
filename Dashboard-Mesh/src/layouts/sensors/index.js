@@ -58,7 +58,7 @@ function Sensors() {
       if (!byNode.has(id)) {
         byNode.set(id, {
           id,
-          name: s.meshLevel != null ? `Mesh L${s.meshLevel}` : "Mesh Node",
+          name: s.meshLevel === 255 ? "Wi-Fi Node" : s.meshLevel != null ? `Mesh L${s.meshLevel}` : "Mesh Node",
         });
       }
     });
@@ -124,7 +124,7 @@ function Sensors() {
           id: mac,
           mac,
           ip: mac,
-          name: s.meshLevel != null ? `Mesh L${s.meshLevel}` : mac,
+          name: s.meshLevel === 255 ? "Wi-Fi Node" : s.meshLevel != null ? `Mesh L${s.meshLevel}` : mac,
           meshLevel: s.meshLevel,
           online: true,
           _portMap: new Map(),
@@ -356,7 +356,7 @@ function Sensors() {
                         </NavLink>
                         {item.meshLevel != null && (
                           <span style={{ color: TOKENS.textMuted, marginLeft: 8, fontSize: "0.75rem" }}>
-                            L{item.meshLevel}
+                            {item.meshLevel === 255 ? "Wi-Fi" : `L${item.meshLevel}`}
                           </span>
                         )}
                       </td>

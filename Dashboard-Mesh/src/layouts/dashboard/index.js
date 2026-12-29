@@ -376,7 +376,7 @@ function Dashboard() {
                           {node.ip || node.id || "—"}
                         </Typography>
                         <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25 }} noWrap>
-                          {node.meshLevel != null ? `L${node.meshLevel}` : "Mesh"} · FW {node.firmwareVersion || "—"} · Last seen{" "}
+                          {node.meshLevel === 255 ? "Wi-Fi" : node.meshLevel != null ? `L${node.meshLevel}` : "Mesh"} · FW {node.firmwareVersion || "—"} · Last seen{" "}
                           {node.lastSeenIso ? new Date(node.lastSeenIso).toLocaleTimeString([], { hour12: false }) : "—"}
                         </Typography>
                       </Box>
@@ -468,7 +468,7 @@ function Dashboard() {
                             {row.nodeIp}
                           </NavLink>
                           <span style={{ color: TOKENS.textMuted, marginLeft: 8, fontSize: "0.75rem" }}>
-                            L{row.meshLevel ?? "?"}
+                            {row.meshLevel === 255 ? "Wi-Fi" : `L${row.meshLevel ?? "?"}`}
                           </span>
                         </td>
                         <td style={{ color: TOKENS.textSecondary, fontFamily: TOKENS.fontMono }}>P{row.port}</td>

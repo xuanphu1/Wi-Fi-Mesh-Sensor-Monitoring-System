@@ -108,6 +108,7 @@ function normalizeGatewayStatus(msg) {
   return {
     gw_id: gwId,
     mesh_id: meshId,
+    standalone: Boolean(msg.standalone || meshId === "standalone"),
     name: msg.name || msg.gw_name ? String(msg.name || msg.gw_name) : (gwId === "gw-default" ? "Gateway 1 - Central Station" : gwId),
     location: msg.location ? String(msg.location) : (gwId === "gw-default" ? "Primary Zone" : ""),
     mac: msg.mac || msg.sta_mac ? String(msg.mac || msg.sta_mac) : "",
@@ -1330,9 +1331,10 @@ export function MeshRealtimeProvider({ children }) {
 
     const list = Array.from(registry.values())
       .filter((e) => {
-        // Sensor Nodes list strictly excludes Gateway records (<0) and Root Coordinator (0 or 1);
-        // Root Coordinator is tracked separately in rootStatusByGw / rootNodes.
-        if (e.meshLevel != null && Number(e.meshLevel) <= 1) return false;
+        // Sensor Nodes list excludes Gateway records (<0) and Mesh Root Coordinator (0 or 1),
+        // while keeping Standalone Wi-Fi nodes (meshLevel === 255 or mesh_id === "standalone").
+        const isStandalone = Number(e.meshLevel) === 255 || e.mesh_id === "standalone";
+        if (!isStandalone && e.meshLevel != null && Number(e.meshLevel) <= 1) return false;
         if (e.schemaVersion != null && Number(e.schemaVersion) < 0) return false;
         const idLower = String(e.id || e.ip || "").trim().toLowerCase();
         if (gwIdsOnly.has(idLower)) return false;
@@ -1342,19 +1344,21 @@ export function MeshRealtimeProvider({ children }) {
         const age = now - e.lastSeenMs;
         const online = wsOpen && age < UNIFIED_STALE_MS;
         const ml = e.meshLevel != null ? Number(e.meshLevel) : null;
-        const isRoot = ml === 0 || ml === 1;
+        const isStandalone = ml === 255 || e.mesh_id === "standalone";
+        const isRoot = !isStandalone && (ml === 0 || ml === 1);
 
         return {
           id: e.id,
           mac: e.ip || e.id,
-          name: e.name || (isRoot ? "Root Node" : "Mesh Node"),
+          name: e.name || (isStandalone ? "Wi-Fi Node" : isRoot ? "Root Node" : "Mesh Node"),
           nodeName: e.name || "",
           location: e.location ? e.location : `${e.ip} · ${e.portCount ?? 0} sensors · schema v${e.schemaVersion ?? "?"}`,
           nodeLocation: e.location || "",
           latitude: e.latitude != null ? Number(e.latitude) : null,
           longitude: e.longitude != null ? Number(e.longitude) : null,
           notes: e.notes || "",
-          type: isRoot ? "ROOT" : ml != null && Number.isFinite(ml) ? `MESH L${ml}` : "MESH",
+          type: isStandalone ? "STANDALONE" : isRoot ? "ROOT" : ml != null && Number.isFinite(ml) ? `MESH L${ml}` : "MESH",
+          standalone: isStandalone,
           gw_id: e.gw_id || "gw-default",
           mesh_id: e.mesh_id || "mesh-default",
           meshLevel: ml,

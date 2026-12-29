@@ -314,7 +314,7 @@ function Nodes() {
         type: (
           <Box
             component="span"
-            sx={statusBadgeSx(n.meshLevel === 0 || n.meshLevel === 1 ? "info" : "neutral")}
+            sx={statusBadgeSx(n.meshLevel === 255 ? "success" : n.meshLevel === 0 || n.meshLevel === 1 ? "info" : "neutral")}
           >
             {n.type || "MESH"}
           </Box>
