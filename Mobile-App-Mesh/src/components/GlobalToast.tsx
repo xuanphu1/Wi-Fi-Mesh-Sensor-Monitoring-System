@@ -14,7 +14,7 @@ export default function GlobalToast() {
   const opacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    let timeout: NodeJS.Timeout;
+    let timeout: ReturnType<typeof setTimeout>;
 
     if (visible) {
       Animated.parallel([

@@ -1,7 +1,10 @@
 #include "SD_Card.h"
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
+#include "driver/spi_master.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 sdmmc_card_t *sdcard = NULL; // Global handle for SD API wrappers
 static bool s_sd_bus_ready = false;
@@ -19,6 +22,35 @@ static void sd_set_cs_idle_high(void)
     gpio_set_level(CONFIG_CS_SDCARD, 1);
 }
 
+/**
+ * Send >= 128 dummy SPI clocks (16 bytes of 0xFF) at 400 kHz with CS held HIGH.
+ * Per SD Physical Spec, cards (especially picky 32GB SDHC cards) require >= 74
+ * clock cycles with CS=HIGH after power-up to cleanly enter SPI mode.
+ */
+static void sd_send_wakeup_clocks(spi_host_device_t host_id)
+{
+    sd_set_cs_idle_high();
+    spi_device_interface_config_t dev_cfg = {
+        .clock_speed_hz = 400000,
+        .mode = 0,
+        .spics_io_num = -1,
+        .queue_size = 1,
+    };
+    spi_device_handle_t dummy_dev = NULL;
+    if (spi_bus_add_device(host_id, &dev_cfg, &dummy_dev) != ESP_OK)
+    {
+        return;
+    }
+    uint8_t ff_buf[16];
+    memset(ff_buf, 0xFF, sizeof(ff_buf));
+    spi_transaction_t t = {
+        .length = sizeof(ff_buf) * 8U,
+        .tx_buffer = ff_buf,
+    };
+    (void)spi_device_polling_transmit(dummy_dev, &t);
+    (void)spi_bus_remove_device(dummy_dev);
+}
+
 static esp_err_t init_sd_card_internal(bool quiet)
 {
     if (sdcard != NULL)
@@ -33,6 +65,7 @@ static esp_err_t init_sd_card_internal(bool quiet)
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = CONFIG_SPI_HOST_SDCARD;
+    host.command_timeout_ms = 1000;
 
     sd_set_cs_idle_high();
     if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD))
@@ -55,13 +88,12 @@ static esp_err_t init_sd_card_internal(bool quiet)
             .max_transfer_sz = 4000,
         };
 
-        // DMA channel 2 for SPI host (see IDF SD SPI examples)
-        esp_err_t bus_ret = spi_bus_initialize(host.slot, &bus_cfg, 2);
+        esp_err_t bus_ret = spi_bus_initialize(host.slot, &bus_cfg, SPI_DMA_CH_AUTO);
         if (bus_ret != ESP_OK && bus_ret != ESP_ERR_INVALID_STATE)
         {
             if (!quiet)
             {
-                printf("Failed to initialize VSPI bus (DMA ch 2). Err: 0x%x\n", bus_ret);
+                printf("Failed to initialize SPI bus. Err: 0x%x\n", bus_ret);
             }
             return bus_ret;
         }
@@ -81,7 +113,43 @@ static esp_err_t init_sd_card_internal(bool quiet)
         esp_log_level_set("diskio_sdmmc", ESP_LOG_NONE);
     }
 
-    esp_err_t ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_config, &mount_config, &sdcard);
+    /*
+     * Adaptive SPI frequency ladder:
+     * MSEMS-Node routes SPI through GPIO Matrix (MISO=GPIO34 has no internal pull-up),
+     * so 20 MHz default often times out (0x107) on slower 32GB SDHC cards.
+     * Step down automatically from 10 MHz -> 4 MHz -> 1 MHz -> 400 kHz.
+     */
+    static const uint32_t k_full_freqs_khz[] = {10000, 4000, 1000, 400};
+    static const uint32_t k_quiet_freqs_khz[] = {4000, 400};
+    const uint32_t *freqs = quiet ? k_quiet_freqs_khz : k_full_freqs_khz;
+    size_t freq_count = quiet ? (sizeof(k_quiet_freqs_khz) / sizeof(k_quiet_freqs_khz[0]))
+                              : (sizeof(k_full_freqs_khz) / sizeof(k_full_freqs_khz[0]));
+
+    esp_err_t ret = ESP_FAIL;
+    uint32_t mounted_khz = 0;
+
+    for (size_t i = 0; i < freq_count; i++)
+    {
+        host.max_freq_khz = (int)freqs[i];
+        sd_send_wakeup_clocks((spi_host_device_t)host.slot);
+        ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_config, &mount_config, &sdcard);
+        if (ret == ESP_OK)
+        {
+            mounted_khz = freqs[i];
+            break;
+        }
+        sdcard = NULL;
+        sd_set_cs_idle_high();
+        /* ESP_FAIL means SPI init succeeded but FATFS mount failed (e.g. exFAT/GPT); no need to slow SPI */
+        if (ret == ESP_FAIL)
+        {
+            break;
+        }
+        if (i + 1U < freq_count)
+        {
+            vTaskDelay(pdMS_TO_TICKS(quiet ? 25 : 60));
+        }
+    }
 
     if (quiet)
     {
@@ -98,12 +166,21 @@ static esp_err_t init_sd_card_internal(bool quiet)
         sd_set_cs_idle_high();
         if (!quiet)
         {
-            printf("Failed to mount filesystem. err: 0x%x\n", ret);
+            if (ret == ESP_FAIL)
+            {
+                printf("Failed to mount filesystem (err: 0x%x) -> Card SPI OK, check FAT32/MBR format (not exFAT/GPT)!\n", ret);
+            }
+            else
+            {
+                printf("Failed to mount SD card after fallback down to 400 kHz (err: 0x%x) -> Check slot/3.3V cap/10k pull-up on MISO GPIO%d or card SPI support.\n",
+                       ret, (int)CONFIG_MISO_SDCARD);
+            }
         }
         return ret;
     }
 
-    printf("SD Card mounted successfully on VSPI (DMA ch 2)!\n");
+    printf("SD Card mounted successfully at %lu kHz (SPI host=%d)!\n",
+           (unsigned long)mounted_khz, (int)host.slot);
     sdmmc_card_print_info(stdout, sdcard);
     return ESP_OK;
 }
