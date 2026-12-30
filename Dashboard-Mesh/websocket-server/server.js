@@ -2204,7 +2204,11 @@ function connectLocalBridgeNow() {
 
   let ws;
   try {
-    ws = new WebSocket(targetUrl, { handshakeTimeout: 4000 });
+    const wsOpts = { handshakeTimeout: 10000 };
+    if (detectedApIp) {
+      wsOpts.localAddress = detectedApIp;
+    }
+    ws = new WebSocket(targetUrl, wsOpts);
   } catch (err) {
     localBridgeRuntime.status = "reconnecting";
     localBridgeRuntime.lastError = err.message;

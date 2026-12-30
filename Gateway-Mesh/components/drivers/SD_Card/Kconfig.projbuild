@@ -2,32 +2,32 @@ menu "SD Card Configuration"
 
 	config MISO_SDCARD
 		int "MISO Pin"
-		default 17
+		default 18
 		help
-			Config MISO Pin
+			Config MISO Pin (Gateway PCB: MISO1 = GPIO 18)
 
 	config MOSI_SDCARD
 		int "MOSI Pin"
-		default 18	
+		default 5
 		help
-			Config MOSI Pin
+			Config MOSI Pin (Gateway PCB: MOSI1 = GPIO 5)
 
 	config CLK_SDCARD
 		int "CLK Pin"
-		default 5
+		default 19
 		help
-			Config CLK Pin
+			Config CLK Pin (Gateway PCB: SCK1 = GPIO 19)
 
 	config CS_SDCARD
 		int "CS Pin"
-		default 19
+		default 23
 		help
-			Config CS Pin
+			Config CS Pin (Gateway PCB: CS_SD = GPIO 23)
 
 	config SPI_HOST_SDCARD
 		int "SPI Host"
-		default 3
+		default 1
 		help
-			Config SPI Host
+			Config SPI Host (1 = SPI2_HOST, separate from TFT on SPI3_HOST)
 endmenu
 

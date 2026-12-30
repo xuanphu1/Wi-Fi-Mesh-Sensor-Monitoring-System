@@ -300,41 +300,55 @@ void ws_handle_sd_command(cJSON *root, const char *raw_json) {
                             : 1800U;
     if (chunk_sz > 1800U) chunk_sz = 1800U;
 
-    static char s_gw_b64[2500];
-    static char s_gw_chunk_resp[3100];
+    char *gw_b64 = (char *)malloc(2500);
+    char *gw_chunk_resp = (char *)malloc(3100);
+    if (gw_b64 == NULL || gw_chunk_resp == NULL) {
+      free(gw_b64);
+      free(gw_chunk_resp);
+      ESP_LOGE(TAG_WEBSOCKET, "OOM allocating SD chunk response buffers");
+      return;
+    }
     uint32_t fsize = 0;
     uint16_t raw_rd = 0;
     bool eof = true;
     esp_err_t rd_err = sd_storage_read_chunk_b64(
-        rel_path, offset, chunk_sz, s_gw_b64, sizeof(s_gw_b64), &fsize, &raw_rd, &eof);
+        rel_path, offset, chunk_sz, gw_b64, 2500, &fsize, &raw_rd, &eof);
     int n = snprintf(
-        s_gw_chunk_resp, sizeof(s_gw_chunk_resp),
+        gw_chunk_resp, 3100,
         "{\"type\":\"sd_chunk\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
         "\"req_id\":\"%s\",\"ok\":%s,\"path\":\"%s\",\"offset\":%lu,\"size\":%lu,"
         "\"len\":%u,\"eof\":%s,\"b64\":\"%s\"}",
         gw_id_buf, mac_buf, req_id, (rd_err == ESP_OK) ? "true" : "false",
         rel_path, (unsigned long)offset, (unsigned long)fsize,
         (unsigned)raw_rd, eof ? "true" : "false",
-        (rd_err == ESP_OK) ? s_gw_b64 : "");
-    if (n > 0 && (size_t)n < sizeof(s_gw_chunk_resp)) {
-      ws_send_text_locked(s_gw_chunk_resp, (size_t)n, pdMS_TO_TICKS(5000));
+        (rd_err == ESP_OK) ? gw_b64 : "");
+    if (n > 0 && (size_t)n < 3100) {
+      ws_send_text_locked(gw_chunk_resp, (size_t)n, pdMS_TO_TICKS(5000));
     }
+    free(gw_b64);
+    free(gw_chunk_resp);
     return;
   }
 
   if (strcmp(action, "list") == 0) {
     const cJSON *j_page = cJSON_GetObjectItem(root, "page");
     int page = cJSON_IsNumber(j_page) ? j_page->valueint : 0;
-    static char s_gw_files[2400];
-    static char s_gw_list_resp[3000];
+    char *gw_files = (char *)malloc(2400);
+    char *gw_list_resp = (char *)malloc(3000);
+    if (gw_files == NULL || gw_list_resp == NULL) {
+      free(gw_files);
+      free(gw_list_resp);
+      ESP_LOGE(TAG_WEBSOCKET, "OOM allocating SD list response buffers");
+      return;
+    }
     bool has_more = false;
     int total = 0;
     esp_err_t lerr = sd_storage_list_files_json(
-        s_gw_files, sizeof(s_gw_files), page, 20, &has_more, &total);
+        gw_files, 2400, page, 20, &has_more, &total);
     gw_sd_status_t st = {0};
     sd_storage_get_status(&st);
     int n = snprintf(
-        s_gw_list_resp, sizeof(s_gw_list_resp),
+        gw_list_resp, 3000,
         "{\"type\":\"sd_resp\",\"scope\":\"gateway\",\"gw_id\":\"%s\",\"mac\":\"%s\","
         "\"req_id\":\"%s\",\"action\":\"list\",\"ok\":%s,\"state\":\"%s\",\"mounted\":%s,"
         "\"total_kb\":%lu,\"free_kb\":%lu,\"used_pct\":%u,\"boot_cnt\":%lu,"
@@ -345,10 +359,12 @@ void ws_handle_sd_command(cJSON *root, const char *raw_json) {
         (unsigned long)st.total_kb, (unsigned long)st.free_kb, (unsigned)st.used_pct,
         (unsigned long)st.boot_cnt, st.cur_dir, st.cur_file,
         page, has_more ? "true" : "false", total,
-        (lerr == ESP_OK) ? s_gw_files : "[]");
-    if (n > 0 && (size_t)n < sizeof(s_gw_list_resp)) {
-      ws_send_text_locked(s_gw_list_resp, (size_t)n, pdMS_TO_TICKS(5000));
+        (lerr == ESP_OK) ? gw_files : "[]");
+    if (n > 0 && (size_t)n < 3000) {
+      ws_send_text_locked(gw_list_resp, (size_t)n, pdMS_TO_TICKS(5000));
     }
+    free(gw_files);
+    free(gw_list_resp);
     return;
   }
 

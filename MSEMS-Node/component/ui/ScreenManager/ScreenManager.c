@@ -532,7 +532,7 @@ void ScreenDashboard(DataManager_t *data) {
   bool have_net_st = (FunctionManager_GetNetworkStatus(&net_st) == MRS_OK);
   char rssi_str[16] = "--dBm";
   if (have_net_st && net_st.mode == INTERNET_MODE_WIFI_DIRECT_AP) {
-    snprintf(rssi_str, sizeof(rssi_str), "AP:Open");
+    snprintf(rssi_str, sizeof(rssi_str), "AP:WPA2");
   } else if (data->objectInfo.wifiInfo.wifiStatus == CONNECTED || is_wifi_connected()) {
     snprintf(rssi_str, sizeof(rssi_str), "%ddBm", wifi_manager_get_rssi());
   }

@@ -1,4 +1,4 @@
 {
-  "mode": "auto",
+  "mode": "local_ap",
   "url": "ws://192.168.4.1/ws"
 }

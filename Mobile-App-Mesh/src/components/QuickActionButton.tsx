@@ -11,56 +11,53 @@ interface QuickActionButtonProps {
   style?: ViewStyle;
 }
 
-export default function QuickActionButton({ icon, title, subtitle, onPress, style }: QuickActionButtonProps) {
+export default function QuickActionButton({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  style,
+}: QuickActionButtonProps) {
   return (
     <TouchableOpacity style={[styles.container, style]} onPress={onPress} activeOpacity={0.7}>
-      <View style={styles.iconContainer}>
+      <View style={styles.topRow}>
         {icon}
+        <ChevronRight size={14} color={COLORS.textMuted} />
       </View>
-      <View style={styles.textContainer}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.subtitle}>{subtitle}</Text>
-      </View>
-      <View style={styles.chevronContainer}>
-        <ChevronRight size={16} color={COLORS.secondary} />
-      </View>
+      <Text style={styles.title} numberOfLines={1}>
+        {title}
+      </Text>
+      <Text style={styles.subtitle} numberOfLines={1}>
+        {subtitle}
+      </Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: COLORS.surfaceLight,
+    backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    padding: SIZES.medium,
-    width: 140,
-    marginRight: SIZES.small,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 12,
+    width: 136,
+    marginRight: 8,
   },
-  iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    justifyContent: 'center',
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SIZES.small,
-  },
-  textContainer: {
-    flex: 1,
+    marginBottom: 10,
   },
   title: {
     color: COLORS.textMain,
-    fontSize: SIZES.font,
-    fontWeight: 'bold',
-    marginBottom: 4,
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 2,
   },
   subtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small - 1,
+    color: COLORS.textMuted,
+    fontSize: 11,
   },
-  chevronContainer: {
-    position: 'absolute',
-    top: SIZES.medium,
-    right: SIZES.medium,
-  }
 });

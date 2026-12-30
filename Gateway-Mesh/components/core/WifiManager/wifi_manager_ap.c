@@ -275,24 +275,27 @@ void wifi_init_ap(void)
 
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ctx->ap_netif));
 
-    wifi_config_t wifi_config = {
-        .ap =
-            {
-                .ssid = AP_SSID,
-                .ssid_len = strlen(AP_SSID),
-                .password = "",
-                .max_connection = AP_MAX_CONN,
-                .authmode = WIFI_AUTH_OPEN,
-                .channel = AP_CHANNEL,
-            },
-    };
+    const char *ap_pass = (strlen(AP_PASSWORD) >= 8) ? AP_PASSWORD : "12345678";
+    wifi_config_t wifi_config = {0};
+    strncpy((char *)wifi_config.ap.ssid, AP_SSID, sizeof(wifi_config.ap.ssid) - 1);
+    wifi_config.ap.ssid_len = (uint8_t)strlen((const char *)wifi_config.ap.ssid);
+    strncpy((char *)wifi_config.ap.password, ap_pass, sizeof(wifi_config.ap.password) - 1);
+    wifi_config.ap.max_connection = AP_MAX_CONN;
+    wifi_config.ap.beacon_interval = 100;
+    wifi_config.ap.dtim_period = 1;
+    wifi_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    wifi_config.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+    wifi_config.ap.pmf_cfg.capable = false;
+    wifi_config.ap.pmf_cfg.required = false;
+    wifi_config.ap.channel = AP_CHANNEL;
 
     // APSTA giúp captive portal vẫn phát AP và đồng thời quét được Wi-Fi xung quanh.
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
+    esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_start();
 
-    ESP_LOGI(WIFI_TAG, "WiFi AP started with SSID: %s (No password required)", AP_SSID);
+    ESP_LOGI(WIFI_TAG, "WiFi AP started with SSID: %s (WPA2-PSK, pass=%s)", AP_SSID, ap_pass);
     ESP_LOGI(WIFI_TAG, "AP IP address: %s", ctx->ap_ip);
 
     if (ctx->dns_server_task_handle == NULL) {

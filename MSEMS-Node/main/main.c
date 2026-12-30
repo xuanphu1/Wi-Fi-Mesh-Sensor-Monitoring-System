@@ -134,6 +134,10 @@ void app_main(void) {
     ErrorCodes_PushError(DataManager.error_code, DATA_MANAGER_ERROR_CAPACITY,
                          MRS_ERR_DS3231_INIT_FAILED);
   }
+
+  // Mount SD Card BEFORE starting Wi-Fi/Mesh radio (FunctionManager_Init)
+  // to avoid 3.3V TX current spikes & RF coupling onto MISO GPIO34 during CMD0.
+  (void)StorageManager_Init();
 #endif
 
   ESP_ERROR_CHECK(FunctionManager_Init(&DataManager));
@@ -148,11 +152,10 @@ void app_main(void) {
 
   SystemPerformance_Init();
 
-  // Storage Manager Init (Only on ESP32)
+  // Storage Manager Task (Only on ESP32)
   // Always start task & bind DataManager even if SD card is missing at boot,
   // so later Remount/SafeEject clears error codes and immediately starts logging.
 #if defined(CONFIG_IDF_TARGET_ESP32)
-  (void)StorageManager_Init();
   StorageManager_StartTask(&DataManager);
 #endif
 

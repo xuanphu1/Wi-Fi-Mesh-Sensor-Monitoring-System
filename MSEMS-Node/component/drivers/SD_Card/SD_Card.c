@@ -2,6 +2,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
 #include "driver/spi_master.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -41,14 +42,72 @@ static void sd_send_wakeup_clocks(spi_host_device_t host_id)
     {
         return;
     }
-    uint8_t ff_buf[16];
-    memset(ff_buf, 0xFF, sizeof(ff_buf));
+    DMA_ATTR static uint8_t s_ff_buf[16];
+    memset(s_ff_buf, 0xFF, sizeof(s_ff_buf));
     spi_transaction_t t = {
-        .length = sizeof(ff_buf) * 8U,
-        .tx_buffer = ff_buf,
+        .length = sizeof(s_ff_buf) * 8U,
+        .tx_buffer = s_ff_buf,
     };
     (void)spi_device_polling_transmit(dummy_dev, &t);
     (void)spi_bus_remove_device(dummy_dev);
+}
+
+static void sd_probe_raw_cmd0(spi_host_device_t host_id)
+{
+    sd_set_cs_idle_high();
+    int miso_idle = gpio_get_level(CONFIG_MISO_SDCARD);
+
+    spi_device_interface_config_t dev_cfg = {
+        .clock_speed_hz = 200000,
+        .mode = 0,
+        .spics_io_num = -1,
+        .queue_size = 1,
+    };
+    spi_device_handle_t dev = NULL;
+    if (spi_bus_add_device(host_id, &dev_cfg, &dev) != ESP_OK)
+    {
+        printf("[SD ] raw CMD0 probe: spi_bus_add_device failed\n");
+        return;
+    }
+
+    DMA_ATTR static uint8_t tx_buf[24];
+    DMA_ATTR static uint8_t rx_buf[24];
+
+    /* 1. Send 80+ dummy clocks with CS=HIGH */
+    memset(tx_buf, 0xFF, 10);
+    memset(rx_buf, 0x00, 10);
+    spi_transaction_t t_wake = {
+        .length = 10 * 8U,
+        .tx_buffer = tx_buf,
+        .rx_buffer = rx_buf,
+    };
+    (void)spi_device_polling_transmit(dev, &t_wake);
+
+    /* 2. Assert CS=LOW, send CMD0 (0x40 00 00 00 00 95) + 10 dummy bytes */
+    gpio_set_level(CONFIG_CS_SDCARD, 0);
+    tx_buf[0] = 0xFF;
+    tx_buf[1] = 0x40;
+    tx_buf[2] = 0x00;
+    tx_buf[3] = 0x00;
+    tx_buf[4] = 0x00;
+    tx_buf[5] = 0x00;
+    tx_buf[6] = 0x95;
+    memset(&tx_buf[7], 0xFF, 10);
+    memset(rx_buf, 0x00, 17);
+    spi_transaction_t t_cmd0 = {
+        .length = 17 * 8U,
+        .tx_buffer = tx_buf,
+        .rx_buffer = rx_buf,
+    };
+    esp_err_t tx_err = spi_device_polling_transmit(dev, &t_cmd0);
+    gpio_set_level(CONFIG_CS_SDCARD, 1);
+
+    (void)spi_bus_remove_device(dev);
+
+    printf("[SD ] raw CMD0 probe (200kHz, err=0x%x): MISO_idle=%d, RX[7..16]=%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+           (unsigned)tx_err, miso_idle,
+           rx_buf[7], rx_buf[8], rx_buf[9], rx_buf[10], rx_buf[11],
+           rx_buf[12], rx_buf[13], rx_buf[14], rx_buf[15], rx_buf[16]);
 }
 
 static esp_err_t init_sd_card_internal(bool quiet)
@@ -67,11 +126,25 @@ static esp_err_t init_sd_card_internal(bool quiet)
     host.slot = CONFIG_SPI_HOST_SDCARD;
     host.command_timeout_ms = 1000;
 
-    sd_set_cs_idle_high();
-    if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD))
+    if (!quiet)
     {
-        gpio_set_pull_mode(CONFIG_MISO_SDCARD, GPIO_PULLUP_ONLY);
+        printf("[SD ] initSDCard: host.slot=%d (CS=%d, MISO=%d, MOSI=%d, CLK=%d)\n",
+               (int)host.slot, (int)CONFIG_CS_SDCARD, (int)CONFIG_MISO_SDCARD,
+               (int)CONFIG_MOSI_SDCARD, (int)CONFIG_CLK_SDCARD);
     }
+
+    sd_set_cs_idle_high();
+    /* Explicitly configure MISO via gpio_config() so ESP32 RTC IO mux (e.g. GPIO34/ADC1_CH6)
+     * is deinitialized (rtc_gpio_deinit) and digital input buffer is enabled before SPI init. */
+    gpio_config_t miso_cfg = {
+        .pin_bit_mask = 1ULL << CONFIG_MISO_SDCARD,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&miso_cfg);
+
     if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MOSI_SDCARD))
     {
         gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
@@ -172,6 +245,7 @@ static esp_err_t init_sd_card_internal(bool quiet)
             }
             else
             {
+                sd_probe_raw_cmd0((spi_host_device_t)host.slot);
                 printf("Failed to mount SD card after fallback down to 400 kHz (err: 0x%x) -> Check slot/3.3V cap/10k pull-up on MISO GPIO%d or card SPI support.\n",
                        ret, (int)CONFIG_MISO_SDCARD);
             }

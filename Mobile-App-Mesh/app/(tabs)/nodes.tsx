@@ -1,24 +1,16 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Plus, Server, Search, Filter } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
-import { COLORS, SIZES } from '../../src/constants/theme';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { Search, Filter } from 'lucide-react-native';
+import AppHeader from '../../src/components/AppHeader';
 import NodeCard from '../../src/components/NodeCard';
+import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useMeshStore } from '../../src/store/useMeshStore';
 
 export default function NodesScreen() {
-  const router = useRouter();
   const nodesRecord = useMeshStore((s) => s.nodes);
   const allNodes = Object.values(nodesRecord);
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Fallback mock arrays for visuals as per plan
-  const MOCK_BOARD_TYPES = ['ESP32-S3', 'ESP32', 'ESP8266', 'ESP32', 'ESP32-S2'];
-  const MOCK_RSSI = ['-45 dBm', '-52 dBm', '-61 dBm', '-48 dBm', '-67 dBm'];
-  const CHIP_COLORS = [COLORS.success, COLORS.primary, COLORS.warning, COLORS.info, '#ff288d'];
-
   const [statusFilter, setStatusFilter] = useState<'All' | 'Online' | 'Offline'>('All');
 
   const handleFilterToggle = () => {
@@ -27,260 +19,161 @@ export default function NodesScreen() {
     else setStatusFilter('All');
   };
 
-  // If there are no nodes in the store yet, we provide some dummy ones so the UI looks exactly like the mockup.
-  let sourceNodes = allNodes.length > 0 ? allNodes : [
-    { ip: '192.168.1.101', name: 'ESP Living Room', status: 'Online' as const },
-    { ip: '192.168.1.102', name: 'ESP Bedroom', status: 'Online' as const },
-    { ip: '192.168.1.103', name: 'ESP Kitchen', status: 'Online' as const },
-    { ip: '192.168.1.104', name: 'ESP Garage', status: 'Offline' as const },
-    { ip: '192.168.1.105', name: 'ESP Outdoor', status: 'Online' as const },
-  ];
-
-  const displayNodes = sourceNodes.filter((node) => {
-    const q = searchQuery.toLowerCase();
-    const matchSearch = (node.name && node.name.toLowerCase().includes(q)) || 
-                        (node.ip && node.ip.toLowerCase().includes(q));
-    
-    let matchStatus = true;
-    if (statusFilter === 'Online') matchStatus = node.status === 'Online';
-    if (statusFilter === 'Offline') matchStatus = node.status === 'Offline';
-
-    return matchSearch && matchStatus;
+  const displayNodes = allNodes.filter((node) => {
+    const q = searchQuery.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      (node.name && node.name.toLowerCase().includes(q)) ||
+      (node.ip && node.ip.toLowerCase().includes(q));
+    if (statusFilter === 'Online') return matchSearch && node.status === 'Online';
+    if (statusFilter === 'Offline') return matchSearch && node.status === 'Offline';
+    return matchSearch;
   });
+
+  const onlineCount = allNodes.filter((n) => n.status === 'Online').length;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Nodes</Text>
-          <Text style={styles.headerSubtitle}>Manage your mesh network nodes</Text>
-        </View>
-      </View>
+      <AppHeader
+        title="Mesh Nodes"
+        subtitle={`${onlineCount}/${allNodes.length} online`}
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Search Bar */}
+        {/* Search & Filter */}
         <View style={styles.searchSection}>
           <View style={styles.searchContainer}>
-            <Search size={20} color={COLORS.secondary} style={styles.searchIcon} />
+            <Search size={15} color={COLORS.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search nodes..."
-              placeholderTextColor={COLORS.secondary}
+              placeholder="Search node name or MAC..."
+              placeholderTextColor={COLORS.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
           </View>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[
-              styles.filterButton, 
-              statusFilter !== 'All' && { backgroundColor: `${COLORS.primary}20`, borderColor: COLORS.primary }
+              styles.filterButton,
+              statusFilter !== 'All' && styles.filterButtonActive,
             ]}
             onPress={handleFilterToggle}
+            activeOpacity={0.7}
           >
-            <Filter size={20} color={statusFilter !== 'All' ? COLORS.primary : COLORS.secondary} />
+            <Filter
+              size={15}
+              color={statusFilter !== 'All' ? COLORS.primary : COLORS.secondary}
+            />
           </TouchableOpacity>
         </View>
 
-        {/* Section Title */}
+        {/* Section Header */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>
-            {statusFilter === 'All' ? 'Connected Nodes' : statusFilter === 'Online' ? 'Online Nodes' : 'Offline Nodes'} ({displayNodes.length})
+            {statusFilter === 'All'
+              ? 'ALL NODES'
+              : statusFilter === 'Online'
+                ? 'ONLINE NODES'
+                : 'OFFLINE NODES'}{' '}
+            ({displayNodes.length})
           </Text>
-          <View style={styles.onlineIndicator}>
-            <Text style={styles.onlineText}>{statusFilter}</Text>
-            <View style={[styles.onlineDot, statusFilter === 'Offline' && { backgroundColor: COLORS.error }]} />
-          </View>
+          <Text style={[styles.filterTag, MONO_TEXT]}>{statusFilter.toUpperCase()}</Text>
         </View>
 
-        {/* Nodes List */}
-        <View style={styles.listContainer}>
-          {displayNodes.map((node, index) => (
+        {/* Node List */}
+        {displayNodes.length === 0 ? (
+          <View style={styles.emptyPanel}>
+            <Text style={styles.emptyTitle}>No Mesh Nodes</Text>
+            <Text style={styles.emptySub}>
+              {allNodes.length === 0
+                ? 'Waiting for live Mesh Node telemetry packets...'
+                : 'No nodes match your current search/filter.'}
+            </Text>
+          </View>
+        ) : (
+          displayNodes.map((node) => (
             <NodeCard
               key={node.ip}
-              name={node.name}
+              name={node.name || node.ip}
               ip={node.ip}
               status={node.status}
-              boardType={MOCK_BOARD_TYPES[index % MOCK_BOARD_TYPES.length]}
-              rssi={MOCK_RSSI[index % MOCK_RSSI.length]}
-              colorHex={CHIP_COLORS[index % CHIP_COLORS.length]}
-              isMain={index === 0}
+              boardType={`ESP32 · L${node.meshLevel || 1}${node.firmwareVersion ? ` · v${node.firmwareVersion.replace(/^v/i, '')}` : ''}`}
+              rssi={
+                node.parentRssi !== undefined ? `${node.parentRssi} dBm` : '--'
+              }
+              isMain={node.meshLevel === 0}
             />
-          ))}
-        </View>
-
+          ))
+        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: SIZES.large,
-    paddingVertical: SIZES.medium,
-  },
-  headerTitleContainer: {
-    flex: 1,
-  },
-  headerSubtitle: {
-    fontSize: SIZES.small,
-    color: COLORS.secondary,
-  },
-  headerTitle: {
-    fontSize: SIZES.extraLarge,
-    fontWeight: 'bold',
-    color: COLORS.textMain,
-  },
-  scrollContent: {
-    padding: SIZES.large,
-    paddingBottom: 40,
-  },
-  heroCard: {
-    borderRadius: SIZES.cardRadius,
-    padding: SIZES.large,
-    marginBottom: SIZES.xl,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
-  },
-  heroContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  heroTextContent: {
-    flex: 1,
-    paddingRight: SIZES.medium,
-  },
-  heroTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.small,
-    marginBottom: SIZES.small,
-  },
-  heroIconContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: 'rgba(138, 43, 226, 0.2)', // Purple tint
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  heroTitle: {
-    color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
-  },
-  heroSubtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-    lineHeight: 18,
-  },
-  isoPlaceholder: {
-    width: 100,
-    height: 80,
-    position: 'relative',
-  },
-  isoBlock: {
-    position: 'absolute',
-    width: 24,
-    height: 18,
-    backgroundColor: '#3b2575',
-    borderTopWidth: 2,
-    borderTopColor: '#5e40b3',
-    borderLeftWidth: 2,
-    borderLeftColor: '#452b8c',
-    transform: [{ rotateX: '60deg' }, { rotateZ: '45deg' }],
-    zIndex: 2,
-  },
-  isoGlow: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    width: 80,
-    height: 60,
-    borderRadius: 40,
-    backgroundColor: '#8a2be2',
-    opacity: 0.15,
-    zIndex: 1,
-  },
+  container: { flex: 1, backgroundColor: COLORS.background },
+  scrollContent: { padding: 16, paddingBottom: 32 },
   searchSection: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.small,
-    marginBottom: SIZES.large,
+    gap: 8,
+    marginBottom: 14,
   },
   searchContainer: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
+    gap: 8,
+    backgroundColor: COLORS.surfaceWell,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: SIZES.medium,
-    height: 48,
-  },
-  searchIcon: {
-    marginRight: SIZES.small,
+    borderColor: COLORS.borderInput,
+    borderRadius: SIZES.wellRadius,
+    paddingHorizontal: 12,
+    height: 40,
   },
   searchInput: {
     flex: 1,
     color: COLORS.textMain,
-    fontSize: SIZES.font,
-    height: '100%',
+    fontSize: 13.5,
   },
   filterButton: {
-    width: 48,
-    height: 48,
+    width: 40,
+    height: 40,
+    borderRadius: SIZES.wellRadius,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: SIZES.radius,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  filterButtonActive: {
+    backgroundColor: COLORS.primaryTint,
+    borderColor: COLORS.primaryBorder,
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SIZES.medium,
-    paddingHorizontal: 4,
+    marginBottom: 10,
   },
   sectionTitle: {
-    color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    letterSpacing: 0.7,
   },
-  onlineIndicator: {
-    flexDirection: 'row',
+  filterTag: {
+    fontSize: 10.5,
+    color: COLORS.secondary,
+  },
+  emptyPanel: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radius,
+    padding: 28,
     alignItems: 'center',
     gap: 6,
   },
-  onlineText: {
-    color: COLORS.success,
-    fontSize: SIZES.small,
-    fontWeight: '500',
-  },
-  onlineDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.success,
-    shadowColor: COLORS.success,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
-  },
-  listContainer: {
-    paddingBottom: SIZES.xl,
-  }
+  emptyTitle: { fontSize: 14.5, fontWeight: '600', color: COLORS.textMain },
+  emptySub: { fontSize: 12.5, color: COLORS.textMuted, textAlign: 'center' },
 });

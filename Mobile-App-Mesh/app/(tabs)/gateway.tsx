@@ -3,17 +3,27 @@ import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { LineChart } from 'react-native-gifted-charts';
-import { Cpu, Database, Battery, Wifi, Clock, Thermometer, Zap, AlertTriangle, Activity, Settings } from 'lucide-react-native';
-import { COLORS, SIZES } from '../../src/constants/theme';
+import {
+  Cpu,
+  Database,
+  Battery,
+  Wifi,
+  Clock,
+  Thermometer,
+  Activity,
+  Settings,
+  HardDrive,
+} from 'lucide-react-native';
+import AppHeader from '../../src/components/AppHeader';
+import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useMeshStore } from '../../src/store/useMeshStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
 const formatUptime = (seconds: number) => {
-  const d = Math.floor(seconds / (3600 * 24));
-  const h = Math.floor((seconds % (3600 * 24)) / 3600);
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-
   if (d > 0) return `${d}d ${h}h`;
   if (h > 0) return `${h}h ${m}m`;
   if (m > 0) return `${m}m ${s}s`;
@@ -22,10 +32,10 @@ const formatUptime = (seconds: number) => {
 
 export default function GatewayScreen() {
   const router = useRouter();
-  const gateway = useMeshStore(state => state.gateway);
-  const isOnline = useMeshStore(state => state.isGatewayOnline());
-  const gatewaySeries = useMeshStore(state => state.gatewaySeries);
-  const connectionMode = useMeshStore(state => state.connectionMode);
+  const gateway = useMeshStore((state) => state.gateway);
+  const isOnline = useMeshStore((state) => state.isGatewayOnline());
+  const gatewaySeries = useMeshStore((state) => state.gatewaySeries);
+  const connectionMode = useMeshStore((state) => state.connectionMode);
   const isLocalApLink = connectionMode === 'gateway_ap' || gateway?.connection_mode === 'local_ap';
 
   const getBatteryColor = (percent: number) => {
@@ -34,195 +44,258 @@ export default function GatewayScreen() {
     return COLORS.error;
   };
 
-  const getWifiColor = (rssi: number) => {
-    if (rssi >= -50) return COLORS.success;
-    if (rssi >= -70) return COLORS.warning;
-    return COLORS.error;
-  };
+  const chartWidth = Math.max(220, Dimensions.get('window').width - 96);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Gateway</Text>
-          <Text style={styles.headerSubtitle}>{getModeLabel(connectionMode)}</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <AppHeader
+        title="Gateways"
+        subtitle={getModeLabel(connectionMode)}
+        right={
           <TouchableOpacity
             onPress={() => router.push('/settings/gateway' as any)}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 10,
-              backgroundColor: COLORS.surface,
-              borderWidth: 1,
-              borderColor: COLORS.border,
-              justifyContent: 'center',
-              alignItems: 'center',
-            }}
+            style={styles.iconBtn}
           >
             <Settings size={16} color={COLORS.secondary} />
           </TouchableOpacity>
-          <View style={[styles.statusBadge, { backgroundColor: isOnline ? COLORS.successDark : COLORS.warningDark }]}>
-            <View style={[styles.statusDot, { backgroundColor: isOnline ? COLORS.success : COLORS.warning }]} />
-            <Text style={[styles.statusText, { color: isOnline ? COLORS.success : COLORS.warning }]}>
-              {isOnline ? 'Online' : 'Offline'}
-            </Text>
-          </View>
-        </View>
-      </View>
+        }
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {!gateway ? (
-          <View style={styles.emptyState}>
-            <Activity size={48} color={COLORS.secondary} />
-            <Text style={styles.emptyText}>Waiting for Gateway status...</Text>
+          <View style={styles.emptyPanel}>
+            <Activity size={24} color={COLORS.textMuted} />
+            <Text style={styles.emptyTitle}>Waiting for Gateway</Text>
+            <Text style={styles.emptyText}>No gateway_status telemetry received yet.</Text>
           </View>
         ) : (
-          <View>
-            {/* Chart Section */}
-            <View style={styles.chartCard}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(0, 117, 255, 0.1)' }]}>
-                  <Cpu size={20} color={COLORS.primary} />
-                </View>
-                <Text style={styles.cardTitle}>CPU & RAM History (%)</Text>
+          <View style={{ gap: 12 }}>
+            {/* Identity & Status Strip */}
+            <View style={styles.identityPanel}>
+              <View>
+                <Text style={[styles.gwId, MONO_TEXT]}>{gateway.gw_id || 'Gateway'}</Text>
+                <Text style={[styles.gwSub, MONO_TEXT]}>
+                  FW v{(gateway.firmware_ver || gateway.firmware_version || '--').replace(/^v/i, '')} ·{' '}
+                  {gateway.sta_ip && gateway.sta_ip !== '0.0.0.0'
+                    ? gateway.sta_ip
+                    : isLocalApLink
+                      ? '192.168.4.1 (AP)'
+                      : 'No IP'}
+                </Text>
               </View>
-
-              <View style={styles.chartLegend}>
-                <View style={styles.legendItem}>
-                  <View style={[styles.legendColor, { backgroundColor: COLORS.primary }]} />
-                  <Text style={styles.legendText}>CPU</Text>
-                </View>
-                <View style={styles.legendItem}>
-                  <View style={[styles.legendColor, { backgroundColor: COLORS.warning }]} />
-                  <Text style={styles.legendText}>RAM</Text>
-                </View>
+              <View
+                style={[
+                  styles.statusBadge,
+                  {
+                    backgroundColor: isOnline ? COLORS.successDark : COLORS.errorDark,
+                    borderColor: isOnline ? COLORS.successBorder : COLORS.errorBorder,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: isOnline ? COLORS.success : COLORS.error },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.statusText,
+                    { color: isOnline ? COLORS.success : COLORS.error },
+                  ]}
+                >
+                  {isOnline ? 'Online' : 'Offline'}
+                </Text>
               </View>
-              <LineChart
-                data={gatewaySeries.length > 0 ? gatewaySeries.map(s => ({ value: s.cpu || 0 })) : [{ value: 0 }]}
-                data2={gatewaySeries.length > 0 ? gatewaySeries.map(s => ({ value: s.ram || 0 })) : [{ value: 0 }]}
-                width={Dimensions.get('window').width - (SIZES.large * 2) - 60}
-                height={120}
-                thickness={2}
-                thickness2={2}
-                color={COLORS.primary}
-                color2={COLORS.warning}
-                hideDataPoints
-                startFillColor={COLORS.primary}
-                endFillColor={COLORS.primary}
-                startOpacity={0.3}
-                endOpacity={0.0}
-                yAxisColor={COLORS.border}
-                xAxisColor={COLORS.border}
-                yAxisTextStyle={{ color: COLORS.secondary, fontSize: 10 }}
-                rulesColor={COLORS.border}
-                rulesType="dashed"
-                maxValue={100}
-                noOfSections={4}
-                stepValue={25}
-                areaChart
-                curved
-                isAnimated
-                animationDuration={800}
-                initialSpacing={0}
-                spacing={(Dimensions.get('window').width - (SIZES.large * 2) - 60) / Math.max(1, gatewaySeries.length - 1)}
-                yAxisLabelWidth={30}
-              />
             </View>
 
+            {/* CPU & RAM Chart Panel */}
+            <View style={styles.panel}>
+              <View style={styles.panelHeader}>
+                <View style={styles.titleRow}>
+                  <Cpu size={15} color={COLORS.secondary} />
+                  <Text style={styles.panelTitle}>CPU & RAM History (%)</Text>
+                </View>
+                <View style={styles.legendRow}>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: COLORS.primary }]} />
+                    <Text style={styles.legendText}>CPU</Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: COLORS.warning }]} />
+                    <Text style={styles.legendText}>RAM</Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.chartWell}>
+                <LineChart
+                  data={
+                    gatewaySeries.length > 1
+                      ? gatewaySeries.map((s) => ({ value: s.cpu || 0 }))
+                      : [{ value: 0 }, { value: 0 }]
+                  }
+                  data2={
+                    gatewaySeries.length > 1
+                      ? gatewaySeries.map((s) => ({ value: s.ram || 0 }))
+                      : [{ value: 0 }, { value: 0 }]
+                  }
+                  width={chartWidth}
+                  height={120}
+                  thickness={2}
+                  thickness2={2}
+                  color={COLORS.primary}
+                  color2={COLORS.warning}
+                  hideDataPoints
+                  startFillColor={COLORS.primary}
+                  endFillColor={COLORS.primary}
+                  startOpacity={0.14}
+                  endOpacity={0.0}
+                  yAxisColor={COLORS.borderSubtle}
+                  xAxisColor={COLORS.borderSubtle}
+                  yAxisTextStyle={{ color: COLORS.textMuted, fontSize: 10 }}
+                  rulesColor={COLORS.borderSubtle}
+                  rulesType="dashed"
+                  maxValue={100}
+                  noOfSections={4}
+                  stepValue={25}
+                  areaChart
+                  initialSpacing={0}
+                  spacing={chartWidth / Math.max(1, gatewaySeries.length - 1)}
+                  yAxisLabelWidth={30}
+                />
+              </View>
+            </View>
+
+            {/* Telemetry Cards Grid */}
             <View style={styles.grid}>
-              {/* CPU */}
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(0, 117, 255, 0.1)' }]}>
-                  <Cpu size={20} color={COLORS.primary} />
-                </View>
-                <Text style={styles.cardTitle}>CPU Load</Text>
-              </View>
-              <Text style={styles.cardValue}>{gateway.cpu_load_percent?.toFixed(1) || 0}%</Text>
-              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${Math.min(100, gateway.cpu_load_percent || 0)}%`, backgroundColor: COLORS.primary }]} />
-              </View>
-            </View>
-
-            {/* RAM */}
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(138, 43, 226, 0.1)' }]}>
-                  <Database size={20} color={COLORS.info} />
-                </View>
-                <Text style={styles.cardTitle}>RAM Usage</Text>
-              </View>
-              <Text style={styles.cardValue}>{gateway.ram_used_percent?.toFixed(1) || 0}%</Text>
-              <Text style={styles.cardSubValue}>{gateway.ram_used_kb || 0} KB used</Text>
-              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${Math.min(100, gateway.ram_used_percent || 0)}%`, backgroundColor: COLORS.info }]} />
-              </View>
-            </View>
-
-            {/* Battery */}
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(1, 247, 167, 0.1)' }]}>
-                  <Battery size={20} color={COLORS.success} />
-                </View>
-                <Text style={styles.cardTitle}>Power</Text>
-              </View>
-              <Text style={styles.cardValue}>{gateway.battery_percent?.toFixed(0) || 0}%</Text>
-              <Text style={styles.cardSubValue}>{gateway.battery_voltage_v?.toFixed(2) || 0}V • {gateway.power_source}</Text>
-              <View style={styles.progressBarBg}>
-                <View style={[styles.progressBarFill, { width: `${Math.min(100, gateway.battery_percent || 0)}%`, backgroundColor: getBatteryColor(gateway.battery_percent || 0) }]} />
-              </View>
-            </View>
-
-            {/* Network */}
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(255, 181, 71, 0.1)' }]}>
-                  <Wifi size={20} color={isLocalApLink ? COLORS.success : COLORS.warning} />
-                </View>
-                <Text style={styles.cardTitle}>Network</Text>
-              </View>
-              <Text style={styles.cardValue}>
-                {isLocalApLink && !gateway.wifi_rssi ? 'AP Direct' : `${gateway.wifi_rssi || 0} dBm`}
-              </Text>
-              <Text style={styles.cardSubValue}>
-                {gateway.wifi_ssid || (isLocalApLink ? 'ESP32 SoftAP' : 'Unknown')}
-              </Text>
-              <Text style={styles.cardSubValue}>
-                {gateway.sta_ip && gateway.sta_ip !== '0.0.0.0'
-                  ? gateway.sta_ip
-                  : isLocalApLink
-                    ? '192.168.4.1'
-                    : 'No IP'}
-              </Text>
-            </View>
-
-            {/* Temperature */}
-            {gateway.chip_temp_internal_supported && (
               <View style={styles.card}>
                 <View style={styles.cardHeader}>
-                  <View style={[styles.iconBox, { backgroundColor: 'rgba(255, 40, 92, 0.1)' }]}>
-                    <Thermometer size={20} color={COLORS.error} />
-                  </View>
-                  <Text style={styles.cardTitle}>Chip Temp</Text>
+                  <Cpu size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>CPU LOAD</Text>
                 </View>
-                <Text style={styles.cardValue}>{gateway.chip_temp_c !== null ? `${gateway.chip_temp_c.toFixed(1)}°C` : 'N/A'}</Text>
+                <Text style={[styles.cardValue, MONO_TEXT]}>
+                  {(gateway.cpu_load_percent ?? 0).toFixed(1)}%
+                </Text>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.min(100, gateway.cpu_load_percent || 0)}%`,
+                        backgroundColor: COLORS.primary,
+                      },
+                    ]}
+                  />
+                </View>
               </View>
-            )}
 
-            {/* Uptime */}
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(255, 255, 255, 0.1)' }]}>
-                  <Clock size={20} color={COLORS.textMain} />
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Database size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>RAM USAGE</Text>
                 </View>
-                <Text style={styles.cardTitle}>Uptime</Text>
+                <Text style={[styles.cardValue, MONO_TEXT]}>
+                  {(gateway.ram_used_percent ?? 0).toFixed(1)}%
+                </Text>
+                <Text style={[styles.cardSub, MONO_TEXT]}>{gateway.ram_used_kb || 0} KB used</Text>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.min(100, gateway.ram_used_percent || 0)}%`,
+                        backgroundColor: COLORS.warning,
+                      },
+                    ]}
+                  />
+                </View>
               </View>
-              <Text style={styles.cardValue}>{formatUptime(gateway.uptime_s || 0)}</Text>
-            </View>
+
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Battery size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>POWER</Text>
+                </View>
+                <Text style={[styles.cardValue, MONO_TEXT]}>
+                  {(gateway.battery_percent ?? 0).toFixed(0)}%
+                </Text>
+                <Text style={[styles.cardSub, MONO_TEXT]}>
+                  {(gateway.battery_voltage_v ?? 0).toFixed(2)}V · {gateway.power_source || '--'}
+                </Text>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.min(100, gateway.battery_percent || 0)}%`,
+                        backgroundColor: getBatteryColor(gateway.battery_percent || 0),
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Wifi size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>NETWORK</Text>
+                </View>
+                <Text style={[styles.cardValue, MONO_TEXT]}>
+                  {isLocalApLink && !gateway.wifi_rssi
+                    ? 'AP Direct'
+                    : `${gateway.wifi_rssi || 0} dBm`}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
+                  {gateway.wifi_ssid || (isLocalApLink ? 'ESP32 SoftAP' : '--')}
+                </Text>
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <HardDrive size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>SD STORAGE</Text>
+                </View>
+                <Text
+                  style={[
+                    styles.cardValue,
+                    MONO_TEXT,
+                    { color: gateway.sd_ready ? COLORS.success : COLORS.error },
+                  ]}
+                >
+                  {gateway.sd_ready ? `${gateway.sd_used_pct ?? 0}%` : 'Error'}
+                </Text>
+                <Text style={[styles.cardSub, MONO_TEXT]}>
+                  {gateway.sd_ready
+                    ? `${gateway.sd_free_mb ?? 0}/${gateway.sd_total_mb ?? 0} MB free`
+                    : gateway.sd_state || 'unmounted'}
+                </Text>
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Clock size={14} color={COLORS.secondary} />
+                  <Text style={styles.cardTitle}>UPTIME</Text>
+                </View>
+                <Text style={[styles.cardValue, MONO_TEXT]}>
+                  {formatUptime(gateway.uptime_s || 0)}
+                </Text>
+                <Text style={styles.cardSub}>
+                  {gateway.time_synced ? 'RTC synced' : 'RTC unsynced'}
+                </Text>
+              </View>
+
+              {gateway.chip_temp_internal_supported && (
+                <View style={styles.card}>
+                  <View style={styles.cardHeader}>
+                    <Thermometer size={14} color={COLORS.secondary} />
+                    <Text style={styles.cardTitle}>CHIP TEMP</Text>
+                  </View>
+                  <Text style={[styles.cardValue, MONO_TEXT]}>
+                    {gateway.chip_temp_c !== null ? `${gateway.chip_temp_c.toFixed(1)}°C` : 'N/A'}
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -232,145 +305,109 @@ export default function GatewayScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
+  container: { flex: 1, backgroundColor: COLORS.background },
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  header: {
+  scrollContent: { padding: 16, paddingBottom: 32 },
+  emptyPanel: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radius,
+    padding: 36,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '600', color: COLORS.textMain, marginTop: 4 },
+  emptyText: { fontSize: 12.5, color: COLORS.textMuted },
+  identityPanel: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SIZES.large,
-    paddingTop: SIZES.medium,
-    paddingBottom: SIZES.medium,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radius,
+    padding: 14,
   },
-  headerTitleContainer: {
-    flex: 1,
-  },
-  headerTitle: {
-    fontSize: SIZES.extraLarge,
-    fontWeight: 'bold',
-    color: COLORS.textMain,
-  },
-  headerSubtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-    marginTop: 2,
-  },
+  gwId: { fontSize: 15, fontWeight: '700', color: COLORS.textMain },
+  gwSub: { fontSize: 11.5, color: COLORS.textMuted, marginTop: 2 },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    gap: 5,
   },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusText: { fontSize: 11, fontWeight: '600' },
+  panel: {
+    backgroundColor: COLORS.surface,
+    borderRadius: SIZES.radius,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  statusText: {
-    fontSize: SIZES.small,
-    fontWeight: '600',
-  },
-  scrollContent: {
-    padding: SIZES.large,
-    paddingBottom: 100,
-  },
-  emptyState: {
-    flex: 1,
+  panelHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 100,
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
-  emptyText: {
-    color: COLORS.secondary,
-    marginTop: SIZES.medium,
-    fontSize: SIZES.font,
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  panelTitle: { fontSize: 13.5, fontWeight: '600', color: COLORS.textMain },
+  legendRow: { flexDirection: 'row', gap: 12 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 7, height: 7, borderRadius: 4 },
+  legendText: { fontSize: 11, color: COLORS.textMuted },
+  chartWell: {
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: SIZES.wellRadius,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    overflow: 'hidden',
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SIZES.medium,
     justifyContent: 'space-between',
-  },
-  chartCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.cardRadius,
-    padding: SIZES.medium,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: SIZES.medium,
-    overflow: 'hidden',
+    rowGap: 10,
   },
   card: {
-    width: '47%',
+    width: '48.5%',
     backgroundColor: COLORS.surface,
-    borderRadius: SIZES.cardRadius,
-    padding: SIZES.medium,
+    borderRadius: SIZES.radius,
+    padding: 13,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: SIZES.small,
   },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  iconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
   cardTitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.font,
-    fontWeight: '500',
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
   },
-  chartLegend: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 8,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginLeft: 16,
-  },
-  legendColor: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6,
-  },
-  legendText: {
-    fontSize: 12,
-    color: COLORS.secondary,
-  },
-  cardValue: {
-    color: COLORS.textMain,
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 4,
-  },
-  cardSubValue: {
-    color: COLORS.secondary,
-    fontSize: 12,
-    marginBottom: 4,
-  },
-  progressBarBg: {
+  cardValue: { fontSize: 20, fontWeight: '700', color: COLORS.textMain, marginBottom: 4 },
+  cardSub: { fontSize: 11.5, color: COLORS.textMuted, marginBottom: 6 },
+  progressTrack: {
     height: 4,
-    backgroundColor: COLORS.surfaceLight,
+    backgroundColor: COLORS.surfaceWell,
     borderRadius: 2,
-    marginTop: 8,
     overflow: 'hidden',
+    marginTop: 4,
   },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
+  progressFill: { height: '100%', borderRadius: 2 },
 });

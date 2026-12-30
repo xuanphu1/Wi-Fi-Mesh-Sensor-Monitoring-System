@@ -1,0 +1,144 @@
+import React from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { DrawerActions, useNavigation } from '@react-navigation/native';
+import { Menu } from 'lucide-react-native';
+import { COLORS, TOKENS } from '../constants/theme';
+import { useMeshStore } from '../store/useMeshStore';
+
+interface AppHeaderProps {
+  title: string;
+  subtitle?: string;
+  right?: React.ReactNode;
+  showConnectionDot?: boolean;
+}
+
+export default function AppHeader({
+  title,
+  subtitle,
+  right,
+  showConnectionDot = true,
+}: AppHeaderProps) {
+  const navigation = useNavigation();
+  const wsStatus = useMeshStore((s) => s.wsStatus);
+
+  const dotColor =
+    wsStatus === 'Connected'
+      ? COLORS.success
+      : wsStatus === 'Connecting'
+        ? COLORS.warning
+        : COLORS.error;
+
+  const openDrawer = () => {
+    navigation.dispatch(DrawerActions.openDrawer());
+  };
+
+  return (
+    <View style={styles.bar}>
+      <View style={styles.left}>
+        <TouchableOpacity
+          onPress={openDrawer}
+          style={styles.menuBtn}
+          activeOpacity={0.7}
+          accessibilityLabel="Open navigation menu"
+        >
+          <Menu size={18} color={COLORS.secondary} />
+        </TouchableOpacity>
+        <View style={styles.titleWrap}>
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+          {subtitle ? (
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      <View style={styles.right}>
+        {showConnectionDot && (
+          <View style={styles.connPill}>
+            <View style={[styles.dot, { backgroundColor: dotColor }]} />
+            <Text style={[styles.connText, { color: dotColor }]}>
+              {wsStatus === 'Connected' ? 'LIVE' : wsStatus === 'Connecting' ? 'SYNC' : 'OFF'}
+            </Text>
+          </View>
+        )}
+        {right}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.shell,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+    paddingHorizontal: 14,
+    height: 56,
+  },
+  left: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+    gap: 10,
+  },
+  menuBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  titleWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.textMain,
+    letterSpacing: -0.2,
+  },
+  subtitle: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    marginTop: 1,
+  },
+  right: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 8,
+  },
+  connPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  connText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontFamily: TOKENS.fontMono,
+    letterSpacing: 0.5,
+  },
+});

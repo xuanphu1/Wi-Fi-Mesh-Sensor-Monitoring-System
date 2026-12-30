@@ -1,28 +1,37 @@
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Wifi, Menu, Bell, Server, Activity, Clock, AlertTriangle, History, Settings, ShieldCheck, ShieldAlert } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import {
+  Wifi,
+  Bell,
+  Server,
+  Activity,
+  Clock,
+  AlertTriangle,
+  History,
+  Settings,
+  ShieldCheck,
+  ShieldAlert,
+  ChevronRight,
+  Map,
+  CloudUpload,
+} from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import { useState, useEffect } from 'react';
-import { COLORS, SIZES } from '../../src/constants/theme';
+import AppHeader from '../../src/components/AppHeader';
 import MetricTile from '../../src/components/MetricTile';
 import QuickActionButton from '../../src/components/QuickActionButton';
 import SystemChart from '../../src/components/SystemChart';
-
+import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useMeshStore } from '../../src/store/useMeshStore';
-import { useToastStore } from '../../src/store/useToastStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
 export default function DashboardScreen() {
   const router = useRouter();
-
   const [uptimeMs, setUptimeMs] = useState(0);
 
   useEffect(() => {
     const start = Date.now();
-    const interval = setInterval(() => {
-      setUptimeMs(Date.now() - start);
-    }, 1000);
+    const interval = setInterval(() => setUptimeMs(Date.now() - start), 1000);
     return () => clearInterval(interval);
   }, []);
 
@@ -30,27 +39,24 @@ export default function DashboardScreen() {
   const wsStatus = useMeshStore((s) => s.wsStatus);
   const connectionMode = useMeshStore((s) => s.connectionMode);
   const wsUrl = useMeshStore((s) => s.wsUrl);
-  const eventLog = useMeshStore((s) => s.eventLog);
   const allNodes = Object.values(nodesRecord);
-  const onlineCount = allNodes.filter(n => n.status === 'Online').length;
+  const onlineCount = allNodes.filter((n) => n.status === 'Online').length;
   const totalCount = allNodes.length;
 
-  // Calculate active sensors
   let activeSensorsCount = 0;
-  allNodes.filter(n => n.status === 'Online').forEach(n => {
-    const names = new Set();
-    n.sensorEntries?.forEach((e: any) => {
-      if (e.sensorName) names.add(e.sensorName);
+  allNodes
+    .filter((n) => n.status === 'Online')
+    .forEach((n) => {
+      const names = new Set<string>();
+      n.sensorEntries?.forEach((e) => {
+        if (e.sensorName) names.add(e.sensorName);
+      });
+      activeSensorsCount += names.size;
     });
-    activeSensorsCount += names.size;
-  });
 
-  // Calculate Last Seen
   let lastSeenMax = 0;
-  allNodes.forEach(n => {
-    if (n.lastSeen && n.lastSeen > lastSeenMax) {
-      lastSeenMax = n.lastSeen;
-    }
+  allNodes.forEach((n) => {
+    if (n.lastSeen && n.lastSeen > lastSeenMax) lastSeenMax = n.lastSeen;
   });
   const lastSeenStr = lastSeenMax > 0 ? new Date(lastSeenMax).toLocaleTimeString() : '--:--:--';
 
@@ -68,176 +74,163 @@ export default function DashboardScreen() {
   const HealthIcon = isHealthy ? ShieldCheck : ShieldAlert;
   const healthColor = isHealthy ? COLORS.success : COLORS.warning;
 
+  const statusColor =
+    wsStatus === 'Connected'
+      ? COLORS.success
+      : wsStatus === 'Connecting'
+        ? COLORS.warning
+        : COLORS.error;
+  const statusBg =
+    wsStatus === 'Connected'
+      ? COLORS.successDark
+      : wsStatus === 'Connecting'
+        ? COLORS.warningDark
+        : COLORS.errorDark;
+  const statusBorder =
+    wsStatus === 'Connected'
+      ? COLORS.successBorder
+      : wsStatus === 'Connecting'
+        ? COLORS.warningBorder
+        : COLORS.errorBorder;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View>
-            <Text style={styles.headerTitle}>Dashboard</Text>
-            <Text style={styles.headerSubtitle}>Overview of your ESP network</Text>
-          </View>
-        </View>
-        <TouchableOpacity 
-          style={styles.bellButton}
-          onPress={() => useToastStore.getState().showToast('Thông báo', 'Hệ thống đã hoạt động bình thường', 'info')}
-        >
-          <Bell size={20} color={COLORS.textMain} />
-          <View style={styles.bellBadge} />
-        </TouchableOpacity>
-      </View>
+      <AppHeader
+        title="Dashboard"
+        subtitle="Operations overview"
+        right={
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => router.push('/(tabs)/alerts' as any)}
+          >
+            <Bell size={16} color={errorsCount > 0 ? COLORS.warning : COLORS.secondary} />
+          </TouchableOpacity>
+        }
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Root Status Hero Card (tap to switch 3 connection modes) */}
+        {/* Connection Status Panel (flat, zero gradient, tap to switch 3 modes) */}
         <TouchableOpacity
-          activeOpacity={0.85}
+          style={styles.linkPanel}
+          activeOpacity={0.75}
           onPress={() => router.push('/settings/gateway' as any)}
         >
-        <LinearGradient
-          colors={['#101633', '#151e45']}
-          style={styles.heroCard}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-        >
-          <View style={styles.heroContent}>
-            <View style={styles.wifiContainer}>
-              <View style={styles.wifiGlow}>
-                <Wifi size={32} color="#fff" />
-              </View>
+          <View style={styles.linkTop}>
+            <View style={styles.linkTitleRow}>
+              <Wifi size={15} color={COLORS.secondary} />
+              <Text style={styles.linkModeLabel}>{getModeLabel(connectionMode)}</Text>
             </View>
-            
-            <View style={styles.heroTextContent}>
-              <Text style={styles.heroLabel}>{getModeLabel(connectionMode)}</Text>
-              <View style={styles.heroStatusRow}>
-                <Text style={styles.heroValue}>{wsStatus}</Text>
-                <View style={styles.heroBadge}>
-                  <Text style={styles.heroBadgeText}>
-                    {connectionMode === 'gateway_ap' ? 'AP Direct' : connectionMode === 'local' ? 'Local LAN' : 'Cloud'}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.heroDetail} numberOfLines={1}>
-                {wsUrl} • Chạm để đổi chế độ
-              </Text>
+            <View style={[styles.badge, { backgroundColor: statusBg, borderColor: statusBorder }]}>
+              <View style={[styles.dot, { backgroundColor: statusColor }]} />
+              <Text style={[styles.badgeText, { color: statusColor }]}>{wsStatus}</Text>
             </View>
-
-            {/* Placeholder for ESP Chip */}
-            <View style={styles.espChipPlaceholder}>
-              <View style={styles.chipBody}>
-                <Text style={styles.chipText}>ESP</Text>
-              </View>
-              <View style={[styles.chipPin, {top: 10, left: -4}]} />
-              <View style={[styles.chipPin, {top: 20, left: -4}]} />
-              <View style={[styles.chipPin, {top: 30, left: -4}]} />
-              <View style={[styles.chipPin, {top: 10, right: -4}]} />
-              <View style={[styles.chipPin, {top: 20, right: -4}]} />
-              <View style={[styles.chipPin, {top: 30, right: -4}]} />
-              <View style={styles.chipGlow} />
-            </View>
-            
-            <View style={styles.heroDot} />
           </View>
-        </LinearGradient>
+
+          <View style={styles.linkBottom}>
+            <Text style={[styles.linkUrl, MONO_TEXT]} numberOfLines={1}>
+              {wsUrl}
+            </Text>
+            <View style={styles.linkAction}>
+              <Text style={styles.linkActionText}>
+                {connectionMode === 'gateway_ap'
+                  ? 'AP Direct'
+                  : connectionMode === 'local'
+                    ? 'Local LAN'
+                    : 'Cloud'}
+              </Text>
+              <ChevronRight size={14} color={COLORS.textMuted} />
+            </View>
+          </View>
         </TouchableOpacity>
 
-        {/* Metrics Grid */}
+        {/* KPI Metrics Grid */}
         <View style={styles.grid}>
           <MetricTile
             title="Nodes"
-            value={totalCount > 0 ? `${onlineCount} / ${totalCount}` : '0 / 0'}
-            detail={totalCount > 0 ? "Network active" : "Waiting for nodes"}
-            accentColor={COLORS.info}
-            icon={<Server size={18} color="#fff" />}
+            value={`${onlineCount}/${totalCount}`}
+            detail={totalCount > 0 ? 'Mesh active' : 'Waiting for nodes'}
+            icon={<Server size={14} color={COLORS.secondary} />}
             onPress={() => router.push('/(tabs)/nodes')}
           />
           <MetricTile
             title="Sensors"
-            value={activeSensorsCount.toString()}
+            value={activeSensorsCount}
             detail="Active readers"
-            accentColor={COLORS.success}
-            icon={<Activity size={18} color="#fff" />}
+            icon={<Activity size={14} color={COLORS.secondary} />}
             onPress={() => router.push('/(tabs)/sensors')}
           />
           <MetricTile
             title="Last Seen"
             value={lastSeenStr}
-            detail="Latest data received"
-            accentColor={COLORS.primary}
-            icon={<Clock size={18} color="#fff" />}
+            detail="Latest telemetry"
+            icon={<Clock size={14} color={COLORS.secondary} />}
           />
           <MetricTile
-            title="Errors"
-            value={errorsCount.toString()}
-            detail={errorsCount === 0 ? "All clear" : "Check issues!"}
-            accentColor={errorsCount > 0 ? COLORS.error : COLORS.warning}
-            icon={<AlertTriangle size={18} color="#fff" />}
+            title="Alerts"
+            value={errorsCount}
+            detail={errorsCount === 0 ? 'All clear' : 'Faults detected'}
+            icon={
+              <AlertTriangle
+                size={14}
+                color={errorsCount > 0 ? COLORS.error : COLORS.secondary}
+              />
+            }
+            onPress={() => router.push('/(tabs)/alerts' as any)}
           />
         </View>
 
-        {/* System Chart */}
+        {/* Throughput Chart */}
         <SystemChart />
 
-        {/* Quick Actions */}
-        <View style={styles.quickActionsSection}>
-          <View style={styles.sectionHeaderRow}>
-            <Activity size={20} color={COLORS.primary} />
-            <View>
-              <Text style={styles.sectionTitle}>Quick Actions</Text>
-              <Text style={styles.sectionSubtitle}>Common actions and shortcuts</Text>
-            </View>
-          </View>
-          
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
-            <QuickActionButton 
-              icon={<Server size={20} color={COLORS.info} />}
-              title="Nodes"
-              subtitle="View all nodes"
-              onPress={() => router.push('/(tabs)/nodes')}
+        {/* Quick Navigation */}
+        <View style={styles.sectionBlock}>
+          <Text style={styles.sectionLabel}>QUICK ACCESS</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <QuickActionButton
+              icon={<Map size={16} color={COLORS.secondary} />}
+              title="Mesh Map"
+              subtitle="Topology view"
+              onPress={() => router.push('/(tabs)/map' as any)}
             />
-            <QuickActionButton 
-              icon={<Activity size={20} color={COLORS.success} />}
-              title="Sensors"
-              subtitle="View all sensors"
-              onPress={() => router.push('/(tabs)/sensors')}
-            />
-            <QuickActionButton 
-              icon={<History size={20} color={COLORS.primary} />}
+            <QuickActionButton
+              icon={<History size={16} color={COLORS.secondary} />}
               title="History"
-              subtitle="View history"
+              subtitle="Charts & CSV"
               onPress={() => router.push('/(tabs)/history')}
             />
-            <QuickActionButton 
-              icon={<Settings size={20} color={COLORS.secondary} />}
+            <QuickActionButton
+              icon={<CloudUpload size={16} color={COLORS.secondary} />}
+              title="Gateway OTA"
+              subtitle="Firmware rollout"
+              onPress={() => router.push('/(tabs)/ota-gateway' as any)}
+            />
+            <QuickActionButton
+              icon={<Settings size={16} color={COLORS.secondary} />}
               title="Settings"
-              subtitle="Configure system"
+              subtitle="System config"
               onPress={() => router.push('/(tabs)/settings')}
             />
           </ScrollView>
         </View>
 
-        {/* System Healthy Footer */}
-        <View style={[styles.footerBanner, { borderColor: isHealthy ? 'transparent' : COLORS.warning, borderWidth: isHealthy ? 0 : 1 }]}>
+        {/* System Health Strip */}
+        <View style={styles.footerBanner}>
           <View style={styles.footerLeft}>
-            <View style={[styles.shieldContainer, { backgroundColor: isHealthy ? COLORS.successDark : 'rgba(255, 171, 0, 0.2)' }]}>
-              <HealthIcon size={24} color={healthColor} />
-            </View>
+            <HealthIcon size={18} color={healthColor} />
             <View>
               <Text style={[styles.footerTitle, { color: healthColor }]}>
-                {isHealthy ? "System Healthy" : "Issues Detected"}
+                {isHealthy ? 'System Healthy' : 'Attention Needed'}
               </Text>
               <Text style={styles.footerSubtitle}>
-                {isHealthy ? "All systems operational" : `${errorsCount} error(s) found`}
+                {isHealthy ? 'All services nominal' : `${errorsCount} runtime fault(s) · link ${wsStatus}`}
               </Text>
             </View>
           </View>
           <View style={styles.footerRight}>
-            <Text style={styles.footerUptimeLabel}>App Uptime</Text>
-            <Text style={styles.footerUptime}>{formatUptime(uptimeMs)}</Text>
+            <Text style={styles.footerUptimeLabel}>UPTIME</Text>
+            <Text style={[styles.footerUptime, MONO_TEXT]}>{formatUptime(uptimeMs)}</Text>
           </View>
         </View>
-
       </ScrollView>
     </SafeAreaView>
   );
@@ -248,241 +241,143 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: SIZES.large,
-    paddingVertical: SIZES.medium,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.medium,
-  },
-  menuButton: {
-    padding: 4,
-  },
-  headerTitle: {
-    fontSize: SIZES.extraLarge,
-    fontWeight: 'bold',
-    color: COLORS.textMain,
-  },
-  headerSubtitle: {
-    fontSize: SIZES.small,
-    color: COLORS.secondary,
-  },
-  bellButton: {
-    padding: 8,
-    position: 'relative',
-  },
-  bellBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 8,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.success,
-    borderWidth: 1.5,
-    borderColor: COLORS.background,
-  },
-  scrollContent: {
-    padding: SIZES.large,
-    paddingBottom: 40,
-  },
-  heroCard: {
-    borderRadius: SIZES.cardRadius,
-    padding: SIZES.large,
-    marginBottom: SIZES.large,
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    overflow: 'hidden',
-  },
-  heroContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  wifiContainer: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(0, 117, 255, 0.1)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: SIZES.large,
   },
-  wifiGlow: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 15,
-    elevation: 10,
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
   },
-  heroTextContent: {
-    flex: 1,
-    zIndex: 2,
+  linkPanel: {
+    backgroundColor: COLORS.surface,
+    borderRadius: SIZES.radius,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 14,
+    marginBottom: 12,
+    gap: 10,
   },
-  heroLabel: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-    marginBottom: 4,
-  },
-  heroStatusRow: {
+  linkTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SIZES.small,
-    marginBottom: 4,
+    justifyContent: 'space-between',
   },
-  heroValue: {
+  linkTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  linkModeLabel: {
     color: COLORS.textMain,
-    fontSize: SIZES.extraLarge,
-    fontWeight: 'bold',
+    fontSize: 13.5,
+    fontWeight: '600',
   },
-  heroBadge: {
-    backgroundColor: COLORS.successDark,
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 12,
-  },
-  heroBadgeText: {
-    color: COLORS.success,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  heroDetail: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small - 1,
-  },
-  espChipPlaceholder: {
-    position: 'absolute',
-    right: -10,
-    top: -10,
-    width: 80,
-    height: 60,
-    justifyContent: 'center',
-    alignItems: 'center',
-    opacity: 0.8,
-    transform: [{ rotate: '15deg' }],
-  },
-  chipBody: {
-    width: 50,
-    height: 40,
-    backgroundColor: '#0a0e29',
-    borderRadius: 4,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: COLORS.primary,
-    justifyContent: 'center',
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  linkBottom: {
+    flexDirection: 'row',
     alignItems: 'center',
-    zIndex: 2,
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: SIZES.wellRadius,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 8,
   },
-  chipText: {
+  linkUrl: {
+    flex: 1,
+    color: COLORS.secondary,
+    fontSize: 11.5,
+  },
+  linkAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  linkActionText: {
     color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-  chipPin: {
-    position: 'absolute',
-    width: 8,
-    height: 4,
-    backgroundColor: COLORS.secondary,
-    borderRadius: 2,
-  },
-  chipGlow: {
-    position: 'absolute',
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    backgroundColor: COLORS.primary,
-    opacity: 0.1,
-    zIndex: 1,
-  },
-  heroDot: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.success,
-    shadowColor: COLORS.success,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 6,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    marginBottom: SIZES.base,
+    marginBottom: 4,
   },
-  quickActionsSection: {
-    marginBottom: SIZES.large,
+  sectionBlock: {
+    marginBottom: 12,
   },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SIZES.small,
-    marginBottom: SIZES.medium,
-  },
-  sectionTitle: {
-    color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
-  },
-  sectionSubtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-  },
-  quickActionsScroll: {
-    paddingRight: SIZES.large,
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    letterSpacing: 0.7,
+    marginBottom: 8,
   },
   footerBanner: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     borderRadius: SIZES.radius,
-    padding: SIZES.medium,
+    padding: 14,
   },
   footerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SIZES.medium,
-  },
-  shieldContainer: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.successDark,
-    justifyContent: 'center',
-    alignItems: 'center',
+    gap: 10,
+    flex: 1,
   },
   footerTitle: {
-    color: COLORS.success,
-    fontSize: SIZES.font,
-    fontWeight: 'bold',
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   footerSubtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+    marginTop: 1,
   },
   footerRight: {
     alignItems: 'flex-end',
   },
   footerUptimeLabel: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    fontSize: 10,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
   },
   footerUptime: {
+    fontSize: 12.5,
+    fontWeight: '600',
     color: COLORS.textMain,
-    fontSize: SIZES.font,
-    fontWeight: 'bold',
-  }
+    marginTop: 2,
+  },
 });

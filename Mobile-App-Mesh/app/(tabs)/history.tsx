@@ -1,29 +1,39 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TouchableWithoutFeedback, Dimensions, Platform, Alert } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Modal,
+  TouchableWithoutFeedback,
+  Dimensions,
+  Platform,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Filter, Globe, Cpu, LineChart, Clock, Download, ArrowDown, HardDrive, BarChart2 } from 'lucide-react-native';
+import {
+  Cpu,
+  Clock,
+  Download,
+  HardDrive,
+  BarChart2,
+} from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { LineChart as GiftedLineChart } from 'react-native-gifted-charts';
-import { COLORS, SIZES } from '../../src/constants/theme';
-import { getHistoryMeta, getHistorySeries } from '../../src/services/modules/history';
-import { getSensorTypeByName, getFieldsForSensorType } from '../../src/constants/mesh';
-import { useMeshStore } from '../../src/store/useMeshStore';
-import type { HistoryMacRow } from '../../src/types/mesh';
-import SelectorCard from '../../src/components/SelectorCard';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useHistoryFilterStore } from '../../src/store/useHistoryFilterStore';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
-const formatTableTime = (timestamp: string | number) => {
-  const d = new Date(timestamp);
-  if (isNaN(d.getTime())) return { date: '--/--/----', time: '--:--:--' };
-  
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  const date = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  return { date, time };
-};
+import AppHeader from '../../src/components/AppHeader';
+import SelectorCard from '../../src/components/SelectorCard';
+import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { getHistoryMeta, getHistorySeries } from '../../src/services/modules/history';
+import { getSensorTypeByName, getFieldsForSensorType } from '../../src/constants/mesh';
+import { useMeshStore } from '../../src/store/useMeshStore';
+import { useHistoryFilterStore } from '../../src/store/useHistoryFilterStore';
+import type { HistoryMacRow } from '../../src/types/mesh';
 
 const formatDuration = (ms: number) => {
   const h = Math.floor(ms / 3600000);
@@ -33,9 +43,17 @@ const formatDuration = (ms: number) => {
 };
 
 export default function HistoryScreen() {
-  const { 
-    selectedMac, selectedSensorName, selectedField, timeRange, customStartTime,
-    setSelectedMac, setSelectedSensorName, setSelectedField, setTimeRange, setCustomStartTime
+  const {
+    selectedMac,
+    selectedSensorName,
+    selectedField,
+    timeRange,
+    customStartTime,
+    setSelectedMac,
+    setSelectedSensorName,
+    setSelectedField,
+    setTimeRange,
+    setCustomStartTime,
   } = useHistoryFilterStore();
 
   const [modalVisible, setModalVisible] = useState(false);
@@ -47,7 +65,6 @@ export default function HistoryScreen() {
   const apiBaseUrl = useMeshStore((s) => s.apiBaseUrl);
   const localHistory = useMeshStore((s) => s.localHistory);
 
-  // Queries (only run against HTTP backend in Server / Local LAN modes)
   const metaQuery = useQuery({
     queryKey: ['history-meta', apiBaseUrl],
     queryFn: () => getHistoryMeta(200),
@@ -68,10 +85,9 @@ export default function HistoryScreen() {
   }, [localHistory]);
 
   const macs = hasHttpBackend ? metaQuery.data || [] : localMacs;
-  
-  // Derived state
+
   const availableSensors = useMemo(() => {
-    const selectedMacObj = macs.find(m => m.mac === selectedMac);
+    const selectedMacObj = macs.find((m) => m.mac === selectedMac);
     return selectedMacObj?.sensors || [];
   }, [macs, selectedMac]);
 
@@ -81,26 +97,28 @@ export default function HistoryScreen() {
     return getFieldsForSensorType(typeId);
   }, [selectedSensorName]);
 
-  // Auto-selection logic
   useEffect(() => {
-    if (macs.length > 0 && !selectedMac) {
-      setSelectedMac(macs[0].mac);
-    }
-  }, [macs, selectedMac]);
+    if (macs.length > 0 && !selectedMac) setSelectedMac(macs[0].mac);
+  }, [macs, selectedMac, setSelectedMac]);
 
   useEffect(() => {
-    if (availableSensors.length > 0 && (!selectedSensorName || !availableSensors.includes(selectedSensorName))) {
+    if (
+      availableSensors.length > 0 &&
+      (!selectedSensorName || !availableSensors.includes(selectedSensorName))
+    ) {
       setSelectedSensorName(availableSensors[0]);
     }
-  }, [availableSensors, selectedSensorName]);
+  }, [availableSensors, selectedSensorName, setSelectedSensorName]);
 
   useEffect(() => {
-    if (availableFields.length > 0 && (!selectedField || !availableFields.find(f => f.key === selectedField))) {
+    if (
+      availableFields.length > 0 &&
+      (!selectedField || !availableFields.find((f) => f.key === selectedField))
+    ) {
       setSelectedField(availableFields[0].key);
     }
-  }, [availableFields, selectedField]);
+  }, [availableFields, selectedField, setSelectedField]);
 
-  // Fetch Series
   const { from, to } = useMemo(() => {
     const end = new Date();
     let start = new Date();
@@ -108,20 +126,26 @@ export default function HistoryScreen() {
     else if (timeRange === '24h') start.setDate(end.getDate() - 1);
     else if (timeRange === '7d') start.setDate(end.getDate() - 7);
     else if (timeRange === 'custom' && customStartTime) start = new Date(customStartTime);
-    else start.setDate(end.getDate() - 1); // fallback
+    else start.setDate(end.getDate() - 1);
     return { from: start.toISOString(), to: end.toISOString() };
   }, [timeRange, customStartTime]);
 
   const seriesQuery = useQuery({
     queryKey: ['history-series', apiBaseUrl, selectedMac, selectedSensorName, selectedField, from, to],
-    queryFn: () => getHistorySeries({ mac: selectedMac, sensorName: selectedSensorName, field: selectedField, from, to, limit: 2000 }),
+    queryFn: () =>
+      getHistorySeries({
+        mac: selectedMac,
+        sensorName: selectedSensorName,
+        field: selectedField,
+        from,
+        to,
+        limit: 2000,
+      }),
     enabled: hasHttpBackend && Boolean(selectedMac && selectedSensorName && selectedField),
   });
 
   const items = useMemo(() => {
-    if (hasHttpBackend) {
-      return seriesQuery.data || [];
-    }
+    if (hasHttpBackend) return seriesQuery.data || [];
     const fromMs = new Date(from).getTime();
     const toMs = new Date(to).getTime();
     return localHistory.filter((it) => {
@@ -135,41 +159,32 @@ export default function HistoryScreen() {
     });
   }, [hasHttpBackend, seriesQuery.data, localHistory, selectedMac, selectedSensorName, selectedField, from, to]);
 
-  // Compute Statistics
   const stats = useMemo(() => {
     if (items.length === 0) return { min: 0, max: 0, avg: 0, total: 0, spanMs: 0 };
-    
     let min = items[0].value;
     let max = items[0].value;
     let sum = 0;
-    
     let minTime = new Date(items[0].time).getTime();
     let maxTime = minTime;
-
-    items.forEach(it => {
+    items.forEach((it) => {
       if (it.value < min) min = it.value;
       if (it.value > max) max = it.value;
       sum += it.value;
-      
       const t = new Date(it.time).getTime();
       if (t < minTime) minTime = t;
       if (t > maxTime) maxTime = t;
     });
-
-    return {
-      min, max, avg: sum / items.length, total: items.length, spanMs: maxTime - minTime
-    };
+    return { min, max, avg: sum / items.length, total: items.length, spanMs: maxTime - minTime };
   }, [items]);
 
   const chartData = useMemo(() => {
-    if (items.length === 0) return [{ value: 0 }];
-    // Reduce points if there are too many to draw smoothly
+    if (items.length === 0) return [{ value: 0 }, { value: 0 }];
     const step = Math.max(1, Math.floor(items.length / 100));
     const pts = [];
     for (let i = 0; i < items.length; i += step) {
       pts.push({ value: items[i].value });
     }
-    return pts;
+    return pts.length > 1 ? pts : [...pts, pts[0]];
   }, [items]);
 
   const openModal = (type: 'mac' | 'sensor' | 'field' | 'time') => {
@@ -177,87 +192,99 @@ export default function HistoryScreen() {
     setModalVisible(true);
   };
 
-  const activeFieldMeta = availableFields.find(f => f.key === selectedField);
+  const activeFieldMeta = availableFields.find((f) => f.key === selectedField);
+  const chartWidth = Math.max(220, Dimensions.get('window').width - 96);
+
+  const handleExportCsv = async () => {
+    if (selectedMac && items.length > 0) {
+      try {
+        let csv = 'Time,Value\n';
+        items.forEach((it) => {
+          csv += `${it.time},${it.value}\n`;
+        });
+        const fileUri =
+          FileSystem.documentDirectory +
+          `${selectedMac.replace(/:/g, '')}_${selectedField}.csv`;
+        await FileSystem.writeAsStringAsync(fileUri, csv, { encoding: 'utf8' });
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(fileUri);
+        } else {
+          Alert.alert('Export', 'File sharing is not available on this device.');
+        }
+      } catch (e) {
+        Alert.alert('Export Error', 'Failed to create CSV file.');
+        console.error(e);
+      }
+    } else {
+      Alert.alert('No Data', 'No records available to export.');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>History / Charts</Text>
-          <Text style={styles.headerSubtitle}>Analyze node data over time</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          {seriesQuery.isFetching && <ActivityIndicator size="small" color={COLORS.primary} />}
-          <TouchableOpacity 
-            style={styles.exportButton}
-            onPress={async () => {
-              if (selectedMac && items.length > 0) {
-                try {
-                  let csv = "Time,Value\n";
-                  items.forEach(it => {
-                    csv += `${it.time},${it.value}\n`;
-                  });
-                  
-                  const fileUri = FileSystem.documentDirectory + `${selectedMac.replace(/:/g, '')}_${selectedField}.csv`;
-                  await FileSystem.writeAsStringAsync(fileUri, csv, { encoding: 'utf8' });
-                  
-                  if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(fileUri);
-                  } else {
-                    Alert.alert("Lỗi", "Không thể chia sẻ file trên thiết bị này");
-                  }
-                } catch (e) {
-                  Alert.alert("Lỗi", "Đã xảy ra lỗi khi tạo file");
-                  console.error(e);
-                }
-              } else {
-                Alert.alert("Thông báo", "Không có dữ liệu để tải xuống");
-              }
-            }}
-          >
-            <Download size={20} color={COLORS.textMain} />
-          </TouchableOpacity>
-        </View>
-      </View>
+      <AppHeader
+        title="History & Charts"
+        subtitle={`${stats.total} points`}
+        right={
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {seriesQuery.isFetching && <ActivityIndicator size="small" color={COLORS.primary} />}
+            <TouchableOpacity style={styles.iconBtn} onPress={handleExportCsv}>
+              <Download size={15} color={COLORS.secondary} />
+            </TouchableOpacity>
+          </View>
+        }
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
+        {/* Quick Time Range Pills */}
+        <View style={styles.rangeRow}>
+          {(['1h', '24h', '7d'] as const).map((r) => {
+            const active = timeRange === r;
+            return (
+              <TouchableOpacity
+                key={r}
+                style={[styles.rangePill, active && styles.rangePillActive]}
+                onPress={() => setTimeRange(r)}
+              >
+                <Text style={[styles.rangeText, MONO_TEXT, active && styles.rangeTextActive]}>
+                  {r.toUpperCase()}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
         {/* Filters Grid */}
         <View style={styles.filterGrid}>
           <View style={styles.filterCol}>
             <SelectorCard
-              title="Select MAC"
+              title="Node MAC"
               value={selectedMac || 'Select...'}
-              icon={<HardDrive size={20} color={COLORS.info} />}
-              iconColor={COLORS.info}
+              icon={<HardDrive size={15} color={COLORS.secondary} />}
               onPress={() => openModal('mac')}
             />
           </View>
           <View style={styles.filterCol}>
             <SelectorCard
-              title="Select Sensor"
+              title="Sensor"
               value={selectedSensorName ? selectedSensorName.replace('SENSOR_', '') : 'Select...'}
-              icon={<Cpu size={20} color={COLORS.warning} />}
-              iconColor={COLORS.warning}
+              icon={<Cpu size={15} color={COLORS.secondary} />}
               onPress={() => openModal('sensor')}
             />
           </View>
           <View style={styles.filterCol}>
             <SelectorCard
-              title="Select Field"
+              title="Field"
               value={activeFieldMeta ? `${activeFieldMeta.label} (${activeFieldMeta.unit})` : 'Select...'}
-              icon={<BarChart2 size={20} color={COLORS.success} />}
-              iconColor={COLORS.success}
+              icon={<BarChart2 size={15} color={COLORS.secondary} />}
               onPress={() => openModal('field')}
             />
           </View>
           <View style={styles.filterCol}>
             <SelectorCard
               title="Start Time"
-              value={customStartTime ? new Date(customStartTime).toLocaleString() : 'Select Time...'}
-              icon={<Clock size={20} color={COLORS.primary} />}
-              iconColor={COLORS.primary}
+              value={customStartTime ? new Date(customStartTime).toLocaleDateString() : timeRange.toUpperCase()}
+              icon={<Clock size={15} color={COLORS.secondary} />}
               onPress={() => {
                 if (Platform.OS === 'ios') {
                   setTempDate(customStartTime ? new Date(customStartTime) : new Date());
@@ -271,13 +298,14 @@ export default function HistoryScreen() {
           </View>
         </View>
 
-        {/* Chart Section */}
+        {/* Chart Panel */}
         <View style={styles.chartCard}>
-          <Text style={styles.chartMetaText}>
-            MAC: {selectedMac} • Sensor: {selectedSensorName} • Field: {activeFieldMeta?.label} • Points: {stats.total}
+          <Text style={[styles.chartMetaText, MONO_TEXT]} numberOfLines={1}>
+            {selectedMac || '--'} · {selectedSensorName ? selectedSensorName.replace('SENSOR_', '') : '--'} ·{' '}
+            {activeFieldMeta?.label || '--'} ({stats.total} pts)
           </Text>
-          
-          <View style={styles.chartContainer}>
+
+          <View style={styles.chartWell}>
             {items.length === 0 ? (
               <View style={styles.chartEmpty}>
                 <Text style={styles.chartEmptyText}>No data available for this selection.</Text>
@@ -285,87 +313,57 @@ export default function HistoryScreen() {
             ) : (
               <GiftedLineChart
                 data={chartData}
-                width={Dimensions.get('window').width - (SIZES.large * 2) - 60}
-                height={160}
+                width={chartWidth}
+                height={155}
                 thickness={2}
-                color={COLORS.info}
+                color={COLORS.primary}
                 hideDataPoints
-                startFillColor={COLORS.info}
-                endFillColor={COLORS.info}
-                startOpacity={0.3}
+                startFillColor={COLORS.primary}
+                endFillColor={COLORS.primary}
+                startOpacity={0.14}
                 endOpacity={0.0}
-                yAxisColor={COLORS.border}
-                xAxisColor={COLORS.border}
-                yAxisTextStyle={{ color: COLORS.secondary, fontSize: 10 }}
-                rulesColor={COLORS.border}
+                yAxisColor={COLORS.borderSubtle}
+                xAxisColor={COLORS.borderSubtle}
+                yAxisTextStyle={{ color: COLORS.textMuted, fontSize: 10 }}
+                rulesColor={COLORS.borderSubtle}
                 rulesType="dashed"
                 areaChart
-                curved
-                isAnimated
                 initialSpacing={0}
-                spacing={(Dimensions.get('window').width - (SIZES.large * 2) - 60) / Math.max(1, chartData.length - 1)}
-                yAxisLabelWidth={40}
+                spacing={chartWidth / Math.max(1, chartData.length - 1)}
+                yAxisLabelWidth={38}
               />
             )}
           </View>
         </View>
 
-        {/* Stats Grid */}
+        {/* Stats Strip */}
         <View style={styles.statsGrid}>
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBox, { backgroundColor: `${COLORS.primary}20` }]}>
-              <BarChart2 size={16} color={COLORS.primary} />
-            </View>
-            <View>
-              <Text style={styles.statLabel}>Average</Text>
-              <Text style={styles.statValue}>{stats.avg.toFixed(2)} {activeFieldMeta?.unit}</Text>
-            </View>
+          <View style={styles.statCell}>
+            <Text style={styles.statLabel}>AVERAGE</Text>
+            <Text style={[styles.statValue, MONO_TEXT]}>
+              {stats.avg.toFixed(2)} {activeFieldMeta?.unit || ''}
+            </Text>
           </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBox, { backgroundColor: `${COLORS.info}20` }]}>
-              <ArrowDown size={16} color={COLORS.info} />
-            </View>
-            <View>
-              <Text style={styles.statLabel}>Min</Text>
-              <Text style={styles.statValue}>{stats.min.toFixed(2)} {activeFieldMeta?.unit}</Text>
-            </View>
+          <View style={styles.statCell}>
+            <Text style={styles.statLabel}>MIN</Text>
+            <Text style={[styles.statValue, MONO_TEXT]}>
+              {stats.min.toFixed(2)} {activeFieldMeta?.unit || ''}
+            </Text>
           </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBox, { backgroundColor: `${COLORS.success}20` }]}>
-              <LineChart size={16} color={COLORS.success} />
-            </View>
-            <View>
-              <Text style={styles.statLabel}>Max</Text>
-              <Text style={styles.statValue}>{stats.max.toFixed(2)} {activeFieldMeta?.unit}</Text>
-            </View>
+          <View style={styles.statCell}>
+            <Text style={styles.statLabel}>MAX</Text>
+            <Text style={[styles.statValue, MONO_TEXT]}>
+              {stats.max.toFixed(2)} {activeFieldMeta?.unit || ''}
+            </Text>
           </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBox, { backgroundColor: `${COLORS.warning}20` }]}>
-              <Globe size={16} color={COLORS.warning} />
-            </View>
-            <View>
-              <Text style={styles.statLabel}>Total Points</Text>
-              <Text style={styles.statValue}>{stats.total}</Text>
-            </View>
-          </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBox, { backgroundColor: `${COLORS.error}20` }]}>
-              <Clock size={16} color={COLORS.error} />
-            </View>
-            <View>
-              <Text style={styles.statLabel}>Displayed Timespan</Text>
-              <Text style={styles.statValue}>{formatDuration(stats.spanMs)}</Text>
-            </View>
+          <View style={styles.statCell}>
+            <Text style={styles.statLabel}>TIMESPAN</Text>
+            <Text style={[styles.statValue, MONO_TEXT]}>{formatDuration(stats.spanMs)}</Text>
           </View>
         </View>
-
       </ScrollView>
 
-      {/* Modal Dropdown */}
+      {/* Modal Picker */}
       <Modal visible={modalVisible} transparent animationType="fade">
         <TouchableWithoutFeedback onPress={() => setModalVisible(false)}>
           <View style={styles.modalOverlay}>
@@ -375,66 +373,101 @@ export default function HistoryScreen() {
                   {modalType === 'mac' && 'Select MAC Address'}
                   {modalType === 'sensor' && 'Select Sensor'}
                   {modalType === 'field' && 'Select Field'}
-                  {modalType === 'time' && 'Select Time Range'}
+                  {modalType === 'time' && 'Select Start Time'}
                 </Text>
 
                 <ScrollView style={styles.modalList} showsVerticalScrollIndicator={false}>
-                  {modalType === 'mac' && macs.map((m) => (
-                    <TouchableOpacity
-                      key={m.mac}
-                      style={[styles.modalItem, selectedMac === m.mac && styles.modalItemSelected]}
-                      onPress={() => { setSelectedMac(m.mac); setModalVisible(false); }}
-                    >
-                      <Text style={[styles.modalItemText, selectedMac === m.mac && styles.modalItemTextSelected]}>
-                        {m.mac}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {modalType === 'mac' &&
+                    macs.map((m) => (
+                      <TouchableOpacity
+                        key={m.mac}
+                        style={[styles.modalItem, selectedMac === m.mac && styles.modalItemSelected]}
+                        onPress={() => {
+                          setSelectedMac(m.mac);
+                          setModalVisible(false);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.modalItemText,
+                            MONO_TEXT,
+                            selectedMac === m.mac && styles.modalItemTextSelected,
+                          ]}
+                        >
+                          {m.mac}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
 
-                  {modalType === 'sensor' && availableSensors.map((s) => (
-                    <TouchableOpacity
-                      key={s}
-                      style={[styles.modalItem, selectedSensorName === s && styles.modalItemSelected]}
-                      onPress={() => { setSelectedSensorName(s); setModalVisible(false); }}
-                    >
-                      <Text style={[styles.modalItemText, selectedSensorName === s && styles.modalItemTextSelected]}>
-                        {s.replace('SENSOR_', '')}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {modalType === 'sensor' &&
+                    availableSensors.map((s) => (
+                      <TouchableOpacity
+                        key={s}
+                        style={[
+                          styles.modalItem,
+                          selectedSensorName === s && styles.modalItemSelected,
+                        ]}
+                        onPress={() => {
+                          setSelectedSensorName(s);
+                          setModalVisible(false);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.modalItemText,
+                            selectedSensorName === s && styles.modalItemTextSelected,
+                          ]}
+                        >
+                          {s.replace('SENSOR_', '')}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
 
-                  {modalType === 'field' && availableFields.map((f) => (
-                    <TouchableOpacity
-                      key={f.key}
-                      style={[styles.modalItem, selectedField === f.key && styles.modalItemSelected]}
-                      onPress={() => { setSelectedField(f.key); setModalVisible(false); }}
-                    >
-                      <Text style={[styles.modalItemText, selectedField === f.key && styles.modalItemTextSelected]}>
-                        {f.label} ({f.unit})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                  {modalType === 'field' &&
+                    availableFields.map((f) => (
+                      <TouchableOpacity
+                        key={f.key}
+                        style={[
+                          styles.modalItem,
+                          selectedField === f.key && styles.modalItemSelected,
+                        ]}
+                        onPress={() => {
+                          setSelectedField(f.key);
+                          setModalVisible(false);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.modalItemText,
+                            selectedField === f.key && styles.modalItemTextSelected,
+                          ]}
+                        >
+                          {f.label} ({f.unit})
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+
                   {modalType === 'time' && Platform.OS === 'ios' && (
-                    <View style={{ alignItems: 'center', paddingVertical: 20 }}>
+                    <View style={{ alignItems: 'center', paddingVertical: 16 }}>
                       <DateTimePicker
                         value={tempDate}
                         mode="datetime"
                         display="spinner"
                         themeVariant="dark"
                         textColor={COLORS.text}
-                        onChange={(event, selectedDate) => {
+                        onChange={(_event, selectedDate) => {
                           if (selectedDate) setTempDate(selectedDate);
                         }}
                       />
                       <TouchableOpacity
-                        style={{ marginTop: 20, backgroundColor: COLORS.primary, paddingHorizontal: 40, paddingVertical: 12, borderRadius: 8 }}
+                        style={styles.confirmBtn}
                         onPress={() => {
                           setCustomStartTime(tempDate.getTime());
                           setTimeRange('custom');
                           setModalVisible(false);
                         }}
                       >
-                        <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>Confirm Date & Time</Text>
+                        <Text style={styles.confirmBtnText}>Confirm</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -445,12 +478,11 @@ export default function HistoryScreen() {
         </TouchableWithoutFeedback>
       </Modal>
 
-      {/* Android DateTime Picker */}
       {showDatePicker && Platform.OS === 'android' && (
         <DateTimePicker
           value={customStartTime ? new Date(customStartTime) : new Date()}
           mode="datetime"
-          is24Hour={true}
+          is24Hour
           display="default"
           onChange={(event, selectedDate) => {
             setShowDatePicker(false);
@@ -467,53 +499,108 @@ export default function HistoryScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  header: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingHorizontal: SIZES.large, paddingVertical: SIZES.medium,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  headerTitleContainer: { flex: 1 },
-  headerTitle: { fontSize: 22, fontWeight: 'bold', color: COLORS.textMain },
-  headerSubtitle: { fontSize: 14, color: COLORS.secondary, marginTop: 2 },
-  exportButton: { width: 40, height: 40, borderRadius: 12, backgroundColor: `${COLORS.info}20`, alignItems: 'center', justifyContent: 'center' },
-  scrollContent: { padding: SIZES.large, paddingBottom: 100 },
-  
+  scrollContent: { padding: 16, paddingBottom: 32 },
+  rangeRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  rangePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  rangePillActive: {
+    backgroundColor: COLORS.primaryTint,
+    borderColor: COLORS.primaryBorder,
+  },
+  rangeText: { fontSize: 11.5, fontWeight: '600', color: COLORS.secondary },
+  rangeTextActive: { color: COLORS.primary },
   filterGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  filterCol: { width: '48%', marginBottom: SIZES.medium },
-
+  filterCol: { width: '48.5%', marginBottom: 10 },
   chartCard: {
-    backgroundColor: COLORS.surface, borderRadius: SIZES.cardRadius,
-    padding: SIZES.medium, borderWidth: 1, borderColor: COLORS.border,
-    marginBottom: SIZES.large, overflow: 'hidden'
+    backgroundColor: COLORS.surface,
+    borderRadius: SIZES.radius,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 12,
   },
-  chartMetaText: { fontSize: 12, color: COLORS.secondary, marginBottom: 16 },
-  chartContainer: { alignItems: 'center', justifyContent: 'center', minHeight: 160, overflow: 'hidden' },
-  chartEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  chartEmptyText: { color: COLORS.secondary, fontSize: 14 },
-
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: SIZES.small },
-  statCard: {
-    backgroundColor: COLORS.surface, borderRadius: SIZES.radius,
-    padding: SIZES.medium, borderWidth: 1, borderColor: COLORS.border,
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    flexBasis: '100%', flexGrow: 1,
+  chartMetaText: { fontSize: 11.5, color: COLORS.textMuted, marginBottom: 10 },
+  chartWell: {
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: SIZES.wellRadius,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    minHeight: 165,
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
-  statIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  statLabel: { color: COLORS.secondary, fontSize: 12, marginBottom: 4 },
-  statValue: { color: COLORS.textMain, fontSize: 16, fontWeight: 'bold' },
-
+  chartEmpty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 40 },
+  chartEmptyText: { color: COLORS.textMuted, fontSize: 13 },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
+  statCell: {
+    width: '48.5%',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radius,
+    padding: 12,
+  },
+  statLabel: {
+    color: COLORS.textMuted,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    marginBottom: 4,
+  },
+  statValue: { color: COLORS.textMain, fontSize: 15, fontWeight: '700' },
   modalOverlay: {
-    flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+    flex: 1,
+    backgroundColor: 'rgba(5, 8, 15, 0.72)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: COLORS.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    padding: SIZES.large, maxHeight: Dimensions.get('window').height * 0.7,
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+    borderTopWidth: 1,
+    borderColor: COLORS.borderStrong,
+    padding: 16,
+    maxHeight: Dimensions.get('window').height * 0.65,
   },
-  modalTitle: { fontSize: 18, fontWeight: 'bold', color: COLORS.textMain, marginBottom: 16 },
-  modalList: { paddingBottom: SIZES.extraLarge },
-  modalItem: { paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  modalItemSelected: { backgroundColor: `${COLORS.primary}20`, borderRadius: 8, paddingHorizontal: 16, borderBottomWidth: 0 },
-  modalItemText: { fontSize: 16, color: COLORS.textMain },
-  modalItemTextSelected: { color: COLORS.primary, fontWeight: 'bold' },
+  modalTitle: { fontSize: 15, fontWeight: '600', color: COLORS.textMain, marginBottom: 12 },
+  modalList: { paddingBottom: 20 },
+  modalItem: {
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
+    borderRadius: 6,
+  },
+  modalItemSelected: {
+    backgroundColor: COLORS.primaryTint,
+    borderBottomColor: 'transparent',
+  },
+  modalItemText: { fontSize: 13.5, color: COLORS.textMain },
+  modalItemTextSelected: { color: COLORS.primary, fontWeight: '600' },
+  confirmBtn: {
+    marginTop: 14,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 28,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  confirmBtnText: { color: '#082032', fontSize: 13.5, fontWeight: '700' },
 });

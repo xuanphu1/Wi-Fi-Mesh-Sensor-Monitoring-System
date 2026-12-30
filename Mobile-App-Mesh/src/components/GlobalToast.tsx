@@ -3,9 +3,9 @@ import { Animated, Text, StyleSheet, View, TouchableOpacity } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Info, CheckCircle, AlertTriangle, XCircle, X } from 'lucide-react-native';
 import { useToastStore, ToastType } from '../store/useToastStore';
-import { COLORS, SIZES } from '../constants/theme';
+import { COLORS, SHADOWS, SIZES } from '../constants/theme';
 
-const TOAST_DURATION = 5000; // 5 seconds
+const TOAST_DURATION = 4500;
 
 export default function GlobalToast() {
   const { visible, title, message, type, hideToast } = useToastStore();
@@ -19,50 +19,49 @@ export default function GlobalToast() {
     if (visible) {
       Animated.parallel([
         Animated.timing(translateY, {
-          toValue: insets.top > 0 ? insets.top + 10 : 20,
-          duration: 350,
+          toValue: insets.top > 0 ? insets.top + 8 : 16,
+          duration: 220,
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 1,
-          duration: 350,
+          duration: 220,
           useNativeDriver: true,
-        })
+        }),
       ]).start();
 
       timeout = setTimeout(() => {
         hideToast();
       }, TOAST_DURATION);
-
     } else {
       Animated.parallel([
         Animated.timing(translateY, {
           toValue: -150,
-          duration: 300,
+          duration: 200,
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 0,
-          duration: 300,
+          duration: 200,
           useNativeDriver: true,
-        })
+        }),
       ]).start();
     }
 
     return () => clearTimeout(timeout);
-  }, [visible, insets.top]);
+  }, [visible, insets.top, hideToast, opacity, translateY]);
 
   const getToastStyle = (t: ToastType) => {
     switch (t) {
       case 'success':
-        return { color: COLORS.success, icon: <CheckCircle size={24} color={COLORS.success} /> };
+        return { border: COLORS.successBorder, icon: <CheckCircle size={18} color={COLORS.success} /> };
       case 'warning':
-        return { color: COLORS.warning, icon: <AlertTriangle size={24} color={COLORS.warning} /> };
+        return { border: COLORS.warningBorder, icon: <AlertTriangle size={18} color={COLORS.warning} /> };
       case 'error':
-        return { color: COLORS.error, icon: <XCircle size={24} color={COLORS.error} /> };
+        return { border: COLORS.errorBorder, icon: <XCircle size={18} color={COLORS.error} /> };
       case 'info':
       default:
-        return { color: COLORS.info, icon: <Info size={24} color={COLORS.info} /> };
+        return { border: COLORS.primaryBorder, icon: <Info size={18} color={COLORS.primary} /> };
     }
   };
 
@@ -72,12 +71,12 @@ export default function GlobalToast() {
     <Animated.View
       style={[
         styles.container,
+        SHADOWS.floating,
         {
-          borderColor: styleConfig.color,
+          borderColor: styleConfig.border,
           transform: [{ translateY }],
           opacity,
-          shadowColor: styleConfig.color,
-        }
+        },
       ]}
       pointerEvents={visible ? 'auto' : 'none'}
     >
@@ -88,21 +87,9 @@ export default function GlobalToast() {
           <Text style={styles.message}>{message}</Text>
         </View>
         <TouchableOpacity style={styles.closeButton} onPress={hideToast}>
-          <X size={20} color={COLORS.secondary} />
+          <X size={16} color={COLORS.textMuted} />
         </TouchableOpacity>
       </View>
-      
-      {/* Small progress bar at bottom to show duration */}
-      {visible && (
-        <View style={styles.progressTrack}>
-           <Animated.View 
-             style={[
-               styles.progressBar, 
-               { backgroundColor: styleConfig.color }
-             ]} 
-           />
-        </View>
-      )}
     </Animated.View>
   );
 }
@@ -111,52 +98,37 @@ const styles = StyleSheet.create({
   container: {
     position: 'absolute',
     top: 0,
-    left: SIZES.large,
-    right: SIZES.large,
-    backgroundColor: COLORS.surface,
+    left: 16,
+    right: 16,
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: SIZES.radius,
     borderWidth: 1,
-    borderLeftWidth: 4,
     zIndex: 9999,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 8,
-    overflow: 'hidden', // for progress bar
   },
   content: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: SIZES.medium,
+    padding: 12,
   },
   iconContainer: {
-    marginRight: SIZES.medium,
+    marginRight: 10,
   },
   textContainer: {
     flex: 1,
-    marginRight: SIZES.small,
+    marginRight: 8,
   },
   title: {
     color: COLORS.textMain,
-    fontSize: SIZES.font,
-    fontWeight: 'bold',
-    marginBottom: 4,
+    fontSize: 13.5,
+    fontWeight: '600',
+    marginBottom: 2,
   },
   message: {
     color: COLORS.secondary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 17,
   },
   closeButton: {
     padding: 4,
   },
-  progressTrack: {
-    height: 3,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    width: '100%',
-  },
-  progressBar: {
-    height: '100%',
-    width: '100%', // Could animate this too, but leaving simple for now
-  }
 });

@@ -1,38 +1,33 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Cpu, CloudDownload } from 'lucide-react-native';
-import { COLORS, SIZES } from '../constants/theme';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
 
 interface FirmwareCardProps {
   title: string;
   version: string;
   releaseTime: string;
   size: string;
-  iconColor: string;
+  iconColor?: string;
   isLatest?: boolean;
   onDownload?: () => void;
 }
 
-export default function FirmwareCard({ 
-  title, 
-  version, 
-  releaseTime, 
-  size, 
-  iconColor, 
-  isLatest, 
-  onDownload 
+export default function FirmwareCard({
+  title,
+  version,
+  releaseTime,
+  size,
+  isLatest,
+  onDownload,
 }: FirmwareCardProps) {
   return (
-    <TouchableOpacity 
-      style={styles.card} 
-      activeOpacity={0.7}
-      onPress={onDownload}
-    >
+    <TouchableOpacity style={styles.card} activeOpacity={0.7} onPress={onDownload}>
       <View style={styles.content}>
-        <View style={[styles.iconContainer, { backgroundColor: `${iconColor}20` }]}>
-          <Cpu size={24} color={iconColor} />
+        <View style={styles.iconContainer}>
+          <Cpu size={16} color={COLORS.secondary} />
         </View>
-        
+
         <View style={styles.textContainer}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>{title}</Text>
@@ -43,15 +38,15 @@ export default function FirmwareCard({
             )}
           </View>
           <View style={styles.subtitleRow}>
-            <Text style={styles.subtitle}>{version}</Text>
-            <Text style={styles.dot}>•</Text>
+            <Text style={[styles.subtitle, MONO_TEXT]}>{version}</Text>
+            <Text style={styles.dot}>·</Text>
             <Text style={styles.subtitle}>{releaseTime}</Text>
           </View>
         </View>
 
         <View style={styles.rightAction}>
-          <CloudDownload size={24} color={COLORS.info} />
-          <Text style={styles.sizeText}>{size}</Text>
+          <CloudDownload size={18} color={COLORS.primary} />
+          <Text style={[styles.sizeText, MONO_TEXT]}>{size}</Text>
         </View>
       </View>
     </TouchableOpacity>
@@ -62,8 +57,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    marginBottom: SIZES.medium,
-    padding: SIZES.medium,
+    marginBottom: 8,
+    padding: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -72,38 +67,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: SIZES.medium,
+    marginRight: 12,
   },
   textContainer: {
     flex: 1,
-    justifyContent: 'center',
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 4,
+    marginBottom: 3,
   },
   title: {
     color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   latestBadge: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)', // Success green transparent
+    backgroundColor: COLORS.successDark,
+    borderWidth: 1,
+    borderColor: COLORS.successBorder,
     paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingVertical: 1,
+    borderRadius: 5,
   },
   latestText: {
     color: COLORS.success,
     fontSize: 10,
-    fontWeight: 'bold',
+    fontWeight: '600',
   },
   subtitleRow: {
     flexDirection: 'row',
@@ -111,21 +110,20 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   subtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.textMuted,
+    fontSize: 11.5,
   },
   dot: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.borderStrong,
+    fontSize: 11,
   },
   rightAction: {
-    justifyContent: 'center',
     alignItems: 'center',
-    paddingLeft: SIZES.small,
-    gap: 4,
+    paddingLeft: 8,
+    gap: 3,
   },
   sizeText: {
-    color: COLORS.secondary,
+    color: COLORS.textMuted,
     fontSize: 10,
-  }
+  },
 });

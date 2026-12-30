@@ -265,12 +265,18 @@ void wifi_init_ap_ex(bool start_dns, bool ap_only)
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ctx->ap_netif));
 
     const char *ap_ssid = wifi_manager_get_ap_ssid();
+    const char *ap_pass = (strlen(AP_PASSWORD) >= 8) ? AP_PASSWORD : "12345678";
     wifi_config_t wifi_config = {0};
     strncpy((char *)wifi_config.ap.ssid, ap_ssid, sizeof(wifi_config.ap.ssid) - 1);
     wifi_config.ap.ssid_len = (uint8_t)strlen((const char *)wifi_config.ap.ssid);
-    wifi_config.ap.password[0] = '\0';
+    strncpy((char *)wifi_config.ap.password, ap_pass, sizeof(wifi_config.ap.password) - 1);
     wifi_config.ap.max_connection = AP_MAX_CONN;
-    wifi_config.ap.authmode = WIFI_AUTH_OPEN;
+    wifi_config.ap.beacon_interval = 100;
+    wifi_config.ap.dtim_period = 1;
+    wifi_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    wifi_config.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+    wifi_config.ap.pmf_cfg.capable = false;
+    wifi_config.ap.pmf_cfg.required = false;
     wifi_config.ap.channel = AP_CHANNEL;
 
     /* Direct AP runs pure WIFI_MODE_AP (zero STA scan/retry interference).
@@ -280,8 +286,8 @@ void wifi_init_ap_ex(bool start_dns, bool ap_only)
     esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_start();
 
-    ESP_LOGI(WIFI_TAG, "WiFi AP started: SSID=%s (Open, no password) | IP=%s | WS=ws://%s/ws",
-             ap_ssid, ctx->ap_ip, ctx->ap_ip);
+    ESP_LOGI(WIFI_TAG, "WiFi AP started: SSID=%s (WPA2-PSK, pass=%s) | IP=%s | WS=ws://%s/ws",
+             ap_ssid, ap_pass, ctx->ap_ip, ctx->ap_ip);
 
     if (start_dns && ctx->dns_server_task_handle == NULL) {
         ctx->dns_stop = false;

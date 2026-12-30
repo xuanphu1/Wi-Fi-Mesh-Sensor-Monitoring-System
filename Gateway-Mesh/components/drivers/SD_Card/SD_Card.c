@@ -4,6 +4,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
 #include "driver/spi_master.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,11 +40,11 @@ static void sd_card_send_wakeup_clocks(spi_host_device_t host_id)
     {
         return;
     }
-    uint8_t ff_buf[16];
-    memset(ff_buf, 0xFF, sizeof(ff_buf));
+    DMA_ATTR static uint8_t s_ff_buf[16];
+    memset(s_ff_buf, 0xFF, sizeof(s_ff_buf));
     spi_transaction_t t = {
-        .length = sizeof(ff_buf) * 8U,
-        .tx_buffer = ff_buf,
+        .length = sizeof(s_ff_buf) * 8U,
+        .tx_buffer = s_ff_buf,
     };
     (void)spi_device_polling_transmit(dummy_dev, &t);
     (void)spi_bus_remove_device(dummy_dev);

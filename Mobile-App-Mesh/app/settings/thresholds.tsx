@@ -18,7 +18,7 @@ const getSensorFieldsText = (sensorName: string) => {
 const getSensorIcon = (name: string) => {
   if (name.includes('AHT') || name.includes('DHT')) return <Droplet size={16} color={COLORS.info} />;
   if (name.includes('BME680')) return <Cpu size={16} color={COLORS.warning} />;
-  return <Cpu size={16} color="#a875ff" />;
+  return <Cpu size={16} color={COLORS.secondary} />;
 };
 
 const getSensorIconBg = (name: string) => {

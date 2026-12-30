@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Cpu, Wifi, ChevronRight } from 'lucide-react-native';
-import { COLORS, SIZES } from '../constants/theme';
+import { Wifi, ChevronRight } from 'lucide-react-native';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
 
 interface NodeCardProps {
   name: string;
@@ -10,66 +10,65 @@ interface NodeCardProps {
   rssi: string;
   status: 'Online' | 'Offline';
   isMain?: boolean;
-  colorHex: string;
+  colorHex?: string;
   onPress?: () => void;
 }
 
-export default function NodeCard({ name, boardType, ip, rssi, status, isMain, colorHex, onPress }: NodeCardProps) {
+export default function NodeCard({
+  name,
+  boardType,
+  ip,
+  rssi,
+  status,
+  isMain,
+  onPress,
+}: NodeCardProps) {
   const isOnline = status === 'Online';
   const statusColor = isOnline ? COLORS.success : COLORS.error;
+  const statusBg = isOnline ? COLORS.successDark : COLORS.errorDark;
+  const statusBorder = isOnline ? COLORS.successBorder : COLORS.errorBorder;
 
   return (
-    <TouchableOpacity 
-      style={styles.card} 
-      activeOpacity={onPress ? 0.7 : 1}
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={onPress ? 0.75 : 1}
       onPress={onPress}
+      disabled={!onPress}
     >
       <View style={styles.content}>
-        {/* Left Icon */}
-        <View style={[styles.iconContainer, { backgroundColor: `${colorHex}15` }]}>
-          <Cpu size={24} color={colorHex} />
-        </View>
+        <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
 
-        {/* Center Details */}
         <View style={styles.detailsContainer}>
           <View style={styles.nameRow}>
-            <Text style={styles.name} numberOfLines={1}>{name}</Text>
+            <Text style={styles.name} numberOfLines={1}>
+              {name}
+            </Text>
             {isMain && (
               <View style={styles.mainBadge}>
-                <Text style={styles.mainBadgeText}>Main</Text>
+                <Text style={styles.mainBadgeText}>ROOT</Text>
               </View>
             )}
           </View>
           <Text style={styles.boardType}>{boardType}</Text>
-          
           <View style={styles.networkRow}>
-            <Wifi size={12} color={COLORS.secondary} />
-            <Text style={styles.ipText}>{ip}</Text>
+            <Wifi size={11} color={COLORS.textMuted} />
+            <Text style={[styles.ipText, MONO_TEXT]}>{ip}</Text>
           </View>
         </View>
 
-        {/* Right Status */}
         <View style={styles.rightContainer}>
-          <View style={[styles.statusBadge, { borderColor: statusColor, backgroundColor: `${statusColor}15` }]}>
+          <View
+            style={[
+              styles.statusBadge,
+              { borderColor: statusBorder, backgroundColor: statusBg },
+            ]}
+          >
             <Text style={[styles.statusText, { color: statusColor }]}>{status}</Text>
           </View>
-          
-          <View style={styles.rssiRow}>
-            {/* Simple signal bars */}
-            <View style={styles.signalBars}>
-              <View style={[styles.bar, styles.bar1, isOnline && {backgroundColor: COLORS.secondary}]} />
-              <View style={[styles.bar, styles.bar2, isOnline && {backgroundColor: COLORS.secondary}]} />
-              <View style={[styles.bar, styles.bar3, isOnline && {backgroundColor: COLORS.secondary}]} />
-              <View style={[styles.bar, styles.bar4, isOnline && {backgroundColor: COLORS.secondary}]} />
-            </View>
-            <Text style={styles.rssiText}>{isOnline ? rssi : '--'}</Text>
-          </View>
+          <Text style={[styles.rssiText, MONO_TEXT]}>{isOnline ? rssi : '--'}</Text>
         </View>
 
-        {/* Chevron */}
-        <View style={styles.chevronContainer}>
-          <ChevronRight size={20} color={COLORS.secondary} />
-        </View>
+        {onPress ? <ChevronRight size={16} color={COLORS.textMuted} /> : null}
       </View>
     </TouchableOpacity>
   );
@@ -79,104 +78,80 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    marginBottom: SIZES.medium,
-    padding: SIZES.large,
+    marginBottom: 10,
+    padding: 13,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   content: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
   },
-  iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: SIZES.medium,
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   detailsContainer: {
     flex: 1,
-    justifyContent: 'center',
+    minWidth: 0,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
     marginBottom: 2,
-    gap: SIZES.small,
   },
   name: {
     color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
+    fontSize: 14,
+    fontWeight: '600',
   },
   mainBadge: {
-    backgroundColor: 'rgba(138, 43, 226, 0.2)', // Purple tint
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    backgroundColor: COLORS.primaryTint,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
     borderRadius: 4,
   },
   mainBadgeText: {
-    color: '#a875ff',
-    fontSize: 10,
-    fontWeight: 'bold',
+    color: COLORS.primary,
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   boardType: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.textMuted,
+    fontSize: 11.5,
     marginBottom: 4,
   },
   networkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
   },
   ipText: {
     color: COLORS.secondary,
-    fontSize: SIZES.small,
+    fontSize: 11.5,
   },
   rightContainer: {
     alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    height: 44,
-    marginRight: SIZES.small,
+    gap: 6,
   },
   statusBadge: {
     borderWidth: 1,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 12,
+    borderRadius: 6,
   },
   statusText: {
-    fontSize: 10,
-    fontWeight: 'bold',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
-  rssiRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  signalBars: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    height: 12,
-    gap: 2,
-  },
-  bar: {
-    width: 2,
-    backgroundColor: COLORS.border,
-    borderRadius: 1,
-  },
-  bar1: { height: 4 },
-  bar2: { height: 6 },
-  bar3: { height: 9 },
-  bar4: { height: 12 },
   rssiText: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.textMuted,
+    fontSize: 11,
   },
-  chevronContainer: {
-    justifyContent: 'center',
-  }
 });

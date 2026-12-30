@@ -1,48 +1,36 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
-import { COLORS, SIZES } from '../constants/theme';
+import Svg, { Path } from 'react-native-svg';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
 
 interface MiniMetricCardProps {
   icon: React.ReactNode;
   title: string;
   value: string | number;
   unit: string;
-  colorHex: string;
-  mockPoints: number[]; // Array of 0-100 values to draw the sparkline
+  colorHex?: string;
+  mockPoints: number[];
 }
 
-export default function MiniMetricCard({ icon, title, value, unit, colorHex, mockPoints }: MiniMetricCardProps) {
-  
-  // Convert mockPoints (0-100) into SVG path coordinates
-  // Card width is approx 150px, height is 30px for the chart area
-  const CHART_WIDTH = 150;
-  const CHART_HEIGHT = 25;
-  
+export default function MiniMetricCard({
+  icon,
+  title,
+  value,
+  unit,
+  colorHex = COLORS.primary,
+  mockPoints,
+}: MiniMetricCardProps) {
+  const CHART_WIDTH = 140;
+  const CHART_HEIGHT = 22;
+
   const generatePath = () => {
-    if (!mockPoints || mockPoints.length === 0) return '';
+    if (!mockPoints || mockPoints.length < 2) return '';
     const stepX = CHART_WIDTH / (mockPoints.length - 1);
-    
-    const path = mockPoints.reduce((acc, point, index) => {
-      // Invert Y because SVG 0,0 is top-left
-      const y = CHART_HEIGHT - (point / 100) * CHART_HEIGHT;
+    return mockPoints.reduce((acc, point, index) => {
+      const y = CHART_HEIGHT - (Math.max(0, Math.min(100, point)) / 100) * CHART_HEIGHT;
       const x = index * stepX;
-      
-      if (index === 0) return `M ${x} ${y}`;
-      
-      // Simple bezier curve smoothing
-      const prevX = (index - 1) * stepX;
-      const prevY = CHART_HEIGHT - (mockPoints[index - 1] / 100) * CHART_HEIGHT;
-      
-      const cp1X = prevX + stepX / 2;
-      const cp1Y = prevY;
-      const cp2X = x - stepX / 2;
-      const cp2Y = y;
-      
-      return `${acc} C ${cp1X} ${cp1Y}, ${cp2X} ${cp2Y}, ${x} ${y}`;
+      return index === 0 ? `M ${x} ${y}` : `${acc} L ${x} ${y}`;
     }, '');
-    
-    return path;
   };
 
   const d = generatePath();
@@ -51,27 +39,30 @@ export default function MiniMetricCard({ icon, title, value, unit, colorHex, moc
     <View style={styles.card}>
       <View style={styles.header}>
         {icon}
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title} numberOfLines={1}>
+          {title}
+        </Text>
       </View>
-      
+
       <View style={styles.valueRow}>
-        <Text style={styles.value}>{value}</Text>
+        <Text style={[styles.value, MONO_TEXT]} numberOfLines={1}>
+          {value}
+        </Text>
         <Text style={styles.unit}>{unit}</Text>
       </View>
 
       <View style={styles.chartContainer}>
-        <Svg width="100%" height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="grad" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor={colorHex} stopOpacity="0.4" />
-              <Stop offset="0.5" stopColor={colorHex} stopOpacity="1" />
-              <Stop offset="1" stopColor={colorHex} stopOpacity="0.4" />
-            </LinearGradient>
-          </Defs>
+        <Svg
+          width="100%"
+          height={CHART_HEIGHT}
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          preserveAspectRatio="none"
+        >
           <Path
             d={d}
-            stroke="url(#grad)"
-            strokeWidth={2}
+            stroke={colorHex}
+            strokeOpacity={0.75}
+            strokeWidth={1.5}
             fill="none"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -84,44 +75,44 @@ export default function MiniMetricCard({ icon, title, value, unit, colorHex, moc
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: 'rgba(25, 33, 65, 0.5)',
-    borderRadius: SIZES.radius,
-    padding: SIZES.medium,
-    width: '48%', // Allows 2 cards per row with gap
-    marginBottom: SIZES.medium,
+    backgroundColor: COLORS.surfaceWell,
+    borderRadius: SIZES.wellRadius,
+    padding: 10,
+    width: '48.5%',
+    marginBottom: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: COLORS.borderSubtle,
     overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: SIZES.small,
+    gap: 5,
+    marginBottom: 6,
   },
   title: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '500',
+    flex: 1,
   },
   valueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 4,
-    marginBottom: SIZES.small,
+    marginBottom: 6,
   },
   value: {
     color: COLORS.textMain,
-    fontSize: SIZES.large,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '700',
   },
   unit: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
+    color: COLORS.textMuted,
+    fontSize: 11,
   },
   chartContainer: {
     width: '100%',
-    height: 25,
-    marginTop: 4,
-    marginLeft: -4, // Shift left to align perfectly with padding
-  }
+    height: 22,
+  },
 });

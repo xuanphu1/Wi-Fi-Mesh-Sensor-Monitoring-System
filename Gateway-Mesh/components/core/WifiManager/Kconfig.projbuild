@@ -26,9 +26,9 @@ menu "Wifi Manager"
 
     config AP_PASSWORD
         string "AP_PASSWORD"
-        default ""
+        default "12345678"
         help
-            AP_PASSWORD
+            AP_PASSWORD (min 8 chars for WPA2-PSK)
     
     config AP_CHANNEL
         int "AP_CHANNEL"

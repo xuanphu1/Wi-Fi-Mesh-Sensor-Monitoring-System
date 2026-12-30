@@ -53,10 +53,12 @@ for PORT in 3000 9090; do
   fi
 done
 
+CRACO_BIN="$SCRIPT_DIR/node_modules/@craco/craco/dist/bin/craco.js"
+
 # Tự động cài đặt dependencies nếu thiếu hoặc chưa đồng bộ với package.json
-if [ ! -d "$SCRIPT_DIR/node_modules" ] || [ ! -d "$SCRIPT_DIR/node_modules/leaflet" ] || [ ! -d "$SCRIPT_DIR/node_modules/xlsx" ]; then
+if [ ! -d "$SCRIPT_DIR/node_modules" ] || [ ! -f "$CRACO_BIN" ] || [ ! -d "$SCRIPT_DIR/node_modules/leaflet" ] || [ ! -d "$SCRIPT_DIR/node_modules/xlsx" ]; then
   echo "[SETUP] Cài đặt / cập nhật frontend dependencies..."
-  npm install --no-audit --no-fund
+  npm install --legacy-peer-deps --no-audit --no-fund
 fi
 
 if [ ! -d "$SCRIPT_DIR/websocket-server/node_modules" ] || [ ! -d "$SCRIPT_DIR/websocket-server/node_modules/multer" ]; then
@@ -76,8 +78,6 @@ fi
 
 export DB_TYPE="${DB_TYPE:-sqlite}"
 export BROWSER="${BROWSER:-none}"
-
-CRACO_BIN="$SCRIPT_DIR/node_modules/@craco/craco/dist/bin/craco.js"
 
 run_both_services() {
   local ws_pid=""

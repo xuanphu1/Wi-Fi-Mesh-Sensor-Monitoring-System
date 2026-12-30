@@ -1,42 +1,41 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
-import { COLORS, SIZES } from '../constants/theme';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
 
 interface MetricTileProps {
   title: string;
   value: string | number;
   detail: string;
-  accentColor: string;
+  accentColor?: string;
   icon: React.ReactNode;
   onPress?: () => void;
 }
 
-export default function MetricTile({ title, value, detail, accentColor, icon, onPress }: MetricTileProps) {
+export default function MetricTile({ title, value, detail, icon, onPress }: MetricTileProps) {
   return (
-    <TouchableOpacity 
-      style={styles.card} 
-      activeOpacity={onPress ? 0.8 : 1} 
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={onPress ? 0.75 : 1}
       onPress={onPress}
+      disabled={!onPress}
     >
       <View style={styles.topRow}>
         <View style={styles.titleContainer}>
-          <View style={[styles.iconContainer, { backgroundColor: accentColor }]}>
-            {icon}
-          </View>
-          <Text style={styles.title}>{title}</Text>
+          {icon}
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
         </View>
-        <View style={styles.chevronContainer}>
-          <ChevronRight size={16} color={COLORS.secondary} />
-        </View>
-      </View>
-      
-      <View style={styles.contentContainer}>
-        <Text style={styles.value}>{value}</Text>
-        <Text style={styles.detail}>{detail}</Text>
+        {onPress ? <ChevronRight size={14} color={COLORS.textMuted} /> : null}
       </View>
 
-      <View style={[styles.bottomLine, { backgroundColor: accentColor }]} />
+      <Text style={[styles.value, MONO_TEXT]} numberOfLines={1}>
+        {value}
+      </Text>
+      <Text style={styles.detail} numberOfLines={1}>
+        {detail}
+      </Text>
     </TouchableOpacity>
   );
 }
@@ -45,63 +44,39 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    padding: SIZES.large,
-    marginBottom: SIZES.medium,
-    width: '48%', // Approx half width for 2-column grid
-    position: 'relative',
-    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 14,
+    marginBottom: 10,
+    width: '48.5%',
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SIZES.small,
+    marginBottom: 10,
   },
   titleContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SIZES.small,
-  },
-  iconContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
+    gap: 6,
+    flex: 1,
   },
   title: {
-    color: COLORS.textMain,
-    fontSize: SIZES.font,
-    fontWeight: '500',
-  },
-  chevronContainer: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: COLORS.surfaceLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  contentContainer: {
-    marginTop: SIZES.base,
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   value: {
     color: COLORS.textMain,
-    fontSize: SIZES.extraLarge + 2,
-    fontWeight: 'bold',
+    fontSize: 22,
+    fontWeight: '700',
     marginBottom: 4,
   },
   detail: {
     color: COLORS.secondary,
-    fontSize: SIZES.small,
+    fontSize: 11.5,
   },
-  bottomLine: {
-    position: 'absolute',
-    bottom: 0,
-    left: SIZES.large,
-    right: SIZES.large,
-    height: 3,
-    borderTopLeftRadius: 3,
-    borderTopRightRadius: 3,
-  }
 });

@@ -12,10 +12,10 @@ typedef struct {
  */
 static const wifi_boot_credential_t s_boot_wifi_list[] = {
     {.ssid = "Unknown", .password = "12345789"},
-    {.ssid = CONFIG_WIFI_SSID, .password = CONFIG_WIFI_PASS},
+    // {.ssid = CONFIG_WIFI_SSID, .password = CONFIG_WIFI_PASS},
 
     // {.ssid = "Unknown", .password = "12345789"},
-    {.ssid = "Vinh Than", .password = "0987110001"},
+    // {.ssid = "Vinh Than", .password = "0987110001"},
 
 };
 

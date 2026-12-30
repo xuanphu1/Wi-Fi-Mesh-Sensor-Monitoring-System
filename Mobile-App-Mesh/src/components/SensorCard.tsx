@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Cpu, ChevronRight, Copy, MapPin, Clock } from 'lucide-react-native';
-import { COLORS, SIZES } from '../constants/theme';
+import { View, Text, StyleSheet } from 'react-native';
+import { Cpu, MapPin, Clock } from 'lucide-react-native';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
 import MiniMetricCard from './MiniMetricCard';
 
 export interface MetricData {
@@ -22,66 +22,59 @@ interface SensorCardProps {
   metrics: MetricData[];
 }
 
-export default function SensorCard({ sensorName, ip, location, lastUpdate, status, metrics }: SensorCardProps) {
+export default function SensorCard({
+  sensorName,
+  ip,
+  location,
+  lastUpdate,
+  status,
+  metrics,
+}: SensorCardProps) {
   let statusColor = COLORS.success;
-  let statusBg = `${COLORS.success}15`;
+  let statusBg = COLORS.successDark;
+  let statusBorder = COLORS.successBorder;
+
   if (status === 'Warning') {
     statusColor = COLORS.warning;
-    statusBg = `${COLORS.warning}15`;
+    statusBg = COLORS.warningDark;
+    statusBorder = COLORS.warningBorder;
   } else if (status === 'Offline') {
     statusColor = COLORS.error;
-    statusBg = `${COLORS.error}15`;
+    statusBg = COLORS.errorDark;
+    statusBorder = COLORS.errorBorder;
   }
-
-  // Choose a base icon color based on the sensor name
-  let iconColor = '#8a2be2'; // Purple
-  if (sensorName.includes('AHT')) iconColor = COLORS.info;
-  if (sensorName.includes('DHT')) iconColor = COLORS.success;
-  if (sensorName.includes('BME680')) iconColor = COLORS.warning;
 
   return (
     <View style={styles.card}>
       {/* Header Section */}
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={[styles.iconContainer, { backgroundColor: `${iconColor}20` }]}>
-            <Cpu size={24} color={iconColor} />
+        <View style={styles.infoContainer}>
+          <View style={styles.titleRow}>
+            <Cpu size={15} color={COLORS.secondary} />
+            <Text style={styles.sensorName} numberOfLines={1}>
+              {sensorName}
+            </Text>
+            <View
+              style={[
+                styles.statusBadge,
+                { backgroundColor: statusBg, borderColor: statusBorder },
+              ]}
+            >
+              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+              <Text style={[styles.statusText, { color: statusColor }]}>{status}</Text>
+            </View>
           </View>
-          
-          <View style={styles.infoContainer}>
-            <View style={styles.titleRow}>
-              <Text style={styles.sensorName}>{sensorName}</Text>
-              <View style={[styles.statusBadge, { backgroundColor: statusBg }]}>
-                <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-                <Text style={[styles.statusText, { color: statusColor }]}>{status}</Text>
-              </View>
-            </View>
-            
-            <View style={styles.ipRow}>
-              <Text style={styles.ipText}>{ip}</Text>
-              <TouchableOpacity style={styles.copyButton}>
-                <Copy size={12} color={COLORS.info} />
-              </TouchableOpacity>
-            </View>
-            
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <MapPin size={12} color={COLORS.secondary} />
-                <Text style={styles.metaText}>{location}</Text>
-              </View>
-            </View>
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <Clock size={12} color={COLORS.secondary} />
-                <Text style={styles.metaText}>Last update: {lastUpdate}</Text>
-              </View>
-            </View>
+
+          <View style={styles.metaLine}>
+            <Text style={[styles.ipText, MONO_TEXT]}>{ip}</Text>
+            <Text style={styles.sep}>·</Text>
+            <MapPin size={11} color={COLORS.textMuted} />
+            <Text style={styles.metaText}>{location}</Text>
+            <Text style={styles.sep}>·</Text>
+            <Clock size={11} color={COLORS.textMuted} />
+            <Text style={[styles.metaText, MONO_TEXT]}>{lastUpdate}</Text>
           </View>
         </View>
-
-        <TouchableOpacity style={styles.headerRight}>
-          <ChevronRight size={20} color={COLORS.secondary} />
-        </TouchableOpacity>
       </View>
 
       {/* Metrics Grid */}
@@ -93,7 +86,7 @@ export default function SensorCard({ sensorName, ip, location, lastUpdate, statu
             title={m.title}
             value={m.value}
             unit={m.unit}
-            colorHex={m.colorHex}
+            colorHex={COLORS.primary}
             mockPoints={m.mockPoints}
           />
         ))}
@@ -106,50 +99,39 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    marginBottom: SIZES.large,
-    padding: SIZES.large,
+    marginBottom: 12,
+    padding: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: SIZES.medium,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    flex: 1,
-  },
-  iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: SIZES.medium,
+    marginBottom: 12,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.borderSubtle,
   },
   infoContainer: {
-    flex: 1,
+    gap: 6,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SIZES.small,
-    marginBottom: 4,
+    gap: 8,
   },
   sensorName: {
     color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
+    fontSize: 14.5,
+    fontWeight: '600',
+    flex: 1,
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 12,
-    gap: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    gap: 5,
   },
   statusDot: {
     width: 6,
@@ -157,43 +139,30 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   statusText: {
-    fontSize: 10,
-    fontWeight: '500',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
-  ipRow: {
+  metaLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
+    flexWrap: 'wrap',
+    gap: 5,
   },
   ipText: {
-    color: COLORS.info,
-    fontSize: SIZES.font,
-    fontWeight: '500',
+    color: COLORS.secondary,
+    fontSize: 11.5,
   },
-  copyButton: {
-    padding: 2,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+  sep: {
+    color: COLORS.borderStrong,
+    fontSize: 11,
   },
   metaText: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-  },
-  headerRight: {
-    padding: 4,
+    color: COLORS.textMuted,
+    fontSize: 11.5,
   },
   metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-  }
+  },
 });

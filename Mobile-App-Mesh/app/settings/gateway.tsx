@@ -62,7 +62,7 @@ const MODE_OPTIONS: Array<{
     badge: '2',
     title: 'Mạng Local (LAN)',
     subtitle: 'Kết nối vào Node.js Server chạy trên Laptop/PC cùng mạng nội bộ (:9090)',
-    accent: '#2dd4bf',
+    accent: COLORS.primary,
   },
   {
     mode: 'gateway_ap',

@@ -109,19 +109,34 @@ void wifi_manager_task(void *pvParameters)
                 }
             }
 
-            /* Pause STA channel scanning while a Laptop is actively connected to Local AP WS
-             * so SoftAP clients never suffer 1-3s channel-switch dropouts. */
-            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending && !is_local_ap_ws) {
-                if (ctx->configured_ssid[0] != '\0') {
+            /* Pause STA channel scanning while a Laptop/client is associated with SoftAP
+             * or connected to Local AP WS, so SoftAP clients never suffer 2-4s off-channel
+             * scan dropouts that break ARP/HTTP/WS handshakes. Manual Wi-Fi setup still
+             * works via ctx->connect_pending in wifi_connect_task(). */
+            bool ap_has_client = false;
+            if (ap_mode_active) {
+                wifi_sta_list_t sta_list;
+                memset(&sta_list, 0, sizeof(sta_list));
+                if (esp_wifi_ap_get_sta_list(&sta_list) == ESP_OK && sta_list.num > 0) {
+                    ap_has_client = true;
+                }
+            }
+            if (!(bits & WIFI_STA_LINKED_BIT) && !ctx->connect_pending &&
+                !is_local_ap_ws && !ap_has_client) {
+                if (ctx->configured_ssid[0] != '\0' &&
+                    strcmp(ctx->configured_ssid, "Unknown") != 0) {
                     TickType_t now = xTaskGetTickCount();
+                    /* When SoftAP is active, space STA retries to 30s so off-channel
+                     * scans never interrupt client WPA2 4-way handshakes. */
+                    uint32_t retry_ms = ap_mode_active ? 30000U : WIFI_RECONNECT_INTERVAL_MS;
                     if ((ctx->last_reconnect_attempt_tick == 0) ||
                         ((now - ctx->last_reconnect_attempt_tick) >=
-                         pdMS_TO_TICKS(WIFI_RECONNECT_INTERVAL_MS))) {
+                         pdMS_TO_TICKS(retry_ms))) {
                         wifi_try_connect_configured_sta(ctx,
                                                         ctx->configured_ssid,
                                                         ctx->configured_password);
-                        ESP_LOGI(WIFI_TAG, "Auto-reconnecting to previously connected WiFi: SSID=%s (every %d ms)",
-                                 ctx->configured_ssid, WIFI_RECONNECT_INTERVAL_MS);
+                        ESP_LOGI(WIFI_TAG, "Auto-reconnecting to previously connected WiFi: SSID=%s (every %lu ms)",
+                                 ctx->configured_ssid, (unsigned long)retry_ms);
                     }
                 } else {
                     if (!ap_mode_active) {

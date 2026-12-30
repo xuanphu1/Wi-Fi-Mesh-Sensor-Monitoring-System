@@ -90,33 +90,33 @@ menu "PinManager — SPI"
 
     config PIN_SPI_HOST
         int "SPI Host ID"
-        default 3
+        default 1
         help
-            ID của SPI Host (ví dụ: 1 = SPI2_HOST, 2 = SPI3_HOST).
+            ID của SPI Host (1 = SPI2_HOST cho ngoại vi; 2 = SPI3_HOST dùng cho SD Card).
 
     config PIN_SPI_MISO
         int "SPI MISO GPIO"
-        default 19
+        default 4
         help
-            Chân MISO cho SPI Peripheral.
+            Chân MISO cho SPI Peripheral (MSEMS-Node PCB: IO4).
 
     config PIN_SPI_MOSI
         int "SPI MOSI GPIO"
-        default 23
+        default 13
         help
-            Chân MOSI cho SPI Peripheral.
+            Chân MOSI cho SPI Peripheral (MSEMS-Node PCB: IO13).
 
     config PIN_SPI_SCLK
         int "SPI SCLK GPIO"
-        default 18
+        default 15
         help
-            Chân SCLK cho SPI Peripheral.
+            Chân SCLK cho SPI Peripheral (MSEMS-Node PCB: IO15).
 
     config PIN_SPI_CS
         int "SPI CS GPIO"
         default 5
         help
-            Chân CS (Chip Select) cho SPI Peripheral.
+            Chân CS (Chip Select) cho SPI Peripheral (MSEMS-Node PCB: IO5).
 
 endmenu
 

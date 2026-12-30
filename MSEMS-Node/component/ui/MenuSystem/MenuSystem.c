@@ -888,7 +888,7 @@ static void menu_wifi_direct_ap_callback(void *ctx) {
   const char *lines[] = {
       "   DIRECT AP    ",
       ssid_line,
-      "Open (No Pass)  ",
+      "Pass: 12345678  ",
       "192.168.4.1/ws  ",
   };
   ScreenManager_SetSuspended(true);
@@ -914,7 +914,7 @@ static void menu_wifi_setup_portal_callback(void *ctx) {
   const char *lines[] = {
       "  SETUP PORTAL  ",
       ssid_line,
-      "Open (No Pass)  ",
+      "Pass: 12345678  ",
       "http:192.168.4.1",
   };
   ScreenManager_SetSuspended(true);

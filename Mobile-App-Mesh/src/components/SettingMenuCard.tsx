@@ -7,28 +7,25 @@ interface SettingMenuCardProps {
   title: string;
   subtitle: string;
   icon: React.ReactNode;
-  iconColor: string;
+  iconColor?: string;
   onPress: () => void;
 }
 
-export default function SettingMenuCard({ title, subtitle, icon, iconColor, onPress }: SettingMenuCardProps) {
+export default function SettingMenuCard({
+  title,
+  subtitle,
+  icon,
+  onPress,
+}: SettingMenuCardProps) {
   return (
-    <TouchableOpacity 
-      style={styles.card} 
-      activeOpacity={0.7}
-      onPress={onPress}
-    >
+    <TouchableOpacity style={styles.card} activeOpacity={0.7} onPress={onPress}>
       <View style={styles.content}>
-        <View style={[styles.iconContainer, { backgroundColor: `${iconColor}20` }]}>
-          {icon}
-        </View>
-        
+        <View style={styles.iconContainer}>{icon}</View>
         <View style={styles.textContainer}>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
         </View>
-
-        <ChevronRight size={20} color={COLORS.secondary} />
+        <ChevronRight size={16} color={COLORS.textMuted} />
       </View>
     </TouchableOpacity>
   );
@@ -38,8 +35,9 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    marginBottom: SIZES.medium,
-    padding: SIZES.large,
+    marginBottom: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -48,27 +46,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceWell,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: SIZES.medium,
+    marginRight: 12,
   },
   textContainer: {
     flex: 1,
-    justifyContent: 'center',
-    paddingRight: SIZES.medium,
+    paddingRight: 8,
   },
   title: {
     color: COLORS.textMain,
-    fontSize: SIZES.medium,
-    fontWeight: 'bold',
-    marginBottom: 4,
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 2,
   },
   subtitle: {
-    color: COLORS.secondary,
-    fontSize: SIZES.small,
-    lineHeight: 18,
-  }
+    color: COLORS.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+  },
 });
