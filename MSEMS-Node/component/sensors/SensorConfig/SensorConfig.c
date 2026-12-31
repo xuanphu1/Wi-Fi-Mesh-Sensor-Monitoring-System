@@ -9,7 +9,9 @@
 #include "pms7003.h"
 #include "sdkconfig.h"
 #include "si7021.h"
+#include "mpu9250.h"
 #include "i2cdev.h"
+#include <math.h>
 
 /*
  * ============================================================================
@@ -392,6 +394,101 @@ system_err_t htu21dDeinitialize(void) {
   if (htu21d_initialized) {
     si7021_free_desc(&htu21d_device);
     htu21d_initialized = false;
+  }
+  return MRS_OK;
+}
+
+/* -------------------- MPU9250 Driver Wrapper Functions -------------------- */
+static mpu9250_t mpu9250_device;
+static bool mpu9250_initialized = false;
+
+static bool mpu9250_is_supported_who_am_i(uint8_t who) {
+  return (who == MPU6500_WHO_AM_I_VAL ||
+          who == MPU9250_WHO_AM_I_VAL ||
+          who == MPU9255_WHO_AM_I_VAL);
+}
+
+system_err_t mpu9250Initialize(void) {
+  if (mpu9250_initialized) {
+    return MRS_OK;
+  }
+
+  /* Probe 0x69 (AD0=VCC) first to avoid colliding with DS3231 RTC at 0x68,
+   * then fall back to 0x68 with a read-only WHO_AM_I check before any writes. */
+  const uint8_t candidate_addrs[2] = {
+      MPU9250_I2C_ADDR_HIGH,
+      MPU9250_I2C_ADDR_LOW,
+  };
+
+  for (size_t i = 0; i < 2; i++) {
+    uint8_t addr = candidate_addrs[i];
+    esp_err_t ret = mpu9250_init_desc(&mpu9250_device, addr, PIN_I2C_PORT_NUM,
+                                      PIN_I2C_SDA, PIN_I2C_SCL);
+    if (ret != ESP_OK) {
+      return MRS_ERR_I2CDEV_INIT_FAILED;
+    }
+
+    if (i2c_dev_probe(&mpu9250_device.i2c_dev, I2C_DEV_WRITE) != ESP_OK) {
+      (void)mpu9250_free_desc(&mpu9250_device);
+      continue;
+    }
+
+    uint8_t who = 0;
+    if (mpu9250_get_who_am_i(&mpu9250_device, &who) != ESP_OK ||
+        !mpu9250_is_supported_who_am_i(who)) {
+      (void)mpu9250_free_desc(&mpu9250_device);
+      continue;
+    }
+
+    ret = mpu9250_init(&mpu9250_device, NULL);
+    if (ret != ESP_OK) {
+      (void)mpu9250_free_desc(&mpu9250_device);
+      ESP_LOGE("sensor_mpu9250_init", "mpu9250_init at 0x%02X failed: %s",
+               addr, esp_err_to_name(ret));
+      return MRS_ERR_DRIVERS_INIT_FAILED;
+    }
+
+    mpu9250_initialized = true;
+    ESP_LOGI("sensor_mpu9250_init", "%s initialized at 0x%02X",
+             mpu9250_chip_name(mpu9250_device.chip), addr);
+    return MRS_OK;
+  }
+
+  return MRS_ERR_SENSORS_NOT_FOUND;
+}
+
+system_err_t mpu9250ReadData(SensorData_t *data) {
+  if (data == NULL) {
+    return MRS_ERR_CORE_INVALID_PARAM;
+  }
+  if (!mpu9250_initialized) {
+    return MRS_ERR_SENSORS_NOT_INITIALIZED;
+  }
+
+  mpu9250_data_t imu = {0};
+  esp_err_t ret = mpu9250_read_all(&mpu9250_device, &imu);
+  if (ret != ESP_OK) {
+    ESP_LOGE("sensor_mpu9250_read", "read failed: %s", esp_err_to_name(ret));
+    return MRS_ERR_SENSORS_READ_FAILED;
+  }
+
+  float gyro_mag = sqrtf((imu.gyro.x * imu.gyro.x) +
+                         (imu.gyro.y * imu.gyro.y) +
+                         (imu.gyro.z * imu.gyro.z));
+
+  data->data_fl[0] = imu.accel.x;
+  data->data_fl[1] = imu.accel.y;
+  data->data_fl[2] = imu.accel.z;
+  data->data_fl[3] = gyro_mag;
+  data->data_fl[4] = imu.temp_c;
+  return MRS_OK;
+}
+
+system_err_t mpu9250Deinitialize(void) {
+  if (mpu9250_initialized) {
+    (void)mpu9250_set_sleep(&mpu9250_device, true);
+    (void)mpu9250_free_desc(&mpu9250_device);
+    mpu9250_initialized = false;
   }
   return MRS_OK;
 }

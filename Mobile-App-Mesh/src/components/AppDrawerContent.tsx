@@ -18,18 +18,21 @@ import {
   X,
 } from 'lucide-react-native';
 import { COLORS, TOKENS } from '../constants/theme';
+import { useTr } from '../store/useLanguageStore';
 import { useMeshStore } from '../store/useMeshStore';
 
 type DrawerItemDef = {
   key: string;
-  label: string;
+  en: string;
+  vi: string;
   route: string;
   matchPaths: string[];
   Icon: React.ComponentType<{ size?: number; color?: string }>;
 };
 
 type DrawerSectionDef = {
-  title: string;
+  en: string;
+  vi: string;
   items: DrawerItemDef[];
 };
 
@@ -38,35 +41,39 @@ type DrawerSectionDef = {
  */
 const NAV_SECTIONS: DrawerSectionDef[] = [
   {
-    title: 'OPERATIONS',
+    en: 'OPERATIONS',
+    vi: 'VẬN HÀNH',
     items: [
-      { key: 'dashboard', label: 'Dashboard', route: '/(tabs)', matchPaths: ['/', '/index'], Icon: LayoutGrid },
-      { key: 'gateway', label: 'Gateways', route: '/(tabs)/gateway', matchPaths: ['/gateway'], Icon: Wifi },
-      { key: 'nodes', label: 'Mesh Nodes', route: '/(tabs)/nodes', matchPaths: ['/nodes'], Icon: GitBranch },
-      { key: 'map', label: 'Mesh Map', route: '/(tabs)/map', matchPaths: ['/map'], Icon: Map },
+      { key: 'dashboard', en: 'Dashboard', vi: 'Tổng quan', route: '/(tabs)', matchPaths: ['/', '/index'], Icon: LayoutGrid },
+      { key: 'gateway', en: 'Gateways', vi: 'Trạm Gateway', route: '/(tabs)/gateway', matchPaths: ['/gateway'], Icon: Wifi },
+      { key: 'nodes', en: 'Mesh Nodes', vi: 'Các Node Mesh', route: '/(tabs)/nodes', matchPaths: ['/nodes'], Icon: GitBranch },
+      { key: 'map', en: 'Mesh Map', vi: 'Bản đồ Mesh', route: '/(tabs)/map', matchPaths: ['/map'], Icon: Map },
     ],
   },
   {
-    title: 'TELEMETRY',
+    en: 'TELEMETRY',
+    vi: 'DỮ LIỆU ĐO',
     items: [
-      { key: 'sensors', label: 'Live Sensors', route: '/(tabs)/sensors', matchPaths: ['/sensors'], Icon: Activity },
-      { key: 'history', label: 'History & Charts', route: '/(tabs)/history', matchPaths: ['/history'], Icon: LineChart },
-      { key: 'alerts', label: 'Alerts', route: '/(tabs)/alerts', matchPaths: ['/alerts'], Icon: AlertTriangle },
+      { key: 'sensors', en: 'Live Sensors', vi: 'Cảm biến trực tiếp', route: '/(tabs)/sensors', matchPaths: ['/sensors'], Icon: Activity },
+      { key: 'history', en: 'History & Charts', vi: 'Lịch sử & Biểu đồ', route: '/(tabs)/history', matchPaths: ['/history'], Icon: LineChart },
+      { key: 'alerts', en: 'Alerts', vi: 'Cảnh báo', route: '/(tabs)/alerts', matchPaths: ['/alerts'], Icon: AlertTriangle },
     ],
   },
   {
-    title: 'FIRMWARE',
+    en: 'FIRMWARE',
+    vi: 'PHẦN MỀM',
     items: [
-      { key: 'ota-gateway', label: 'Gateway OTA', route: '/(tabs)/ota-gateway', matchPaths: ['/ota-gateway'], Icon: CloudUpload },
-      { key: 'ota-nodes', label: 'Mesh Node OTA', route: '/(tabs)/ota-nodes', matchPaths: ['/ota-nodes', '/firmware'], Icon: Cpu },
+      { key: 'ota-gateway', en: 'Gateway OTA', vi: 'OTA Gateway', route: '/(tabs)/ota-gateway', matchPaths: ['/ota-gateway'], Icon: CloudUpload },
+      { key: 'ota-nodes', en: 'Mesh Node OTA', vi: 'OTA Node Mesh', route: '/(tabs)/ota-nodes', matchPaths: ['/ota-nodes', '/firmware'], Icon: Cpu },
     ],
   },
   {
-    title: 'SYSTEM',
+    en: 'SYSTEM',
+    vi: 'HỆ THỐNG',
     items: [
-      { key: 'settings', label: 'Settings', route: '/(tabs)/settings', matchPaths: ['/settings'], Icon: Settings },
-      { key: 'hardware-pinout', label: 'Hardware Pinout', route: '/(tabs)/hardware-pinout', matchPaths: ['/hardware-pinout'], Icon: Zap },
-      { key: 'about', label: 'About', route: '/(tabs)/about', matchPaths: ['/about'], Icon: Info },
+      { key: 'settings', en: 'Settings', vi: 'Cài đặt hệ thống', route: '/(tabs)/system-settings', matchPaths: ['/system-settings', '/settings'], Icon: Settings },
+      { key: 'hardware-pinout', en: 'Hardware Pinout', vi: 'Sơ đồ chân phần cứng', route: '/(tabs)/hardware-pinout', matchPaths: ['/hardware-pinout'], Icon: Zap },
+      { key: 'about', en: 'About', vi: 'Giới thiệu', route: '/(tabs)/about', matchPaths: ['/about'], Icon: Info },
     ],
   },
 ];
@@ -81,6 +88,7 @@ export default function AppDrawerContent({ navigation }: AppDrawerContentProps) 
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const router = useRouter();
+  const { tr } = useTr();
   const wsStatus = useMeshStore((s) => s.wsStatus);
 
   const isActive = (item: DrawerItemDef) => {
@@ -104,7 +112,6 @@ export default function AppDrawerContent({ navigation }: AppDrawerContentProps) 
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      {/* Brand Header (mirrors Web Sidenav) */}
       <View style={styles.brandHeader}>
         <Text style={styles.brandTitle}>MSEMS</Text>
         <TouchableOpacity
@@ -117,15 +124,14 @@ export default function AppDrawerContent({ navigation }: AppDrawerContentProps) 
         </TouchableOpacity>
       </View>
 
-      {/* Navigation Sections */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
         {NAV_SECTIONS.map((section) => (
-          <View key={section.title} style={styles.section}>
-            <Text style={styles.sectionLabel}>{section.title}</Text>
+          <View key={section.en} style={styles.section}>
+            <Text style={styles.sectionLabel}>{tr(section.en, section.vi)}</Text>
             {section.items.map((item) => {
               const active = isActive(item);
               const IconComp = item.Icon;
@@ -141,7 +147,7 @@ export default function AppDrawerContent({ navigation }: AppDrawerContentProps) 
                     color={active ? COLORS.primary : COLORS.secondary}
                   />
                   <Text style={[styles.navText, active && styles.navTextActive]}>
-                    {item.label}
+                    {tr(item.en, item.vi)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -150,7 +156,6 @@ export default function AppDrawerContent({ navigation }: AppDrawerContentProps) 
         ))}
       </ScrollView>
 
-      {/* Minimal Version Footer (mirrors Web Sidenav) */}
       <View style={styles.footer}>
         <View style={[styles.footerDot, { backgroundColor: statusColor }]} />
         <Text style={styles.footerText}>ESP32 Mesh-Lite · v2.1</Text>

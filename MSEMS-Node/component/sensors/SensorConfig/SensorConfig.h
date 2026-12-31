@@ -48,4 +48,9 @@ system_err_t htu21dInitialize(void);
 system_err_t htu21dReadData(SensorData_t *data);
 system_err_t htu21dDeinitialize(void);
 
+/* -------------------- MPU9250 Driver Wrapper Functions -------------------- */
+system_err_t mpu9250Initialize(void);
+system_err_t mpu9250ReadData(SensorData_t *data);
+system_err_t mpu9250Deinitialize(void);
+
 #endif /* __SENSOR_CONFIG_H__ */

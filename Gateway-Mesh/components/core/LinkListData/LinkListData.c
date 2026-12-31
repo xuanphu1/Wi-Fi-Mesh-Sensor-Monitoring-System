@@ -44,6 +44,8 @@ static const char *sensor_type_name(int type) {
         return "DHT11";
     case 6:
         return "HTU21D";
+    case 7:
+        return "MPU9250";
     default:
         return NULL;
     }

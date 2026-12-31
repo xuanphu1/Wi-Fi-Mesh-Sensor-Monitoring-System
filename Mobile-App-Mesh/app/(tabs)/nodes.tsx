@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Search, Filter } from 'lucide-react-native';
 import AppHeader from '../../src/components/AppHeader';
 import NodeCard from '../../src/components/NodeCard';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 
 export default function NodesScreen() {
+  const router = useRouter();
+  const { tr } = useTr();
   const nodesRecord = useMeshStore((s) => s.nodes);
   const allNodes = Object.values(nodesRecord);
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,7 +39,7 @@ export default function NodesScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Mesh Nodes"
+        title={tr('Mesh Nodes', 'Các Node Mesh')}
         subtitle={`${onlineCount}/${allNodes.length} online`}
       />
 
@@ -46,7 +50,7 @@ export default function NodesScreen() {
             <Search size={15} color={COLORS.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search node name or MAC..."
+              placeholder={tr('Search node name or MAC...', 'Tìm tên node hoặc địa chỉ MAC...')}
               placeholderTextColor={COLORS.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -102,6 +106,9 @@ export default function NodesScreen() {
                 node.parentRssi !== undefined ? `${node.parentRssi} dBm` : '--'
               }
               isMain={node.meshLevel === 0}
+              onPress={() =>
+                router.push({ pathname: '/node-detail', params: { mac: node.ip } } as any)
+              }
             />
           ))
         )}

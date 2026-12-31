@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { AlertTriangle, CheckCircle2, Info, Sliders, XCircle } from 'lucide-react-native';
 import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 
 type AlertSeverity = 'all' | 'error' | 'warning' | 'info';
@@ -19,6 +20,7 @@ type AlertEntry = {
 
 export default function AlertsScreen() {
   const router = useRouter();
+  const { tr } = useTr();
   const [filter, setFilter] = useState<AlertSeverity>('all');
 
   const gateway = useMeshStore((s) => s.gateway);
@@ -106,8 +108,8 @@ export default function AlertsScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Alerts"
-        subtitle={`${errorCount} fault · ${warnCount} warning`}
+        title={tr('Alerts', 'Cảnh báo')}
+        subtitle={`${errorCount} ${tr('fault', 'lỗi')} · ${warnCount} ${tr('warning', 'cảnh báo')}`}
         right={
           <TouchableOpacity
             style={styles.iconBtn}

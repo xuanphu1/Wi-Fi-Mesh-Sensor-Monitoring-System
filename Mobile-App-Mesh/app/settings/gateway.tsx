@@ -204,7 +204,7 @@ export default function GatewayConnectionSettingsScreen() {
   const lastRxText = lastRxAt ? new Date(lastRxAt).toLocaleTimeString() : 'Chưa có dữ liệu';
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       {/* Top Header */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>

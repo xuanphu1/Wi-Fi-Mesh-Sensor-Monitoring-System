@@ -189,6 +189,26 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return;
       }
 
+      if (data.type === 'sd_resp') {
+        store.ingestSdResp(data);
+        return;
+      }
+
+      if (data.type === 'node_power_status') {
+        store.ingestNodePowerStatus(data);
+        return;
+      }
+
+      if (data.type === 'node_actuator_status') {
+        store.ingestNodeActuatorStatus(data);
+        return;
+      }
+
+      if (data.type === 'node_freq_status') {
+        store.ingestNodeFreqStatus(data);
+        return;
+      }
+
       if (data.type === 'sd_capacity_alert') {
         const target = data.scope === 'node' ? `Node ${data.mac}` : `Gateway ${data.gw_id || ''}`;
         useToastStore

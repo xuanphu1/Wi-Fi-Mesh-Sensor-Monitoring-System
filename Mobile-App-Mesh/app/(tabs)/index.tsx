@@ -22,11 +22,13 @@ import MetricTile from '../../src/components/MetricTile';
 import QuickActionButton from '../../src/components/QuickActionButton';
 import SystemChart from '../../src/components/SystemChart';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
 export default function DashboardScreen() {
   const router = useRouter();
+  const { tr } = useTr();
   const [uptimeMs, setUptimeMs] = useState(0);
 
   useEffect(() => {
@@ -96,8 +98,8 @@ export default function DashboardScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Dashboard"
-        subtitle="Operations overview"
+        title={tr('Dashboard', 'Tổng quan')}
+        subtitle={tr('Operations overview', 'Giám sát vận hành')}
         right={
           <TouchableOpacity
             style={styles.iconBtn}
@@ -146,29 +148,33 @@ export default function DashboardScreen() {
         {/* KPI Metrics Grid */}
         <View style={styles.grid}>
           <MetricTile
-            title="Nodes"
+            title={tr('Nodes', 'Các Node')}
             value={`${onlineCount}/${totalCount}`}
-            detail={totalCount > 0 ? 'Mesh active' : 'Waiting for nodes'}
+            detail={
+              totalCount > 0
+                ? tr('Mesh active', 'Mesh đang chạy')
+                : tr('Waiting for nodes', 'Đang chờ node')
+            }
             icon={<Server size={14} color={COLORS.secondary} />}
             onPress={() => router.push('/(tabs)/nodes')}
           />
           <MetricTile
-            title="Sensors"
+            title={tr('Sensors', 'Cảm biến')}
             value={activeSensorsCount}
-            detail="Active readers"
+            detail={tr('Active readers', 'Đang hoạt động')}
             icon={<Activity size={14} color={COLORS.secondary} />}
             onPress={() => router.push('/(tabs)/sensors')}
           />
           <MetricTile
-            title="Last Seen"
+            title={tr('Last Seen', 'Gói gần nhất')}
             value={lastSeenStr}
-            detail="Latest telemetry"
+            detail={tr('Latest telemetry', 'Cập nhật mới nhất')}
             icon={<Clock size={14} color={COLORS.secondary} />}
           />
           <MetricTile
-            title="Alerts"
+            title={tr('Alerts', 'Cảnh báo')}
             value={errorsCount}
-            detail={errorsCount === 0 ? 'All clear' : 'Faults detected'}
+            detail={errorsCount === 0 ? tr('All clear', 'Bình thường') : tr('Faults detected', 'Có lỗi hệ thống')}
             icon={
               <AlertTriangle
                 size={14}
@@ -184,31 +190,31 @@ export default function DashboardScreen() {
 
         {/* Quick Navigation */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>QUICK ACCESS</Text>
+          <Text style={styles.sectionLabel}>{tr('QUICK ACCESS', 'TRUY CẬP NHANH')}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             <QuickActionButton
               icon={<Map size={16} color={COLORS.secondary} />}
-              title="Mesh Map"
-              subtitle="Topology view"
+              title={tr('Mesh Map', 'Bản đồ Mesh')}
+              subtitle={tr('Topology view', 'Sơ đồ mạng')}
               onPress={() => router.push('/(tabs)/map' as any)}
             />
             <QuickActionButton
               icon={<History size={16} color={COLORS.secondary} />}
-              title="History"
-              subtitle="Charts & CSV"
+              title={tr('History', 'Lịch sử')}
+              subtitle={tr('Charts & CSV', 'Biểu đồ & CSV')}
               onPress={() => router.push('/(tabs)/history')}
             />
             <QuickActionButton
               icon={<CloudUpload size={16} color={COLORS.secondary} />}
-              title="Gateway OTA"
-              subtitle="Firmware rollout"
+              title={tr('Gateway OTA', 'OTA Gateway')}
+              subtitle={tr('Firmware rollout', 'Cập nhật FW')}
               onPress={() => router.push('/(tabs)/ota-gateway' as any)}
             />
             <QuickActionButton
               icon={<Settings size={16} color={COLORS.secondary} />}
-              title="Settings"
-              subtitle="System config"
-              onPress={() => router.push('/(tabs)/settings')}
+              title={tr('Settings', 'Cài đặt')}
+              subtitle={tr('System config', 'Cấu hình hệ thống')}
+              onPress={() => router.push('/(tabs)/system-settings' as any)}
             />
           </ScrollView>
         </View>
@@ -219,10 +225,12 @@ export default function DashboardScreen() {
             <HealthIcon size={18} color={healthColor} />
             <View>
               <Text style={[styles.footerTitle, { color: healthColor }]}>
-                {isHealthy ? 'System Healthy' : 'Attention Needed'}
+                {isHealthy ? tr('System Healthy', 'Hệ thống ổn định') : tr('Attention Needed', 'Cần kiểm tra')}
               </Text>
               <Text style={styles.footerSubtitle}>
-                {isHealthy ? 'All services nominal' : `${errorsCount} runtime fault(s) · link ${wsStatus}`}
+                {isHealthy
+                  ? tr('All services nominal', 'Mọi dịch vụ hoạt động bình thường')
+                  : `${errorsCount} ${tr('runtime fault(s)', 'lỗi thiết bị')} · ${wsStatus}`}
               </Text>
             </View>
           </View>

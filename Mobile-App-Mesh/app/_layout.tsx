@@ -9,10 +9,12 @@ import GlobalToast from '@/components/GlobalToast';
 import { WebSocketProvider } from '@/components/WebSocketProvider';
 import { COLORS } from '@/constants/theme';
 import { loadSavedEndpoint } from '@/services/api';
+import { useLanguageStore } from '@/store/useLanguageStore';
 
 function RuntimeBootstrap() {
   useEffect(() => {
     void loadSavedEndpoint();
+    void useLanguageStore.getState().loadLang();
   }, []);
   return null;
 }
@@ -27,6 +29,7 @@ export default function RootLayout() {
           <RuntimeBootstrap />
           <StatusBar style="light" />
           <Drawer
+            backBehavior="history"
             drawerContent={(props) => <AppDrawerContent navigation={props.navigation} />}
             screenOptions={{
               headerShown: false,
@@ -42,6 +45,8 @@ export default function RootLayout() {
             }}
           >
             <Drawer.Screen name="(tabs)" options={{ title: 'MSEMS' }} />
+            <Drawer.Screen name="node-detail" options={{ drawerItemStyle: { display: 'none' } }} />
+            <Drawer.Screen name="settings" options={{ drawerItemStyle: { display: 'none' } }} />
             <Drawer.Screen name="+not-found" options={{ drawerItemStyle: { display: 'none' } }} />
           </Drawer>
           <GlobalToast />

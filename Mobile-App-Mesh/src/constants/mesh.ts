@@ -12,6 +12,7 @@ export const SENSOR_TYPE_NAMES: Record<number, string> = {
   4: 'SENSOR_AHT10',
   5: 'SENSOR_DHT11',
   6: 'SENSOR_HTU21D',
+  7: 'SENSOR_MPU9250',
 };
 
 export const SENSOR_FIELD_META: Record<number, Array<{ key: string; label: string; unit: string }>> = {
@@ -44,6 +45,13 @@ export const SENSOR_FIELD_META: Record<number, Array<{ key: string; label: strin
   6: [
     { key: 'temp_C', label: 'Temperature', unit: '°C' },
     { key: 'humidity_RH', label: 'Humidity', unit: '%' },
+  ],
+  7: [
+    { key: 'accel_x', label: 'Accel X', unit: 'g' },
+    { key: 'accel_y', label: 'Accel Y', unit: 'g' },
+    { key: 'accel_z', label: 'Accel Z', unit: 'g' },
+    { key: 'gyro_mag', label: 'Gyro Mag', unit: 'dps' },
+    { key: 'temp_C', label: 'Temperature', unit: '°C' },
   ],
 };
 

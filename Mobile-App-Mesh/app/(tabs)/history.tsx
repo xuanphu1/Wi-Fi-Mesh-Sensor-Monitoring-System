@@ -21,14 +21,15 @@ import {
   BarChart2,
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
-import { LineChart as GiftedLineChart } from 'react-native-gifted-charts';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 import AppHeader from '../../src/components/AppHeader';
+import FlatLineChart from '../../src/components/FlatLineChart';
 import SelectorCard from '../../src/components/SelectorCard';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { getHistoryMeta, getHistorySeries } from '../../src/services/modules/history';
 import { getSensorTypeByName, getFieldsForSensorType } from '../../src/constants/mesh';
 import { useMeshStore } from '../../src/store/useMeshStore';
@@ -43,6 +44,7 @@ const formatDuration = (ms: number) => {
 };
 
 export default function HistoryScreen() {
+  const { tr } = useTr();
   const {
     selectedMac,
     selectedSensorName,
@@ -193,7 +195,6 @@ export default function HistoryScreen() {
   };
 
   const activeFieldMeta = availableFields.find((f) => f.key === selectedField);
-  const chartWidth = Math.max(220, Dimensions.get('window').width - 96);
 
   const handleExportCsv = async () => {
     if (selectedMac && items.length > 0) {
@@ -223,8 +224,8 @@ export default function HistoryScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="History & Charts"
-        subtitle={`${stats.total} points`}
+        title={tr('History & Charts', 'Lịch sử & Biểu đồ')}
+        subtitle={`${stats.total} ${tr('points', 'điểm')}`}
         right={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {seriesQuery.isFetching && <ActivityIndicator size="small" color={COLORS.primary} />}
@@ -308,29 +309,15 @@ export default function HistoryScreen() {
           <View style={styles.chartWell}>
             {items.length === 0 ? (
               <View style={styles.chartEmpty}>
-                <Text style={styles.chartEmptyText}>No data available for this selection.</Text>
+                <Text style={styles.chartEmptyText}>
+                  {tr('No data available for this selection.', 'Chưa có dữ liệu cho lựa chọn này.')}
+                </Text>
               </View>
             ) : (
-              <GiftedLineChart
-                data={chartData}
-                width={chartWidth}
+              <FlatLineChart
+                series1={chartData.map((d) => d.value)}
+                color1={COLORS.primary}
                 height={155}
-                thickness={2}
-                color={COLORS.primary}
-                hideDataPoints
-                startFillColor={COLORS.primary}
-                endFillColor={COLORS.primary}
-                startOpacity={0.14}
-                endOpacity={0.0}
-                yAxisColor={COLORS.borderSubtle}
-                xAxisColor={COLORS.borderSubtle}
-                yAxisTextStyle={{ color: COLORS.textMuted, fontSize: 10 }}
-                rulesColor={COLORS.borderSubtle}
-                rulesType="dashed"
-                areaChart
-                initialSpacing={0}
-                spacing={chartWidth / Math.max(1, chartData.length - 1)}
-                yAxisLabelWidth={38}
               />
             )}
           </View>

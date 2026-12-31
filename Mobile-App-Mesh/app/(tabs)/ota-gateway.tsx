@@ -6,10 +6,12 @@ import { CloudUpload, RefreshCw, CheckCircle2, Wifi } from 'lucide-react-native'
 import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { listFirmware } from '../../src/services/modules/firmware';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 import { useToastStore } from '../../src/store/useToastStore';
 
 export default function OtaGatewayScreen() {
+  const { tr } = useTr();
   const gateway = useMeshStore((s) => s.gateway);
   const isGatewayOnline = useMeshStore((s) => s.isGatewayOnline());
   const hasHttpBackend = useMeshStore((s) => s.hasHttpBackend);
@@ -58,8 +60,8 @@ export default function OtaGatewayScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Gateway OTA"
-        subtitle="Firmware rollout for Gateway ESP32"
+        title={tr('Gateway OTA', 'OTA Gateway')}
+        subtitle={tr('Firmware rollout for Gateway ESP32', 'Cập nhật firmware cho ESP32 Gateway')}
         right={
           <TouchableOpacity
             style={styles.iconBtn}

@@ -134,24 +134,26 @@ static esp_err_t init_sd_card_internal(bool quiet)
     }
 
     sd_set_cs_idle_high();
-    /* Explicitly configure MISO via gpio_config() so ESP32 RTC IO mux (e.g. GPIO34/ADC1_CH6)
-     * is deinitialized (rtc_gpio_deinit) and digital input buffer is enabled before SPI init. */
-    gpio_config_t miso_cfg = {
-        .pin_bit_mask = 1ULL << CONFIG_MISO_SDCARD,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&miso_cfg);
-
-    if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MOSI_SDCARD))
-    {
-        gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
-    }
 
     if (!s_sd_bus_ready)
     {
+        /* Explicitly configure MISO via gpio_config() ONLY before spi_bus_initialize()
+         * so ESP32 RTC IO mux (e.g. GPIO34/ADC1_CH6) is deinitialized without later
+         * detaching GPIO34 from the SPI GPIO matrix on retry/remount calls. */
+        gpio_config_t miso_cfg = {
+            .pin_bit_mask = 1ULL << CONFIG_MISO_SDCARD,
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MISO_SDCARD) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        gpio_config(&miso_cfg);
+
+        if (GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_MOSI_SDCARD))
+        {
+            gpio_set_pull_mode(CONFIG_MOSI_SDCARD, GPIO_PULLUP_ONLY);
+        }
+
         spi_bus_config_t bus_cfg = {
             .mosi_io_num = CONFIG_MOSI_SDCARD,
             .miso_io_num = CONFIG_MISO_SDCARD,

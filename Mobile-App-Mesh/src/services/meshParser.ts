@@ -44,6 +44,13 @@ export function parseTelemetryObject(data: Record<string, any>): ParsedMeshPacke
           sensorName = 'HTU21D';
           readings.push({ index: 0, key: 'temp_C', label: 'Temperature', unit: '°C', value: portData[2] });
           readings.push({ index: 1, key: 'humidity_RH', label: 'Humidity', unit: '%', value: portData[3] });
+        } else if (sensorType === 7 && portData.length >= 7) {
+          sensorName = 'MPU9250';
+          readings.push({ index: 0, key: 'accel_x', label: 'Accel X', unit: 'g', value: portData[2] });
+          readings.push({ index: 1, key: 'accel_y', label: 'Accel Y', unit: 'g', value: portData[3] });
+          readings.push({ index: 2, key: 'accel_z', label: 'Accel Z', unit: 'g', value: portData[4] });
+          readings.push({ index: 3, key: 'gyro_mag', label: 'Gyro Mag', unit: 'dps', value: portData[5] });
+          readings.push({ index: 4, key: 'temp_C', label: 'Temperature', unit: '°C', value: portData[6] });
         } else {
           sensorName = `Sensor_T${sensorType}`;
           for (let i = 2; i < portData.length; i++) {

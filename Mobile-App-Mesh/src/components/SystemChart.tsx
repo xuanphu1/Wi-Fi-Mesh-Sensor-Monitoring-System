@@ -1,52 +1,35 @@
 import React from 'react';
-import { View, Text, StyleSheet, Dimensions } from 'react-native';
-import { LineChart } from 'react-native-gifted-charts';
+import { View, Text, StyleSheet } from 'react-native';
 import { TrendingUp } from 'lucide-react-native';
-import { COLORS, SIZES } from '../constants/theme';
+import FlatLineChart from './FlatLineChart';
+import { COLORS, MONO_TEXT, SIZES } from '../constants/theme';
+import { useLanguageStore } from '../store/useLanguageStore';
 import { useMeshStore } from '../store/useMeshStore';
 
 export default function SystemChart() {
   const throughputSeries = useMeshStore((s) => s.throughputSeries);
-  const chartData = throughputSeries.length > 1 ? throughputSeries : [{ value: 0 }, { value: 0 }];
-
-  const screenWidth = Dimensions.get('window').width;
-  const chartWidth = Math.max(220, screenWidth - 96);
-  const chartSpacing = chartWidth / Math.max(1, chartData.length - 1);
+  const lang = useLanguageStore((s) => s.lang);
+  const values = throughputSeries.map((pt) => pt.value || 0);
+  const latest = values.length > 0 ? values[values.length - 1] : 0;
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TrendingUp size={15} color={COLORS.secondary} />
-        <View style={styles.titleTexts}>
-          <Text style={styles.title}>WebSocket Throughput</Text>
-          <Text style={styles.subtitle}>Bytes/s telemetry stream</Text>
+        <View style={styles.titleRow}>
+          <TrendingUp size={15} color={COLORS.secondary} />
+          <View style={styles.titleTexts}>
+            <Text style={styles.title}>
+              {lang === 'vi' ? 'Lưu lượng WebSocket' : 'WebSocket Throughput'}
+            </Text>
+            <Text style={styles.subtitle}>
+              {lang === 'vi' ? 'Byte/giây nhận từ luồng telemetry' : 'Bytes/s telemetry stream'}
+            </Text>
+          </View>
         </View>
+        <Text style={[styles.liveVal, MONO_TEXT]}>{Math.round(latest)} B/s</Text>
       </View>
 
-      <View style={styles.chartWell}>
-        <LineChart
-          data={chartData}
-          width={chartWidth}
-          height={150}
-          thickness={2}
-          color={COLORS.primary}
-          hideDataPoints
-          startFillColor={COLORS.primary}
-          endFillColor={COLORS.primary}
-          startOpacity={0.16}
-          endOpacity={0.0}
-          yAxisColor={COLORS.borderSubtle}
-          xAxisColor={COLORS.borderSubtle}
-          yAxisTextStyle={{ color: COLORS.textMuted, fontSize: 10 }}
-          rulesColor={COLORS.borderSubtle}
-          rulesType="dashed"
-          noOfSections={4}
-          areaChart
-          initialSpacing={0}
-          spacing={chartSpacing}
-          yAxisLabelWidth={36}
-        />
-      </View>
+      <FlatLineChart series1={values} color1={COLORS.primary} height={145} fixedMin={0} />
     </View>
   );
 }
@@ -63,8 +46,14 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    marginBottom: 12,
+    flex: 1,
   },
   titleTexts: {
     flex: 1,
@@ -79,13 +68,9 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     marginTop: 1,
   },
-  chartWell: {
-    backgroundColor: COLORS.surfaceWell,
-    borderRadius: SIZES.wellRadius,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingVertical: 10,
-    paddingHorizontal: 6,
-    overflow: 'hidden',
+  liveVal: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
   },
 });

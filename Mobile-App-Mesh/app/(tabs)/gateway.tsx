@@ -1,8 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { LineChart } from 'react-native-gifted-charts';
 import {
   Cpu,
   Database,
@@ -15,7 +14,10 @@ import {
   HardDrive,
 } from 'lucide-react-native';
 import AppHeader from '../../src/components/AppHeader';
+import FlatLineChart from '../../src/components/FlatLineChart';
+import SdCardManagerPanel from '../../src/components/SdCardManagerPanel';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
@@ -32,6 +34,7 @@ const formatUptime = (seconds: number) => {
 
 export default function GatewayScreen() {
   const router = useRouter();
+  const { tr } = useTr();
   const gateway = useMeshStore((state) => state.gateway);
   const isOnline = useMeshStore((state) => state.isGatewayOnline());
   const gatewaySeries = useMeshStore((state) => state.gatewaySeries);
@@ -44,12 +47,10 @@ export default function GatewayScreen() {
     return COLORS.error;
   };
 
-  const chartWidth = Math.max(220, Dimensions.get('window').width - 96);
-
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Gateways"
+        title={tr('Gateways', 'Trạm Gateway')}
         subtitle={getModeLabel(connectionMode)}
         right={
           <TouchableOpacity
@@ -65,8 +66,12 @@ export default function GatewayScreen() {
         {!gateway ? (
           <View style={styles.emptyPanel}>
             <Activity size={24} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>Waiting for Gateway</Text>
-            <Text style={styles.emptyText}>No gateway_status telemetry received yet.</Text>
+            <Text style={styles.emptyTitle}>
+              {tr('Waiting for Gateway', 'Đang chờ trạm Gateway')}
+            </Text>
+            <Text style={styles.emptyText}>
+              {tr('No gateway_status telemetry received yet.', 'Chưa nhận được gói tin gateway_status.')}
+            </Text>
           </View>
         ) : (
           <View style={{ gap: 12 }}>
@@ -128,43 +133,15 @@ export default function GatewayScreen() {
                 </View>
               </View>
 
-              <View style={styles.chartWell}>
-                <LineChart
-                  data={
-                    gatewaySeries.length > 1
-                      ? gatewaySeries.map((s) => ({ value: s.cpu || 0 }))
-                      : [{ value: 0 }, { value: 0 }]
-                  }
-                  data2={
-                    gatewaySeries.length > 1
-                      ? gatewaySeries.map((s) => ({ value: s.ram || 0 }))
-                      : [{ value: 0 }, { value: 0 }]
-                  }
-                  width={chartWidth}
-                  height={120}
-                  thickness={2}
-                  thickness2={2}
-                  color={COLORS.primary}
-                  color2={COLORS.warning}
-                  hideDataPoints
-                  startFillColor={COLORS.primary}
-                  endFillColor={COLORS.primary}
-                  startOpacity={0.14}
-                  endOpacity={0.0}
-                  yAxisColor={COLORS.borderSubtle}
-                  xAxisColor={COLORS.borderSubtle}
-                  yAxisTextStyle={{ color: COLORS.textMuted, fontSize: 10 }}
-                  rulesColor={COLORS.borderSubtle}
-                  rulesType="dashed"
-                  maxValue={100}
-                  noOfSections={4}
-                  stepValue={25}
-                  areaChart
-                  initialSpacing={0}
-                  spacing={chartWidth / Math.max(1, gatewaySeries.length - 1)}
-                  yAxisLabelWidth={30}
-                />
-              </View>
+              <FlatLineChart
+                series1={gatewaySeries.map((s) => s.cpu || 0)}
+                series2={gatewaySeries.map((s) => s.ram || 0)}
+                color1={COLORS.primary}
+                color2={COLORS.warning}
+                height={130}
+                fixedMin={0}
+                fixedMax={100}
+              />
             </View>
 
             {/* Telemetry Cards Grid */}
@@ -289,7 +266,7 @@ export default function GatewayScreen() {
                 <View style={styles.card}>
                   <View style={styles.cardHeader}>
                     <Thermometer size={14} color={COLORS.secondary} />
-                    <Text style={styles.cardTitle}>CHIP TEMP</Text>
+                    <Text style={styles.cardTitle}>{tr('CHIP TEMP', 'NHIỆT ĐỘ CHIP')}</Text>
                   </View>
                   <Text style={[styles.cardValue, MONO_TEXT]}>
                     {gateway.chip_temp_c !== null ? `${gateway.chip_temp_c.toFixed(1)}°C` : 'N/A'}
@@ -297,6 +274,19 @@ export default function GatewayScreen() {
                 </View>
               )}
             </View>
+
+            {/* Gateway SD Storage Management (parity with Web SdCardManagerPanel) */}
+            <SdCardManagerPanel
+              targetType="gateway"
+              targetId={gateway.gw_id || 'gw-default'}
+              sdReady={gateway.sd_ready}
+              sdState={gateway.sd_state}
+              totalMb={gateway.sd_total_mb}
+              freeMb={gateway.sd_free_mb}
+              usedPct={gateway.sd_used_pct}
+              replaying={gateway.sd_replaying}
+              outageCount={gateway.outage_count}
+            />
           </View>
         )}
       </ScrollView>

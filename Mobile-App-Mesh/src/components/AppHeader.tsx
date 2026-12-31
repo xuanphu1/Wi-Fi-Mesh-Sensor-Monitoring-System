@@ -1,8 +1,9 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { DrawerActions, useNavigation } from '@react-navigation/native';
+import { useNavigation } from 'expo-router';
 import { Menu } from 'lucide-react-native';
 import { COLORS, TOKENS } from '../constants/theme';
+import { useLanguageStore } from '../store/useLanguageStore';
 import { useMeshStore } from '../store/useMeshStore';
 
 interface AppHeaderProps {
@@ -20,6 +21,8 @@ export default function AppHeader({
 }: AppHeaderProps) {
   const navigation = useNavigation();
   const wsStatus = useMeshStore((s) => s.wsStatus);
+  const lang = useLanguageStore((s) => s.lang);
+  const toggleLang = useLanguageStore((s) => s.toggleLang);
 
   const dotColor =
     wsStatus === 'Connected'
@@ -29,7 +32,7 @@ export default function AppHeader({
         : COLORS.error;
 
   const openDrawer = () => {
-    navigation.dispatch(DrawerActions.openDrawer());
+    navigation.dispatch({ type: 'OPEN_DRAWER' } as any);
   };
 
   return (
@@ -56,6 +59,14 @@ export default function AppHeader({
       </View>
 
       <View style={styles.right}>
+        <TouchableOpacity
+          onPress={() => void toggleLang()}
+          style={styles.langBtn}
+          activeOpacity={0.7}
+          accessibilityLabel="Toggle language"
+        >
+          <Text style={styles.langText}>{lang === 'vi' ? 'VI' : 'EN'}</Text>
+        </TouchableOpacity>
         {showConnectionDot && (
           <View style={styles.connPill}>
             <View style={[styles.dot, { backgroundColor: dotColor }]} />
@@ -116,8 +127,23 @@ const styles = StyleSheet.create({
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     marginLeft: 8,
+  },
+  langBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  langText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: COLORS.secondary,
+    fontFamily: TOKENS.fontMono,
+    letterSpacing: 0.4,
   },
   connPill: {
     flexDirection: 'row',

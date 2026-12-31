@@ -30,7 +30,8 @@ typedef enum {
   SENSOR_DHT22 = 3,
   SENSOR_AHT10 = 4,
   SENSOR_DHT11 = 5,
-  SENSOR_HTU21D = 6
+  SENSOR_HTU21D = 6,
+  SENSOR_MPU9250 = 7
 } SensorType_t;
 
 typedef enum {

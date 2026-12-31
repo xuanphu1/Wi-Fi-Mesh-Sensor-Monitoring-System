@@ -6,11 +6,13 @@ import { useRouter } from 'expo-router';
 import { Wifi, GitBranch, Battery, Radio, Settings } from 'lucide-react-native';
 import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES, TOKENS } from '../../src/constants/theme';
+import { useTr } from '../../src/store/useLanguageStore';
 import { useMeshStore } from '../../src/store/useMeshStore';
 import type { MeshNode } from '../../src/types/mesh';
 
 export default function MeshMapScreen() {
   const router = useRouter();
+  const { tr } = useTr();
   const gateway = useMeshStore((s) => s.gateway);
   const rootStatus = useMeshStore((s) => s.rootStatus);
   const isGatewayOnline = useMeshStore((s) => s.isGatewayOnline());
@@ -41,8 +43,8 @@ export default function MeshMapScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <AppHeader
-        title="Mesh Map"
-        subtitle={`${onlineCount}/${nodes.length} nodes online`}
+        title={tr('Mesh Map', 'Bản đồ Mesh')}
+        subtitle={`${onlineCount}/${nodes.length} ${tr('nodes online', 'node online')}`}
         right={
           <TouchableOpacity
             style={styles.iconBtn}
@@ -270,6 +272,24 @@ export default function MeshMapScreen() {
                 </Text>
               </View>
             </View>
+            <TouchableOpacity
+              style={{
+                marginTop: 10,
+                backgroundColor: COLORS.primaryTint,
+                borderWidth: 1,
+                borderColor: COLORS.primaryBorder,
+                borderRadius: 8,
+                paddingVertical: 9,
+                alignItems: 'center',
+              }}
+              onPress={() =>
+                router.push({ pathname: '/node-detail', params: { mac: selectedNode.ip } } as any)
+              }
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: '600', color: COLORS.primary }}>
+                Open Node Detail →
+              </Text>
+            </TouchableOpacity>
           </View>
         ) : null}
 

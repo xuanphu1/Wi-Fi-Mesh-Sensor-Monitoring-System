@@ -311,6 +311,19 @@ const DEFAULT_SENSOR_CATALOG = [
       { key: "humidity_RH", label: "Humidity", unit: "%" },
     ],
   },
+  {
+    sensor_type: 7,
+    name: "SENSOR_MPU9250",
+    display_name: "MPU9250",
+    read_freq_hz: 1.0,
+    fields: [
+      { key: "accel_x", label: "Accel X", unit: "g" },
+      { key: "accel_y", label: "Accel Y", unit: "g" },
+      { key: "accel_z", label: "Accel Z", unit: "g" },
+      { key: "gyro_mag", label: "Gyro Mag", unit: "dps" },
+      { key: "temp_C", label: "Temperature", unit: "°C" },
+    ],
+  },
 ];
 
 const SENSOR_TYPE_NAMES = {};

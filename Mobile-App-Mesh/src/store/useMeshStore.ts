@@ -48,6 +48,11 @@ type MeshStore = {
   eventLog: Array<{ t: number; level: 'info' | 'warn'; message: string }>;
   serverMetrics: ServerMetrics | null;
   serverMetricsSeries: Array<{ t: number; cpu: number; ram: number }>;
+  sdStatusByKey: Record<string, Record<string, any>>;
+  sdFilesByKey: Record<string, Array<{ p: string; s?: number }>>;
+  nodePowerByMac: Record<string, Record<string, any>>;
+  nodeActuatorByMac: Record<string, Record<string, any>>;
+  nodeFreqByMac: Record<string, Record<string, any>>;
   wsSender: WsSenderFn | null;
 
   applyConnectionConfig: (config: ConnectionConfig, options?: { clearData?: boolean; markLoaded?: boolean }) => void;
@@ -63,6 +68,10 @@ type MeshStore = {
   ingestBurst: (burst: HighRateBurstPacket, payloadBytes?: number) => void;
   ingestPacketLoss: (lossMap: Record<string, number>) => void;
   ingestServerMetrics: (metrics: ServerMetrics) => void;
+  ingestSdResp: (msg: Record<string, any>) => void;
+  ingestNodePowerStatus: (msg: Record<string, any>) => void;
+  ingestNodeActuatorStatus: (msg: Record<string, any>) => void;
+  ingestNodeFreqStatus: (msg: Record<string, any>) => void;
   ingestPacket: (packet: ParsedMeshPacket, payloadBytes?: number) => void;
   pushEvent: (level: 'info' | 'warn', message: string) => void;
   onlineNodes: () => MeshNode[];
@@ -104,6 +113,11 @@ export const useMeshStore = create<MeshStore>((set, get) => ({
   eventLog: [],
   serverMetrics: null,
   serverMetricsSeries: [],
+  sdStatusByKey: {},
+  sdFilesByKey: {},
+  nodePowerByMac: {},
+  nodeActuatorByMac: {},
+  nodeFreqByMac: {},
   wsSender: null,
 
   applyConnectionConfig: (config, options = {}) => {
@@ -387,6 +401,72 @@ export const useMeshStore = create<MeshStore>((set, get) => ({
         ...state.serverMetricsSeries,
         { t, cpu: metrics.cpuLoadPercent, ram: metrics.ramUsedPercent },
       ].slice(-30),
+    }));
+  },
+
+  ingestSdResp: (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const scope = String(msg.scope || 'gateway').toLowerCase();
+    const idRaw =
+      scope === 'node'
+        ? String(msg.mac || msg.target || '').trim().toUpperCase()
+        : String(msg.gw_id || 'default').trim().toUpperCase();
+    const key = `${scope}:${idRaw || 'DEFAULT'}`;
+    set((state) => {
+      const prev = state.sdStatusByKey[key] || {};
+      const nextStatus = {
+        ...prev,
+        ...msg,
+        updatedAt: Date.now(),
+      };
+      const nextFilesByKey = { ...state.sdFilesByKey };
+      if (Array.isArray(msg.files)) {
+        const page = Number(msg.page || 0);
+        const existing = page > 0 ? nextFilesByKey[key] || [] : [];
+        const merged = [...existing, ...msg.files].sort((a, b) =>
+          String(b?.p || '').localeCompare(String(a?.p || ''))
+        );
+        nextFilesByKey[key] = merged;
+      } else if (msg.action === 'eject' || msg.action === 'reset' || msg.state === 'ejected') {
+        nextFilesByKey[key] = [];
+      }
+      return {
+        sdStatusByKey: { ...state.sdStatusByKey, [key]: nextStatus },
+        sdFilesByKey: nextFilesByKey,
+      };
+    });
+  },
+
+  ingestNodePowerStatus: (msg) => {
+    const mac = String(msg?.mac || msg?.targetMac || msg?.M || '').trim().toUpperCase();
+    if (!mac) return;
+    set((state) => ({
+      nodePowerByMac: {
+        ...state.nodePowerByMac,
+        [mac]: { ...(state.nodePowerByMac[mac] || {}), ...msg, updatedAt: Date.now() },
+      },
+    }));
+  },
+
+  ingestNodeActuatorStatus: (msg) => {
+    const mac = String(msg?.mac || msg?.targetMac || msg?.M || '').trim().toUpperCase();
+    if (!mac) return;
+    set((state) => ({
+      nodeActuatorByMac: {
+        ...state.nodeActuatorByMac,
+        [mac]: { ...(state.nodeActuatorByMac[mac] || {}), ...msg, updatedAt: Date.now() },
+      },
+    }));
+  },
+
+  ingestNodeFreqStatus: (msg) => {
+    const mac = String(msg?.mac || msg?.target || msg?.M || '').trim().toUpperCase();
+    if (!mac) return;
+    set((state) => ({
+      nodeFreqByMac: {
+        ...state.nodeFreqByMac,
+        [mac]: { ...(state.nodeFreqByMac[mac] || {}), ...msg, updatedAt: Date.now() },
+      },
     }));
   },
 

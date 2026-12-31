@@ -104,6 +104,19 @@ static sensor_driver_t sensor_drivers[] = {
         .interface = COMMUNICATION_I2C,
         .read_freq_hz = 1.0f,
     },
+    {
+        .type = SENSOR_MPU9250,
+        .name = "MPU9250",
+        .init = mpu9250Initialize,
+        .read = mpu9250ReadData,
+        .deinit = mpu9250Deinitialize,
+        .description = {"Accel X", "Accel Y", "Accel Z", "Gyro Mag", "Temperature"},
+        .unit = {"g", "g", "g", "dps", "°C"},
+        .unit_count = 5,
+        .is_init = false,
+        .interface = COMMUNICATION_I2C,
+        .read_freq_hz = 1.0f,
+    },
 };
 /* -------------------- Sensor Registry Functions -------------------- */
 const char *sensor_type_to_name(SensorType_t t) {
@@ -122,6 +135,8 @@ const char *sensor_type_to_name(SensorType_t t) {
     return "DHT11";
   case SENSOR_HTU21D:
     return "HTU21D";
+  case SENSOR_MPU9250:
+    return "MPU9250";
   case SENSOR_NONE:
     return "None";
   default:

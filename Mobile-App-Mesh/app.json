@@ -2,6 +2,7 @@
   "expo": {
     "name": "App_React",
     "slug": "App_React",
+    "scheme": "msems",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

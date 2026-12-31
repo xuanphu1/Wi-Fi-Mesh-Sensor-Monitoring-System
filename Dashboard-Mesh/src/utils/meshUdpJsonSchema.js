@@ -41,6 +41,7 @@ export const SensorType = Object.freeze({
   SENSOR_AHT10: 4,
   SENSOR_DHT11: 5,
   SENSOR_HTU21D: 6,
+  SENSOR_MPU9250: 7,
 });
 
 /** Mảng ID hợp lệ trên wire (0…13), thứ tự giống enum sau SENSOR_NONE. */
@@ -52,6 +53,7 @@ export const SENSOR_TYPE_WIRE_IDS = Object.freeze([
   SensorType.SENSOR_AHT10,
   SensorType.SENSOR_DHT11,
   SensorType.SENSOR_HTU21D,
+  SensorType.SENSOR_MPU9250,
 ]);
 
 /** Trùng `sensor_type_to_name()` — SensorRegistry.c */
@@ -64,6 +66,7 @@ const TYPE_NAMES = {
   4: "AHT10",
   5: "DHT11",
   6: "HTU21D",
+  7: "MPU9250",
 };
 
 /**
@@ -101,6 +104,13 @@ export const SENSOR_REGISTRY_FIELDS = Object.freeze({
   6: Object.freeze([
     Object.freeze({ key: "temp_C", description: "Temperature", unit: "°C" }),
     Object.freeze({ key: "humidity_RH", description: "Humidity", unit: "%" }),
+  ]),
+  7: Object.freeze([
+    Object.freeze({ key: "accel_x", description: "Accel X", unit: "g" }),
+    Object.freeze({ key: "accel_y", description: "Accel Y", unit: "g" }),
+    Object.freeze({ key: "accel_z", description: "Accel Z", unit: "g" }),
+    Object.freeze({ key: "gyro_mag", description: "Gyro Mag", unit: "dps" }),
+    Object.freeze({ key: "temp_C", description: "Temperature", unit: "°C" }),
   ]),
 });
 
@@ -163,7 +173,7 @@ export function isSensorTypeWireValue(type) {
   const k = Number(type);
   if (!Number.isFinite(k) || k < 0) return false;
   if (Object.prototype.hasOwnProperty.call(DYNAMIC_TYPE_NAMES, k)) return true;
-  return k <= SensorType.SENSOR_HTU21D;
+  return k <= SensorType.SENSOR_MPU9250;
 }
 
 /** Danh sách định nghĩa trường theo SensorType_t (không có giá trị đo). */
