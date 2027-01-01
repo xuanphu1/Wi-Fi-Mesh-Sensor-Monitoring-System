@@ -385,7 +385,12 @@ function decodeV5NodeStatus(bytes: Uint8Array, view: DataView, payloadLen: numbe
   const ioMask = bytes[pOff + 15];
   const seq = view.getUint32(pOff + 16, true);
   const uptimeS = view.getUint32(pOff + 20, true);
-  const freeHeapKb = view.getUint32(pOff + 24, true);
+  const freeHeapKb = view.getUint16(pOff + 24, true);
+  const ramUsedPctRaw = bytes[pOff + 26];
+  const cpuLoadPctRaw = bytes[pOff + 27];
+  const hasPerfMetrics = ramUsedPctRaw > 0 || cpuLoadPctRaw > 0;
+  const ramUsedPct = hasPerfMetrics ? Math.min(100, ramUsedPctRaw) : null;
+  const cpuLoadPct = hasPerfMetrics ? Math.min(100, cpuLoadPctRaw) : null;
 
   if (28 + errCount * 2 > payloadLen) return null;
   const err: string[] = [];
@@ -418,6 +423,8 @@ function decodeV5NodeStatus(bytes: Uint8Array, view: DataView, payloadLen: numbe
       io_mask: ioMask,
       uptime_s: uptimeS,
       free_heap_kb: freeHeapKb,
+      ram_used_pct: ramUsedPct,
+      cpu_load_pct: cpuLoadPct,
       err,
       encoding: 'msbin_v5',
     },

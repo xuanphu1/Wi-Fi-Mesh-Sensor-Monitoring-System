@@ -2,7 +2,7 @@ menu "WebSocKetHandle (WebSocket client)"
 
     choice WS_TARGET
         prompt "WebSocket data destination"
-        default WS_TARGET_LOCAL
+        default WS_TARGET_SERVER
         help
             Select the default destination used by the gateway.
 

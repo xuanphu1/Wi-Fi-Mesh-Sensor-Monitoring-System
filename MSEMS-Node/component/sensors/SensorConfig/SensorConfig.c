@@ -465,22 +465,25 @@ system_err_t mpu9250ReadData(SensorData_t *data) {
     return MRS_ERR_SENSORS_NOT_INITIALIZED;
   }
 
-  mpu9250_data_t imu = {0};
-  esp_err_t ret = mpu9250_read_all(&mpu9250_device, &imu);
+  mpu9250_vec3_t accel = {0};
+  mpu9250_vec3_t gyro = {0};
+  float temp_c = 0.0f;
+  /* Single 14-byte I2C burst (~0.4 ms @ 400 kHz) gives all 5 output fields without slow AK8963 I2C overhead */
+  esp_err_t ret = mpu9250_read_imu(&mpu9250_device, &accel, &gyro, &temp_c);
   if (ret != ESP_OK) {
     ESP_LOGE("sensor_mpu9250_read", "read failed: %s", esp_err_to_name(ret));
     return MRS_ERR_SENSORS_READ_FAILED;
   }
 
-  float gyro_mag = sqrtf((imu.gyro.x * imu.gyro.x) +
-                         (imu.gyro.y * imu.gyro.y) +
-                         (imu.gyro.z * imu.gyro.z));
+  float gyro_mag = sqrtf((gyro.x * gyro.x) +
+                         (gyro.y * gyro.y) +
+                         (gyro.z * gyro.z));
 
-  data->data_fl[0] = imu.accel.x;
-  data->data_fl[1] = imu.accel.y;
-  data->data_fl[2] = imu.accel.z;
+  data->data_fl[0] = accel.x;
+  data->data_fl[1] = accel.y;
+  data->data_fl[2] = accel.z;
   data->data_fl[3] = gyro_mag;
-  data->data_fl[4] = imu.temp_c;
+  data->data_fl[4] = temp_c;
   return MRS_OK;
 }
 

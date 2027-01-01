@@ -53,6 +53,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           sourceIp TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_data_time ON Data(serverTime DESC);
+        CREATE INDEX IF NOT EXISTS idx_data_time_mac_sensor ON Data(serverTime DESC, mac, sensorName);
         CREATE INDEX IF NOT EXISTS idx_data_mac_field_time ON Data(mac, field, serverTime);
 
         CREATE TABLE IF NOT EXISTS Firmwares (
@@ -161,6 +162,16 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
           fields_json TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS NodeSensors (
+          mac TEXT NOT NULL,
+          sensorName TEXT NOT NULL,
+          lastSeen TEXT NOT NULL,
+          sampleCount INTEGER DEFAULT 1,
+          PRIMARY KEY (mac, sensorName)
+        );
+        CREATE INDEX IF NOT EXISTS idx_node_sensors_mac_time
+          ON NodeSensors(mac, lastSeen DESC);
 
         CREATE TABLE IF NOT EXISTS GatewayConnectionEvents (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -271,6 +282,24 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
               await database.run(`ALTER TABLE NodesMeta ADD COLUMN ${colName} ${colDef}`);
             }
           }
+        }
+
+        // One-time backfill of NodeSensors lookup table from existing Data rows (makes /api/history/meta <1ms)
+        try {
+          const nsCnt = await database.get("SELECT COUNT(*) as c FROM NodeSensors");
+          if (!nsCnt || Number(nsCnt.c) === 0) {
+            await database.run(`
+              INSERT OR IGNORE INTO NodeSensors (mac, sensorName, lastSeen, sampleCount)
+              SELECT UPPER(TRIM(mac)), sensorName, MAX(serverTime), COUNT(*)
+              FROM Data
+              WHERE mac IS NOT NULL AND TRIM(mac) != ''
+                AND sensorName IS NOT NULL AND sensorName != '' AND sensorName != 'Gateway'
+              GROUP BY UPPER(TRIM(mac)), sensorName
+            `);
+            console.log("[db] Backfilled NodeSensors per-node sensor registry from Data");
+          }
+        } catch (e) {
+          console.warn("[db] NodeSensors backfill warning:", e.message);
         }
 
         // Purge legacy gateway status rows from Data table so they are not treated as mesh nodes
@@ -530,6 +559,39 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     }
   }
 
+  const nodeSensorLastTouchMs = new Map();
+  const NODE_SENSOR_TOUCH_THROTTLE_MS = 10000;
+
+  async function recordNodeSensors(activeDb, mac, sensorNames, seenIso) {
+    const macNorm = String(mac || "").trim().toUpperCase();
+    if (!macNorm || macNorm === "0.0.0.0" || !Array.isArray(sensorNames) || sensorNames.length === 0) return;
+    const nowMs = Date.now();
+    const toWrite = [];
+    for (const rawName of sensorNames) {
+      const sName = String(rawName || "").trim();
+      if (!sName || sName === "Gateway") continue;
+      const cacheKey = `${macNorm}|${sName}`;
+      const lastMs = nodeSensorLastTouchMs.get(cacheKey) || 0;
+      if (nowMs - lastMs >= NODE_SENSOR_TOUCH_THROTTLE_MS) {
+        nodeSensorLastTouchMs.set(cacheKey, nowMs);
+        toWrite.push(sName);
+      }
+    }
+    if (toWrite.length === 0) return;
+    for (const sName of toWrite) {
+      try {
+        await activeDb.run(
+          `INSERT INTO NodeSensors (mac, sensorName, lastSeen, sampleCount)
+           VALUES (?, ?, ?, 1)
+           ON CONFLICT(mac, sensorName) DO UPDATE SET
+             lastSeen = excluded.lastSeen,
+             sampleCount = NodeSensors.sampleCount + 1`,
+          [macNorm, sName, seenIso]
+        );
+      } catch (_) {}
+    }
+  }
+
   async function persistMeshPacket(pkt, sourceIp, receivedAt = new Date()) {
     const activeDb = await ensureConnected();
     if (!looksLikeMeshUdpJson(pkt)) return 0;
@@ -574,6 +636,9 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
 
       try {
         await activeDb.run(query, values);
+        const macSeen = rows[0]?.mac;
+        const distinctSensors = Array.from(new Set(rows.map((r) => r.sensorName).filter(Boolean)));
+        await recordNodeSensors(activeDb, macSeen, distinctSensors, receivedAt.toISOString());
       } catch (err) {
         console.error("[sqlite] insert failed:", err.message);
         return 0;
@@ -945,6 +1010,7 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     );
     await activeDb.run(`DELETE FROM NodesMeta WHERE mac IN (${placeholders})`, macs);
     await activeDb.run(`DELETE FROM HighRateBatches WHERE mac IN (${placeholders})`, macs);
+    await activeDb.run(`DELETE FROM NodeSensors WHERE mac IN (${placeholders})`, macs.map((m) => String(m || "").trim().toUpperCase()));
     console.log(`[db] deleteNodes: deleted ${res?.changes || 0} rows for ${macs.length} nodes:`, macs);
     return res?.changes || macs.length;
   }
@@ -1105,38 +1171,102 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
     }));
   }
 
-  async function getHistoryMacs(limit = 200, gw_id = null) {
+  async function getHistoryMacs(limit = 200, gw_id = null, from = null, to = null) {
     const activeDb = await ensureConnected();
     const n = Math.max(1, Math.min(Number(limit) || 200, 2000));
     const gwFilter = typeof gw_id === "string" ? gw_id.trim() : "";
     const hasGwFilter = Boolean(gwFilter && gwFilter !== "all");
 
-    let query = `
-      SELECT d.mac, MAX(d.serverTime) as lastSeen, GROUP_CONCAT(DISTINCT d.sensorName) as sensors
-      FROM Data d
-      LEFT JOIN NodesMeta nm ON d.mac = nm.mac
-      WHERE COALESCE(nm.last_mesh_level, d.meshLevel, 2) >= 2
-        AND (d.sensorName != 'Gateway' OR d.sensorName IS NULL)
-    `;
-    const params = [];
-    if (hasGwFilter) {
-      query += ` AND COALESCE(NULLIF(nm.last_gw_id, ''), d.gw_id, 'gw-default') = ? `;
-      params.push(gwFilter);
+    const fromDate = from ? new Date(from) : null;
+    const toDate = to ? new Date(to) : null;
+    const fromIso = fromDate && Number.isFinite(fromDate.getTime()) ? fromDate.toISOString() : null;
+    const toIso = toDate && Number.isFinite(toDate.getTime()) ? toDate.toISOString() : null;
+
+    let rows = [];
+    if (fromIso || toIso) {
+      // Time-scoped database query: return ONLY MACs & sensors that actually have samples in [from, to]
+      let query = `
+        SELECT UPPER(TRIM(d.mac)) as mac, d.sensorName, MAX(d.serverTime) as lastSeen, COUNT(*) as sampleCount
+        FROM Data d
+        LEFT JOIN NodesMeta nm ON UPPER(nm.mac) = UPPER(TRIM(d.mac))
+        WHERE COALESCE(nm.last_mesh_level, d.meshLevel, 2) >= 2
+          AND d.mac IS NOT NULL AND TRIM(d.mac) != ''
+          AND d.sensorName IS NOT NULL AND d.sensorName != '' AND d.sensorName != 'Gateway'
+      `;
+      const params = [];
+      if (fromIso) {
+        query += ` AND d.serverTime >= ? `;
+        params.push(fromIso);
+      }
+      if (toIso) {
+        query += ` AND d.serverTime <= ? `;
+        params.push(toIso);
+      }
+      if (hasGwFilter) {
+        query += ` AND COALESCE(NULLIF(nm.last_gw_id, ''), d.gw_id, 'gw-default') = ? `;
+        params.push(gwFilter);
+      }
+      query += `
+        GROUP BY UPPER(TRIM(d.mac)), d.sensorName
+        ORDER BY lastSeen DESC
+      `;
+      rows = await activeDb.all(query, params);
+    } else {
+      let query = `
+        SELECT ns.mac, ns.sensorName, ns.lastSeen, ns.sampleCount,
+               COALESCE(nm.last_mesh_level, 2) as meshLevel,
+               COALESCE(NULLIF(nm.last_gw_id, ''), 'gw-default') as gwId
+        FROM NodeSensors ns
+        LEFT JOIN NodesMeta nm ON UPPER(nm.mac) = ns.mac
+        WHERE COALESCE(nm.last_mesh_level, 2) >= 2
+          AND ns.sensorName != 'Gateway'
+      `;
+      const params = [];
+      if (hasGwFilter) {
+        query += ` AND COALESCE(NULLIF(nm.last_gw_id, ''), 'gw-default') = ? `;
+        params.push(gwFilter);
+      }
+      query += ` ORDER BY ns.lastSeen DESC `;
+      rows = await activeDb.all(query, params);
     }
-    query += `
-      GROUP BY d.mac
-      ORDER BY lastSeen DESC
-      LIMIT ?
-    `;
-    params.push(n);
 
-    const rows = await activeDb.all(query, params);
+    const byMac = new Map();
+    for (const r of rows) {
+      const macKey = String(r.mac || "").trim().toUpperCase();
+      if (!macKey) continue;
+      let entry = byMac.get(macKey);
+      if (!entry) {
+        entry = { mac: macKey, lastSeen: r.lastSeen, sensors: [], sensorMeta: [] };
+        byMac.set(macKey, entry);
+      }
+      if (r.lastSeen && (!entry.lastSeen || r.lastSeen > entry.lastSeen)) {
+        entry.lastSeen = r.lastSeen;
+      }
+      if (r.sensorName && !entry.sensors.includes(r.sensorName)) {
+        entry.sensors.push(r.sensorName);
+        entry.sensorMeta.push({
+          name: r.sensorName,
+          lastSeen: r.lastSeen,
+          sampleCount: Number(r.sampleCount || 0),
+        });
+      }
+    }
 
-    return rows.map(r => ({
-      mac: r.mac,
-      lastSeen: new Date(r.lastSeen),
-      sensors: r.sensors ? r.sensors.split(",") : []
-    }));
+    return Array.from(byMac.values())
+      .sort((a, b) => String(b.lastSeen || "").localeCompare(String(a.lastSeen || "")))
+      .slice(0, n)
+      .map((entry) => {
+        const realSensors = entry.sensors.filter((s) => s !== "System");
+        const orderedSensors = entry.sensors.includes("System")
+          ? [...realSensors, "System"]
+          : realSensors;
+        return {
+          mac: entry.mac,
+          lastSeen: entry.lastSeen ? new Date(entry.lastSeen) : new Date(0),
+          sensors: orderedSensors,
+          sensorMeta: entry.sensorMeta,
+        };
+      });
   }
 
   async function getHistorySeries({ mac, sensorName, field, from, to, limit = 2000 }) {
@@ -1528,6 +1658,14 @@ function createSqliteStore({ dbPath, sensorValueFieldNames, sensorTypeName }) {
       samplesJson: JSON.stringify(batch.samples),
       sourceIp: sourceIp || "",
     });
+
+    // Track real high-rate sensors in NodeSensors so History filter always knows this Node has it
+    if (!batch.stressTest && Number.isFinite(Number(batch.sensorType)) && Number(batch.sensorType) < 255) {
+      const hrSensorName = sensorTypeName(Number(batch.sensorType));
+      ensureConnected()
+        .then((activeDb) => recordNodeSensors(activeDb, batch.mac, [hrSensorName], receivedAt.toISOString()))
+        .catch(() => {});
+    }
 
     if (highRateQueue.length >= HIGH_RATE_FLUSH_BATCH_SIZE) {
       return flushHighRateBatches().catch((e) =>

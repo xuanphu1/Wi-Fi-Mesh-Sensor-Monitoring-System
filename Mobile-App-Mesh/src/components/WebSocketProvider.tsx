@@ -141,6 +141,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       if (data.type === 'register') {
+        store.ingestGatewayRegister(data);
         store.pushEvent(
           'info',
           `Gateway đăng ký: ${data.gw_id || data.mac || 'ESP32'} (fw ${data.firmware_ver || '?'})`
@@ -155,6 +156,16 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       if (data.type === 'gateway_status') {
         store.ingestGateway(data);
+        return;
+      }
+
+      if (data.type === 'gateway_disconnected') {
+        store.ingestGatewayDisconnected(data);
+        return;
+      }
+
+      if (data.type === 'gateways_deleted' && Array.isArray(data.gw_ids)) {
+        store.ingestGatewaysDeleted(data.gw_ids);
         return;
       }
 
@@ -206,6 +217,11 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       if (data.type === 'node_freq_status') {
         store.ingestNodeFreqStatus(data);
+        return;
+      }
+
+      if (data.type === 'sensor_catalog_update' && Array.isArray(data.catalog)) {
+        store.ingestSensorCatalog(data.catalog);
         return;
       }
 

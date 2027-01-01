@@ -10,6 +10,8 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -18,7 +20,7 @@
 
 static const char *TAG = "MeshFreq";
 
-#define HIGHRATE_BATCH_QUEUE_DEPTH 8
+#define HIGHRATE_BATCH_QUEUE_DEPTH 5
 /* 10 MHz gptimer resolution (0.1 us/tick, exact divisor of 80 MHz APB & 40 MHz XTAL) */
 #define HIGHRATE_GPTIMER_RES_HZ 10000000ULL
 #define HIGHRATE_GPTIMER_TICKS_PER_US 10.0
@@ -59,9 +61,11 @@ static volatile int64_t s_last_isr_esp_us = 0;
 static int64_t s_last_trim_esp_us = 0;
 static double s_rate_phase_err_ticks = 0.0;
 
-/* Per-port cached latest real sensor values (Port 1..3, pushed by SensorManager, ISR-safe reads) */
+/* Per-port cached latest real sensor values (Port 1..3, ALL fields 1..5, ISR-safe reads) */
 #define MESH_HIGHRATE_MAX_PORTS 3U
-static volatile int32_t s_port_val_x100[MESH_HIGHRATE_MAX_PORTS] = {0};
+#define MESH_HIGHRATE_MAX_FIELDS 5U
+static volatile int32_t s_port_vals_x100[MESH_HIGHRATE_MAX_PORTS][MESH_HIGHRATE_MAX_FIELDS] = {{0}};
+static volatile uint8_t s_port_field_count[MESH_HIGHRATE_MAX_PORTS] = {1U, 1U, 1U};
 static volatile uint16_t s_port_scale[MESH_HIGHRATE_MAX_PORTS] = {100U, 100U, 100U};
 static volatile uint8_t s_port_sensor_type[MESH_HIGHRATE_MAX_PORTS] = {255U, 255U, 255U};
 static volatile bool s_port_valid[MESH_HIGHRATE_MAX_PORTS] = {false, false, false};
@@ -71,6 +75,74 @@ static volatile uint16_t s_port_batch_size[MESH_HIGHRATE_MAX_PORTS] = {1U, 1U, 1
 static volatile uint16_t s_timer_base_hz = CONFIG_MESH_SEND_FREQ_HZ;
 /* 0 = auto (all active ports 1..3 independently), 1..3 = locked to specific physical port */
 static volatile uint8_t s_target_sensor_port = 0;
+
+#define FREQ_NVS_NAMESPACE "msms_freq"
+#define FREQ_NVS_KEY_PORTS "port_hz"
+static bool s_nvs_freqs_loaded = false;
+static bool s_has_saved_nvs_freqs = false;
+static uint16_t s_last_saved_port_freqs[MESH_HIGHRATE_MAX_PORTS] = {0};
+
+static void load_port_freqs_from_nvs_once(void) {
+  if (s_nvs_freqs_loaded) {
+    return;
+  }
+  s_nvs_freqs_loaded = true;
+  nvs_handle_t h = 0;
+  if (nvs_open(FREQ_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) {
+    return;
+  }
+  uint16_t saved[MESH_HIGHRATE_MAX_PORTS] = {0};
+  size_t len = sizeof(saved);
+  esp_err_t err = nvs_get_blob(h, FREQ_NVS_KEY_PORTS, saved, &len);
+  nvs_close(h);
+  if (err == ESP_OK && len == sizeof(saved)) {
+    bool valid = true;
+    uint16_t max_hz = 0;
+    for (uint8_t p = 0; p < MESH_HIGHRATE_MAX_PORTS; p++) {
+      if (saved[p] > MESH_SEND_FREQ_MAX_HZ) {
+        valid = false;
+        break;
+      }
+      if (saved[p] > max_hz) {
+        max_hz = saved[p];
+      }
+    }
+    if (valid) {
+      for (uint8_t p = 0; p < MESH_HIGHRATE_MAX_PORTS; p++) {
+        s_port_freq_hz[p] = saved[p];
+        s_last_saved_port_freqs[p] = saved[p];
+      }
+      s_freq_hz = max_hz;
+      s_has_saved_nvs_freqs = true;
+      ESP_LOGI(TAG, "Restored saved send freqs from NVS: ports=[%u,%u,%u] Hz",
+               (unsigned)saved[0], (unsigned)saved[1], (unsigned)saved[2]);
+    }
+  }
+}
+
+static void save_port_freqs_to_nvs(void) {
+  uint16_t cur[MESH_HIGHRATE_MAX_PORTS];
+  for (uint8_t p = 0; p < MESH_HIGHRATE_MAX_PORTS; p++) {
+    cur[p] = s_port_freq_hz[p];
+  }
+  if (s_has_saved_nvs_freqs &&
+      memcmp(cur, s_last_saved_port_freqs, sizeof(cur)) == 0) {
+    return;
+  }
+  nvs_handle_t h = 0;
+  if (nvs_open(FREQ_NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
+    return;
+  }
+  esp_err_t err = nvs_set_blob(h, FREQ_NVS_KEY_PORTS, cur, sizeof(cur));
+  if (err == ESP_OK) {
+    err = nvs_commit(h);
+  }
+  nvs_close(h);
+  if (err == ESP_OK) {
+    memcpy(s_last_saved_port_freqs, cur, sizeof(cur));
+    s_has_saved_nvs_freqs = true;
+  }
+}
 
 static mesh_highrate_sample_fn s_sample_cb = NULL;
 static void *s_sample_ctx = NULL;
@@ -328,36 +400,35 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
         continue;
       }
 
+      uint8_t fc = s_port_field_count[idx];
+      if (fc == 0U || fc > MESH_HIGHRATE_MAX_FIELDS) {
+        fc = 1U;
+      }
+      uint16_t max_samples = (uint16_t)(MESH_HIGHRATE_MAX_BATCH_SAMPLES / (uint16_t)fc);
       uint16_t p_target = s_port_batch_size[idx];
       if (p_target == 0U) {
         p_target = 1U;
       }
+      if (p_target > max_samples) {
+        p_target = max_samples;
+      }
       mesh_highrate_encoding_t enc = s_encoding;
-      if (p_target > MESH_HIGHRATE_B64_MAX_SAMPLES) {
+      if (fc > 1U || (uint16_t)(p_target * fc) > MESH_HIGHRATE_B64_MAX_SAMPLES) {
         enc = MESH_HIGHRATE_ENC_BINARY;
       } else if (enc == MESH_HIGHRATE_ENC_JSON &&
-                 p_target > MESH_HIGHRATE_JSON_MAX_SAMPLES) {
+                 (uint16_t)(p_target * fc) > MESH_HIGHRATE_JSON_MAX_SAMPLES) {
         enc = MESH_HIGHRATE_ENC_BINARY;
       }
 
       mesh_highrate_batch_t *pb = &s_port_building[idx];
-      int32_t v100 = s_port_val_x100[idx];
+      if (pb->count > 0U && pb->field_count != fc) {
+        pb->count = 0U;
+      }
       uint16_t p_scale = s_port_scale[idx];
       if (p_scale != 1U && p_scale != 10U && p_scale != 100U) {
         p_scale = 100U;
       }
       uint16_t eff_scale = (pb->count == 0U) ? p_scale : pb->scale;
-      int32_t s32 = v100;
-      if (eff_scale == 10U) {
-        s32 = v100 / 10;
-      } else if (eff_scale == 1U) {
-        s32 = v100 / 100;
-      }
-      if (s32 > 32767) {
-        s32 = 32767;
-      } else if (s32 < -32768) {
-        s32 = -32768;
-      }
 
       if (pb->count == 0U) {
         pb->t0_esp_us = esp_timer_get_time();
@@ -367,14 +438,30 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
         pb->peak = 0;
         pb->port = (uint8_t)(idx + 1U);
         pb->sensor_type = s_port_sensor_type[idx];
-        pb->field_count = 1U;
+        pb->field_count = fc;
         pb->stress_test = false;
         pb->wave_type = MESH_STRESS_WAVE_OFF;
         pb->encoding = enc;
       }
 
-      if (pb->count < MESH_HIGHRATE_MAX_BATCH_SAMPLES) {
-        pb->samples[pb->count++] = (int16_t)s32;
+      if ((uint32_t)(pb->count + 1U) * (uint32_t)fc <= MESH_HIGHRATE_MAX_BATCH_SAMPLES) {
+        uint16_t base_off = (uint16_t)(pb->count * fc);
+        for (uint8_t f = 0; f < fc; f++) {
+          int32_t v100 = s_port_vals_x100[idx][f];
+          int32_t s32 = v100;
+          if (eff_scale == 10U) {
+            s32 = v100 / 10;
+          } else if (eff_scale == 1U) {
+            s32 = v100 / 100;
+          }
+          if (s32 > 32767) {
+            s32 = 32767;
+          } else if (s32 < -32768) {
+            s32 = -32768;
+          }
+          pb->samples[base_off + f] = (int16_t)s32;
+        }
+        pb->count++;
       }
 
       if (pb->count >= p_target) {
@@ -415,7 +502,7 @@ static bool IRAM_ATTR highrate_gptimer_isr_cb(
       }
 
       if (slot >= 0) {
-        int32_t v100 = s_port_val_x100[slot];
+        int32_t v100 = s_port_vals_x100[slot][0];
         uint16_t p_scale = s_port_scale[slot];
         if (p_scale != 1U && p_scale != 10U && p_scale != 100U) {
           p_scale = 100U;
@@ -546,6 +633,9 @@ static void gptimer_core1_init_task(void *arg) {
   vTaskDelete(NULL);
 }
 
+static esp_err_t apply_timer_config(mesh_stress_wave_t wave,
+                                    mesh_highrate_encoding_t encoding);
+
 esp_err_t mesh_highrate_init(mesh_highrate_wake_fn wake_cb,
                              mesh_highrate_wake_isr_fn wake_isr_cb,
                              void *wake_ctx) {
@@ -606,7 +696,8 @@ esp_err_t mesh_highrate_init(mesh_highrate_wake_fn wake_cb,
              alloc_core, alloc_prio);
   }
 
-  return mesh_highrate_configure_wave(s_freq_hz, s_stress_wave, s_encoding);
+  load_port_freqs_from_nvs_once();
+  return apply_timer_config(s_stress_wave, s_encoding);
 }
 
 void mesh_highrate_deinit(void) {
@@ -757,7 +848,30 @@ esp_err_t mesh_highrate_configure_wave(uint16_t freq_hz,
     s_port_freq_hz[p] = freq_hz;
   }
   memset(s_port_seq, 0, sizeof(s_port_seq));
+  /* Persist real-sensor send frequencies across reboots (never persist stress wave) */
+  if (wave == MESH_STRESS_WAVE_OFF) {
+    save_port_freqs_to_nvs();
+  }
   return apply_timer_config(wave, encoding);
+}
+
+esp_err_t mesh_highrate_apply_saved_or_default(mesh_highrate_encoding_t encoding,
+                                               bool init_stress) {
+  load_port_freqs_from_nvs_once();
+  if (!s_has_saved_nvs_freqs) {
+    for (uint8_t p = 0; p < MESH_HIGHRATE_MAX_PORTS; p++) {
+      s_port_freq_hz[p] = CONFIG_MESH_SEND_FREQ_HZ;
+    }
+    s_freq_hz = CONFIG_MESH_SEND_FREQ_HZ;
+  }
+  mesh_stress_wave_t wave =
+      init_stress ? MESH_STRESS_WAVE_TRIANGLE : MESH_STRESS_WAVE_OFF;
+  memset(s_port_seq, 0, sizeof(s_port_seq));
+  return apply_timer_config(wave, encoding);
+}
+
+bool mesh_highrate_has_saved_nvs_config(void) {
+  return s_has_saved_nvs_freqs;
 }
 
 esp_err_t mesh_highrate_set_port_freq_hz(uint8_t port, uint16_t freq_hz) {
@@ -766,6 +880,7 @@ esp_err_t mesh_highrate_set_port_freq_hz(uint8_t port, uint16_t freq_hz) {
     return ESP_ERR_INVALID_ARG;
   }
   s_port_freq_hz[port - 1U] = freq_hz;
+  save_port_freqs_to_nvs();
   return apply_timer_config(s_stress_wave, s_encoding);
 }
 
@@ -781,6 +896,7 @@ esp_err_t mesh_highrate_set_all_port_freqs(const uint16_t freqs[3]) {
   for (uint8_t p = 0; p < MESH_HIGHRATE_MAX_PORTS; p++) {
     s_port_freq_hz[p] = freqs[p];
   }
+  save_port_freqs_to_nvs();
   return apply_timer_config(s_stress_wave, s_encoding);
 }
 
@@ -836,7 +952,9 @@ void mesh_highrate_update_cached_sensor_type(uint8_t port, uint8_t sensor_type) 
   s_port_sensor_type[port - 1U] = sensor_type;
 }
 
-void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid) {
+void mesh_highrate_update_cached_sensor_multi(uint8_t port, uint8_t sensor_type,
+                                              uint8_t field_count,
+                                              const float *values, bool valid) {
   if (port == 0U) {
     if (!valid) {
       for (uint8_t i = 0; i < MESH_HIGHRATE_MAX_PORTS; i++) {
@@ -849,26 +967,60 @@ void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid) {
     return;
   }
   uint8_t idx = (uint8_t)(port - 1U);
-  if (!valid || !isfinite(value)) {
+  if (!valid || values == NULL || field_count == 0U) {
     s_port_valid[idx] = false;
     return;
   }
-  float abs_v = value < 0.0f ? -value : value;
+  if (field_count > MESH_HIGHRATE_MAX_FIELDS) {
+    field_count = MESH_HIGHRATE_MAX_FIELDS;
+  }
+
+  float max_abs = 0.0f;
+  int32_t tmp_x100[MESH_HIGHRATE_MAX_FIELDS] = {0};
+  for (uint8_t f = 0; f < field_count; f++) {
+    float v = values[f];
+    if (!isfinite(v)) {
+      v = 0.0f;
+    }
+    float av = v < 0.0f ? -v : v;
+    if (av > max_abs) {
+      max_abs = av;
+    }
+    double scaled100 = (double)v * 100.0;
+    if (scaled100 > 2147483000.0) {
+      scaled100 = 2147483000.0;
+    } else if (scaled100 < -2147483000.0) {
+      scaled100 = -2147483000.0;
+    }
+    tmp_x100[f] = (int32_t)(scaled100 >= 0.0 ? (scaled100 + 0.5) : (scaled100 - 0.5));
+  }
+
   uint16_t scale = 100U;
-  if (abs_v > 3000.0f) {
+  if (max_abs > 3000.0f) {
     scale = 1U;
-  } else if (abs_v > 300.0f) {
+  } else if (max_abs > 300.0f) {
     scale = 10U;
   }
-  double scaled100 = (double)value * 100.0;
-  if (scaled100 > 2147483000.0) {
-    scaled100 = 2147483000.0;
-  } else if (scaled100 < -2147483000.0) {
-    scaled100 = -2147483000.0;
+
+  for (uint8_t f = 0; f < field_count; f++) {
+    s_port_vals_x100[idx][f] = tmp_x100[f];
   }
-  s_port_val_x100[idx] = (int32_t)(scaled100 >= 0.0 ? (scaled100 + 0.5) : (scaled100 - 0.5));
+  s_port_field_count[idx] = field_count;
+  s_port_sensor_type[idx] = sensor_type;
   s_port_scale[idx] = scale;
   s_port_valid[idx] = true;
+}
+
+void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid) {
+  if (port == 0U || !valid) {
+    mesh_highrate_update_cached_sensor_multi(port, 255U, 0U, NULL, false);
+    return;
+  }
+  if (port > MESH_HIGHRATE_MAX_PORTS) {
+    return;
+  }
+  uint8_t st = s_port_sensor_type[port - 1U];
+  mesh_highrate_update_cached_sensor_multi(port, st, 1U, &value, valid);
 }
 
 /**
@@ -1144,11 +1296,20 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
   uint8_t mac[6] = {0};
   (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);
 
-  /* Unified MSBIN v4 binary encoding (default & mandatory for > 100 samples) */
+  /* Unified MSBIN v4 binary encoding (default & mandatory for multi-field or >100 samples) */
+  uint8_t fc = (batch->field_count > 0U && batch->field_count <= MESH_HIGHRATE_MAX_FIELDS)
+                   ? batch->field_count
+                   : 1U;
+  uint16_t total_vals = (uint16_t)(batch->count * (uint16_t)fc);
+  if (total_vals == 0U || total_vals > MESH_HIGHRATE_MAX_BATCH_SAMPLES) {
+    return -1;
+  }
+
   if (batch->encoding == MESH_HIGHRATE_ENC_BINARY ||
-      batch->count > MESH_HIGHRATE_B64_MAX_SAMPLES) {
+      fc > 1U ||
+      total_vals > MESH_HIGHRATE_B64_MAX_SAMPLES) {
     uint16_t payload_len =
-        (uint16_t)(MESH_BIN_V4_HDR_LEN + (uint16_t)batch->count * 2U);
+        (uint16_t)(MESH_BIN_V4_HDR_LEN + total_vals * 2U);
     size_t total_len = (size_t)payload_len + 6U;
     if (total_len > capacity) {
       return -1;
@@ -1173,7 +1334,7 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
     p[3] = batch->port;
     memcpy(p + 4, mac, 6);
     p[10] = batch->stress_test ? 255U : batch->sensor_type;
-    p[11] = (batch->field_count > 0U) ? batch->field_count : 1U;
+    p[11] = fc;
     write_u16_le(p + 12, batch->rate_hz);
     write_u16_le(p + 14, batch->scale > 0U ? batch->scale : 1U);
     write_u16_le(p + 16, batch->count);
@@ -1182,7 +1343,7 @@ int mesh_highrate_encode_batch(uint8_t *buffer, size_t capacity,
     write_u16_le(p + 30, batch->peak);
 
     uint8_t *s_dst = p + MESH_BIN_V4_HDR_LEN;
-    for (uint16_t i = 0; i < batch->count; i++) {
+    for (uint16_t i = 0; i < total_vals; i++) {
       write_u16_le(s_dst + i * 2U, (uint16_t)batch->samples[i]);
     }
 

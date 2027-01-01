@@ -299,7 +299,7 @@ void mesh_standalone_notify_freq_status(void) {
       "{\"type\":\"node_freq_status\",\"mac\":\"%s\","
       "\"freq_hz\":%u,\"port_freqs\":[%u,%u,%u],"
       "\"port_read_freqs\":[%.2f,%.2f,%.2f],"
-      "\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u}",
+      "\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u,\"nvs_saved\":%s}",
       s_st.self_mac, (unsigned)mesh_highrate_get_freq_hz(),
       (unsigned)mesh_highrate_get_port_freq_hz(1),
       (unsigned)mesh_highrate_get_port_freq_hz(2),
@@ -308,7 +308,8 @@ void mesh_standalone_notify_freq_status(void) {
       (double)SensorManager_GetPortReadFreqHz(PORT_2),
       (double)SensorManager_GetPortReadFreqHz(PORT_3),
       mesh_highrate_is_stress_test() ? "true" : "false", wave_str,
-      (unsigned)mesh_highrate_get_sensor_port());
+      (unsigned)mesh_highrate_get_sensor_port(),
+      mesh_highrate_has_saved_nvs_config() ? "true" : "false");
   if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
     (void)standalone_send_text(resp, (size_t)resp_len);
   }
@@ -1119,7 +1120,7 @@ esp_err_t mesh_standalone_start(DataManager_t *data,
 #elif defined(CONFIG_MESH_BATCH_ENCODING_BASE64)
     def_enc = MESH_HIGHRATE_ENC_BASE64;
 #endif
-    (void)mesh_highrate_configure(CONFIG_MESH_SEND_FREQ_HZ, false, def_enc);
+    (void)mesh_highrate_apply_saved_or_default(def_enc, false);
   }
 
   s_st.stop_req = false;

@@ -5,12 +5,14 @@ import { Menu } from 'lucide-react-native';
 import { COLORS, TOKENS } from '../constants/theme';
 import { useLanguageStore } from '../store/useLanguageStore';
 import { useMeshStore } from '../store/useMeshStore';
+import GatewaySelectorBar from './GatewaySelectorBar';
 
 interface AppHeaderProps {
   title: string;
   subtitle?: string;
   right?: React.ReactNode;
   showConnectionDot?: boolean;
+  showGatewaySelector?: boolean;
 }
 
 export default function AppHeader({
@@ -18,9 +20,11 @@ export default function AppHeader({
   subtitle,
   right,
   showConnectionDot = true,
+  showGatewaySelector = true,
 }: AppHeaderProps) {
   const navigation = useNavigation();
   const wsStatus = useMeshStore((s) => s.wsStatus);
+  const gatewaysCount = useMeshStore((s) => s.gatewaysList.length);
   const lang = useLanguageStore((s) => s.lang);
   const toggleLang = useLanguageStore((s) => s.toggleLang);
 
@@ -35,48 +39,53 @@ export default function AppHeader({
     navigation.dispatch({ type: 'OPEN_DRAWER' } as any);
   };
 
+  const hasGwBar = showGatewaySelector && gatewaysCount > 0;
+
   return (
-    <View style={styles.bar}>
-      <View style={styles.left}>
-        <TouchableOpacity
-          onPress={openDrawer}
-          style={styles.menuBtn}
-          activeOpacity={0.7}
-          accessibilityLabel="Open navigation menu"
-        >
-          <Menu size={18} color={COLORS.secondary} />
-        </TouchableOpacity>
-        <View style={styles.titleWrap}>
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
-          {subtitle ? (
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {subtitle}
+    <View>
+      <View style={[styles.bar, hasGwBar && styles.barNoBorder]}>
+        <View style={styles.left}>
+          <TouchableOpacity
+            onPress={openDrawer}
+            style={styles.menuBtn}
+            activeOpacity={0.7}
+            accessibilityLabel="Open navigation menu"
+          >
+            <Menu size={18} color={COLORS.secondary} />
+          </TouchableOpacity>
+          <View style={styles.titleWrap}>
+            <Text style={styles.title} numberOfLines={1}>
+              {title}
             </Text>
-          ) : null}
+            {subtitle ? (
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.right}>
+          <TouchableOpacity
+            onPress={() => void toggleLang()}
+            style={styles.langBtn}
+            activeOpacity={0.7}
+            accessibilityLabel="Toggle language"
+          >
+            <Text style={styles.langText}>{lang === 'vi' ? 'VI' : 'EN'}</Text>
+          </TouchableOpacity>
+          {showConnectionDot && (
+            <View style={styles.connPill}>
+              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+              <Text style={[styles.connText, { color: dotColor }]}>
+                {wsStatus === 'Connected' ? 'LIVE' : wsStatus === 'Connecting' ? 'SYNC' : 'OFF'}
+              </Text>
+            </View>
+          )}
+          {right}
         </View>
       </View>
-
-      <View style={styles.right}>
-        <TouchableOpacity
-          onPress={() => void toggleLang()}
-          style={styles.langBtn}
-          activeOpacity={0.7}
-          accessibilityLabel="Toggle language"
-        >
-          <Text style={styles.langText}>{lang === 'vi' ? 'VI' : 'EN'}</Text>
-        </TouchableOpacity>
-        {showConnectionDot && (
-          <View style={styles.connPill}>
-            <View style={[styles.dot, { backgroundColor: dotColor }]} />
-            <Text style={[styles.connText, { color: dotColor }]}>
-              {wsStatus === 'Connected' ? 'LIVE' : wsStatus === 'Connecting' ? 'SYNC' : 'OFF'}
-            </Text>
-          </View>
-        )}
-        {right}
-      </View>
+      {hasGwBar ? <GatewaySelectorBar /> : null}
     </View>
   );
 }
@@ -90,7 +99,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderSubtle,
     paddingHorizontal: 14,
-    height: 56,
+    height: 54,
+  },
+  barNoBorder: {
+    borderBottomWidth: 0,
   },
   left: {
     flexDirection: 'row',

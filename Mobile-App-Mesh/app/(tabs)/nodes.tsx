@@ -7,13 +7,16 @@ import AppHeader from '../../src/components/AppHeader';
 import NodeCard from '../../src/components/NodeCard';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 
 export default function NodesScreen() {
   const router = useRouter();
   const { tr } = useTr();
   const nodesRecord = useMeshStore((s) => s.nodes);
-  const allNodes = Object.values(nodesRecord);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
+  const allNodes = Object.values(nodesRecord).filter((n) =>
+    nodeMatchesSelectedGateway(n, selectedGatewayId)
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Online' | 'Offline'>('All');
 
@@ -101,7 +104,7 @@ export default function NodesScreen() {
               name={node.name || node.ip}
               ip={node.ip}
               status={node.status}
-              boardType={`ESP32 · L${node.meshLevel || 1}${node.firmwareVersion ? ` · v${node.firmwareVersion.replace(/^v/i, '')}` : ''}`}
+              boardType={`${node.meshLevel === 255 ? 'Wi-Fi' : `L${node.meshLevel || 1}`}${node.gwId ? ` · ${node.gwId}` : ''}${node.firmwareVersion ? ` · v${node.firmwareVersion.replace(/^v/i, '')}` : ''}`}
               rssi={
                 node.parentRssi !== undefined ? `${node.parentRssi} dBm` : '--'
               }

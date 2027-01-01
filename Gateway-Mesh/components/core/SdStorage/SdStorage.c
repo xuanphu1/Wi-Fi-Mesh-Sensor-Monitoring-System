@@ -30,7 +30,7 @@ static const char *TAG = "sd_storage";
 
 /* Core Gateway storage tuning (post-25/12/2026 unified spec) */
 #define GW_SD_FRAME_MAX_LEN 900U
-#define GW_SD_QUEUE_DEPTH 20
+#define GW_SD_QUEUE_DEPTH 8
 #define GW_SD_WRITE_VBUF_SIZE 1024U
 #define GW_SD_FLUSH_BYTES_THRESH 1024U
 #define GW_SD_FLUSH_INTERVAL_MS 2000U

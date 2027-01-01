@@ -845,7 +845,17 @@ void MenuRender_Task(void *pvParameters) {
       Draw_Menu_Frame(data->screen.current, &data->screen.selected,
                       &data->objectInfo);
     }
-    vTaskDelay(pdMS_TO_TICKS(33)); // ~30 FPS cap to leave I2C headroom for 10 Hz sensors
+    /* Keep I2C0 bus free for sensors:
+     * - Interactive menu active: 60 ms (~16 FPS, snappy button nav)
+     * - High-rate (>10 Hz): 1000 ms (1 FPS, minimal I2C0 contention)
+     * - Normal Dashboard (1..10 Hz): 200 ms (5 FPS instead of 30 FPS hogging 75% of I2C0!) */
+    uint32_t frame_delay_ms = 200U;
+    if (data != NULL && data->screen.is_menu_active) {
+      frame_delay_ms = 60U;
+    } else if (MeshManager_GetSendFreqHz() > 10U) {
+      frame_delay_ms = 1000U;
+    }
+    vTaskDelay(pdMS_TO_TICKS(frame_delay_ms));
   }
 }
 

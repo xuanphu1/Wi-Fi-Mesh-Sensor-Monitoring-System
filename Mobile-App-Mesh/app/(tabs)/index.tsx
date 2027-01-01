@@ -23,7 +23,7 @@ import QuickActionButton from '../../src/components/QuickActionButton';
 import SystemChart from '../../src/components/SystemChart';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
 export default function DashboardScreen() {
@@ -38,10 +38,13 @@ export default function DashboardScreen() {
   }, []);
 
   const nodesRecord = useMeshStore((s) => s.nodes);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
   const wsStatus = useMeshStore((s) => s.wsStatus);
   const connectionMode = useMeshStore((s) => s.connectionMode);
   const wsUrl = useMeshStore((s) => s.wsUrl);
-  const allNodes = Object.values(nodesRecord);
+  const allNodes = Object.values(nodesRecord).filter((n) =>
+    nodeMatchesSelectedGateway(n, selectedGatewayId)
+  );
   const onlineCount = allNodes.filter((n) => n.status === 'Online').length;
   const totalCount = allNodes.length;
 

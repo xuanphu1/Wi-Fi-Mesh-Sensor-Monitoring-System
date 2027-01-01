@@ -125,18 +125,26 @@ esp_err_t MeshManager_StartMesh(DataManager_t *data, mesh_role_t initial_role) {
   /* Load/generate per-Root unique Mesh credentials & Node binding from NVS */
   (void)mesh_pairing_init(data);
 
-  s_manager.gateway_queue =
-      xQueueCreate(MESH_GATEWAY_QUEUE_DEPTH, sizeof(mesh_gateway_frame_t));
-  if (s_manager.gateway_queue == NULL) {
-    push_error(data, MRS_ERR_CORE_OUT_OF_MEMORY);
-    ESP_LOGE(TAG, "Create gateway queue failed");
-    return ESP_ERR_NO_MEM;
+  /* Gateway UART queue (16 * 908 B = 14.5 KB) is only needed on Root.
+   * Lazy-allocating it on ROOT reclaims ~14.5 KB of heap on every Child Node. */
+  if (initial_role == MESH_ROLE_ROOT) {
+    s_manager.gateway_queue =
+        xQueueCreate(MESH_GATEWAY_QUEUE_DEPTH, sizeof(mesh_gateway_frame_t));
+    if (s_manager.gateway_queue == NULL) {
+      push_error(data, MRS_ERR_CORE_OUT_OF_MEMORY);
+      ESP_LOGE(TAG, "Create gateway queue failed");
+      return ESP_ERR_NO_MEM;
+    }
+  } else {
+    s_manager.gateway_queue = NULL;
   }
 
 #if CONFIG_MSMS_ENABLE_TESTS
   if (s_mesh_start_fault == 2) {
     s_mesh_start_fault = 0;
-    vQueueDelete(s_manager.gateway_queue);
+    if (s_manager.gateway_queue != NULL) {
+      vQueueDelete(s_manager.gateway_queue);
+    }
     memset(&s_manager, 0, sizeof(s_manager));
     push_error(data, ESP_FAIL);
     return ESP_FAIL;
@@ -148,7 +156,9 @@ esp_err_t MeshManager_StartMesh(DataManager_t *data, mesh_role_t initial_role) {
     push_error(data, result);
     ESP_LOGE(TAG, "Start Mesh-Lite network failed: %s",
              esp_err_to_name(result));
-    vQueueDelete(s_manager.gateway_queue);
+    if (s_manager.gateway_queue != NULL) {
+      vQueueDelete(s_manager.gateway_queue);
+    }
     memset(&s_manager, 0, sizeof(s_manager));
     return result;
   }
@@ -157,7 +167,9 @@ esp_err_t MeshManager_StartMesh(DataManager_t *data, mesh_role_t initial_role) {
   if (s_mesh_start_fault == 3) {
     s_mesh_start_fault = 0;
     mesh_network_stop_runtime();
-    vQueueDelete(s_manager.gateway_queue);
+    if (s_manager.gateway_queue != NULL) {
+      vQueueDelete(s_manager.gateway_queue);
+    }
     memset(&s_manager, 0, sizeof(s_manager));
     push_error(data, ESP_FAIL);
     return ESP_FAIL;
@@ -170,7 +182,9 @@ esp_err_t MeshManager_StartMesh(DataManager_t *data, mesh_role_t initial_role) {
     push_error(data, result);
     ESP_LOGE(TAG, "Start TCP transport failed: %s", esp_err_to_name(result));
     mesh_network_stop_runtime();
-    vQueueDelete(s_manager.gateway_queue);
+    if (s_manager.gateway_queue != NULL) {
+      vQueueDelete(s_manager.gateway_queue);
+    }
     memset(&s_manager, 0, sizeof(s_manager));
     return result;
   }
@@ -220,6 +234,18 @@ bool MeshManager_SwitchRole(mesh_role_t role) {
   }
   if (s_manager.data->meshIo.role == role) {
     return true;
+  }
+
+  if (role == MESH_ROLE_ROOT && s_manager.gateway_queue == NULL) {
+    s_manager.gateway_queue =
+        xQueueCreate(MESH_GATEWAY_QUEUE_DEPTH, sizeof(mesh_gateway_frame_t));
+    if (s_manager.gateway_queue == NULL) {
+      push_error(s_manager.data, MRS_ERR_CORE_OUT_OF_MEMORY);
+      ESP_LOGE(TAG, "Create gateway queue failed on role switch to ROOT");
+      return false;
+    }
+    mesh_tcp_transport_set_gateway_queue(&s_manager.transport,
+                                         s_manager.gateway_queue);
   }
 
   esp_err_t result = mesh_network_set_role(role);
@@ -506,6 +532,13 @@ void MeshManager_PushSensorSample(uint8_t port, float value, bool valid) {
 void MeshManager_PushSensorSampleTyped(uint8_t port, SensorType_t type, float value, bool valid) {
   mesh_highrate_update_cached_sensor_type(port, (uint8_t)type);
   mesh_highrate_update_cached_sensor(port, value, valid);
+}
+
+void MeshManager_PushSensorSampleMulti(uint8_t port, SensorType_t type,
+                                       uint8_t field_count, const float *values,
+                                       bool valid) {
+  mesh_highrate_update_cached_sensor_multi(port, (uint8_t)type, field_count,
+                                           values, valid);
 }
 
 void MeshManager_RegisterModeChangeCallback(mesh_mode_change_cb_t cb,

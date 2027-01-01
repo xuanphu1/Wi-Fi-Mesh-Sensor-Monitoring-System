@@ -154,6 +154,7 @@ export function useDashboardRealtime() {
     sendMessage: ctx.sendMessage,
     subscribeBurst: ctx.subscribeBurst,
     nodeFreqStates: ctx.nodeFreqStates || {},
+    sensorCatalogVersion: ctx.sensorCatalogVersion || 0,
   };
   /*
   const url = getWebSocketUrl();

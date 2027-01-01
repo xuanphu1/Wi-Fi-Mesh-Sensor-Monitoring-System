@@ -298,7 +298,7 @@ void mesh_tcp_transport_reset_root_stress(void) {
 #define NODE_ACK_TIMEOUT_MS 6000
 #define NODE_ACK_TIMEOUT_MIN_FRAMES 3
 #define BROADCAST_QUEUE_DEPTH 8
-#define NODE_TX_QUEUE_DEPTH 4
+#define NODE_TX_QUEUE_DEPTH 2
 
 static const char *TAG = "MeshTCP";
 
@@ -337,9 +337,37 @@ static void close_all_sockets(mesh_tcp_transport_t *transport) {
          sizeof(transport->connected_parent_bssid));
   transport->tx_since_ack = 0;
   close_socket(&transport->listen_socket);
-  for (int i = 0; i < CONFIG_MESH_TCP_MAX_CLIENTS; i++) {
-    close_client(&transport->clients[i]);
+  if (transport->clients != NULL) {
+    for (int i = 0; i < CONFIG_MESH_TCP_MAX_CLIENTS; i++) {
+      close_client(&transport->clients[i]);
+    }
   }
+}
+
+static bool ensure_root_resources(mesh_tcp_transport_t *transport) {
+  if (transport == NULL) {
+    return false;
+  }
+  if (transport->clients == NULL) {
+    transport->clients = (mesh_tcp_client_t *)calloc(
+        CONFIG_MESH_TCP_MAX_CLIENTS, sizeof(mesh_tcp_client_t));
+    if (transport->clients == NULL) {
+      ESP_LOGE(TAG, "Failed to allocate Root TCP client slots");
+      return false;
+    }
+    for (int i = 0; i < CONFIG_MESH_TCP_MAX_CLIENTS; i++) {
+      transport->clients[i].fd = -1;
+    }
+  }
+  if (transport->broadcast_queue == NULL) {
+    transport->broadcast_queue =
+        xQueueCreate(BROADCAST_QUEUE_DEPTH, sizeof(mesh_tx_frame_t));
+    if (transport->broadcast_queue == NULL) {
+      ESP_LOGE(TAG, "Failed to allocate Root broadcast queue");
+      return false;
+    }
+  }
+  return true;
 }
 
 static void wait_transport_poll(mesh_tcp_transport_t *transport,
@@ -449,7 +477,7 @@ void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport) {
       "{\"type\":\"node_freq_status\",\"mac\":\"%s\","
       "\"freq_hz\":%u,\"port_freqs\":[%u,%u,%u],"
       "\"port_read_freqs\":[%.2f,%.2f,%.2f],"
-      "\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u}",
+      "\"stress_test\":%s,\"wave\":\"%s\",\"port\":%u,\"nvs_saved\":%s}",
       self_mac, (unsigned)mesh_highrate_get_freq_hz(),
       (unsigned)mesh_highrate_get_port_freq_hz(1),
       (unsigned)mesh_highrate_get_port_freq_hz(2),
@@ -458,7 +486,8 @@ void mesh_tcp_transport_notify_freq_status(mesh_tcp_transport_t *transport) {
       (double)SensorManager_GetPortReadFreqHz(PORT_2),
       (double)SensorManager_GetPortReadFreqHz(PORT_3),
       mesh_highrate_is_stress_test() ? "true" : "false", wave_str,
-      (unsigned)mesh_highrate_get_sensor_port());
+      (unsigned)mesh_highrate_get_sensor_port(),
+      mesh_highrate_has_saved_nvs_config() ? "true" : "false");
   if (resp_len > 0 && (size_t)resp_len < sizeof(resp)) {
     emit_upstream_control_frame(transport, resp, (size_t)resp_len);
   }
@@ -809,10 +838,24 @@ static void network_change_event_handler(void *arg, esp_event_base_t event_base,
   }
 }
 
+static uint32_t s_node_tx_win_pkts = 0;
+static uint32_t s_node_tx_win_samples = 0;
+static uint32_t s_node_tx_win_bytes = 0;
+
 static void roll_stats(mesh_tcp_transport_t *transport) {
   TickType_t now = xTaskGetTickCount();
   if ((now - transport->stats_tick) < pdMS_TO_TICKS(1000)) {
     return;
+  }
+  if (transport->active_role == MESH_ROLE_NODE && s_node_tx_win_pkts > 0U) {
+    ESP_LOGI(TAG,
+             "Node TX: frames=%" PRIu32 ", samples=%" PRIu32 ", bytes=%" PRIu32
+             " (%u Hz)",
+             s_node_tx_win_pkts, s_node_tx_win_samples, s_node_tx_win_bytes,
+             (unsigned)mesh_highrate_get_freq_hz());
+    s_node_tx_win_pkts = 0;
+    s_node_tx_win_samples = 0;
+    s_node_tx_win_bytes = 0;
   }
   transport->last_stats = transport->counters;
   memset(&transport->counters, 0, sizeof(transport->counters));
@@ -1316,11 +1359,17 @@ static bool drain_node_tx_queue(mesh_tcp_transport_t *transport) {
 }
 
 static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
-  if (transport->node_socket < 0 || MeshManager_IsTelemetryPaused() ||
-      !mesh_highrate_is_stream_active()) {
+  if (MeshManager_IsTelemetryPaused() || !mesh_highrate_is_stream_active()) {
     return true;
   }
   mesh_highrate_check_health();
+
+  bool link_online = (transport->node_socket >= 0);
+  bool sd_ready = StorageManager_IsMounted();
+  if (!link_online && !sd_ready) {
+    mesh_highrate_clear_queue();
+    return true;
+  }
 
   mesh_highrate_batch_t batch;
   uint8_t frame[MESH_TELEMETRY_FRAME_SIZE + 2];
@@ -1332,6 +1381,17 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
     if (frame_length <= 0) {
       continue;
     }
+
+    /* Persist real multi-field high-rate MSBIN v4 batches directly to SD card (10..20 pkt/s) */
+    if (sd_ready && is_binary && !batch.stress_test) {
+      (void)StorageManager_EnqueueFrame(frame, (size_t)frame_length, link_online);
+    }
+
+    if (!link_online) {
+      sent_batches++;
+      continue;
+    }
+
     size_t send_len = (size_t)frame_length;
     if (!is_binary) {
       frame[send_len++] = '\n';
@@ -1344,6 +1404,9 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
     transport->counters.tx_frames++;
     transport->tx_since_ack++;
     sent_batches++;
+    s_node_tx_win_pkts++;
+    s_node_tx_win_samples += (uint32_t)batch.count;
+    s_node_tx_win_bytes += (uint32_t)send_len;
   }
   return true;
 }
@@ -1351,7 +1414,8 @@ static bool drain_node_highrate_batches(mesh_tcp_transport_t *transport) {
 static void run_node(mesh_tcp_transport_t *transport) {
   if (esp_mesh_lite_get_level() <= 1) {
     close_socket(&transport->node_socket);
-    mesh_highrate_clear_queue();
+    /* Still drain real high-rate batches into SD black-box when Mesh link is temporarily down */
+    (void)drain_node_highrate_batches(transport);
     transport->connected_sta_ip = 0;
     memset(transport->connected_parent_bssid, 0,
            sizeof(transport->connected_parent_bssid));
@@ -1413,6 +1477,8 @@ static void run_node(mesh_tcp_transport_t *transport) {
     }
     transport->next_node_status_tick = now;
     transport->has_status_sig = false;
+    /* Proactively sync active send/read frequencies upstream right after TCP connect/reboot */
+    mesh_tcp_transport_notify_freq_status(transport);
   }
 
   /* Drain all pending downstream data (ACKs, sync_time, OTA commands). */
@@ -1592,8 +1658,9 @@ static void run_node(mesh_tcp_transport_t *transport) {
       }
       uint8_t port_wire = (uint8_t)(entries[i].port + 1U);
       uint8_t port_idx = (entries[i].port < NUM_PORTS) ? (uint8_t)entries[i].port : 0U;
-      mesh_highrate_update_cached_sensor_type(port_wire, (uint8_t)entries[i].type);
-      mesh_highrate_update_cached_sensor(port_wire, entries[i].values[0], true);
+      mesh_highrate_update_cached_sensor_multi(
+          port_wire, (uint8_t)entries[i].type, entries[i].field_count,
+          entries[i].values, true);
       cached_updated = true;
 
       uint16_t p_freq = mesh_highrate_get_port_freq_hz(port_wire);
@@ -1629,6 +1696,9 @@ static void run_node(mesh_tcp_transport_t *transport) {
       transport->sequence++;
       transport->counters.tx_frames++;
       transport->tx_since_ack++;
+      s_node_tx_win_pkts++;
+      s_node_tx_win_samples++;
+      s_node_tx_win_bytes += (uint32_t)frame_length;
       uint32_t p_interval_ms = 1000U / (uint32_t)p_freq;
       transport->next_port_send_tick[port_idx] = now + pdMS_TO_TICKS(p_interval_ms);
       if (p_interval_ms < min_wait_ms) {
@@ -1666,6 +1736,9 @@ static int open_server_socket(void) {
 }
 
 static int find_free_client(mesh_tcp_transport_t *transport) {
+  if (transport == NULL || transport->clients == NULL) {
+    return -1;
+  }
   for (int i = 0; i < CONFIG_MESH_TCP_MAX_CLIENTS; i++) {
     if (!transport->clients[i].active) {
       return i;
@@ -1806,7 +1879,8 @@ static bool enqueue_frame(const uint8_t *frame, size_t length, void *context) {
   };
   memcpy(message.data, frame, length);
   transport->counters.rx_frames++;
-  bool queued = xQueueSend(transport->gateway_queue, &message, 0) == pdPASS;
+  bool queued = (transport->gateway_queue != NULL) &&
+                (xQueueSend(transport->gateway_queue, &message, 0) == pdPASS);
   if (queued) {
     transport->counters.queued_frames++;
   } else {
@@ -1844,7 +1918,7 @@ static void receive_client(mesh_tcp_transport_t *transport, int index) {
 }
 
 static void drain_root_broadcasts(mesh_tcp_transport_t *transport) {
-  if (transport->broadcast_queue == NULL) {
+  if (transport->broadcast_queue == NULL || transport->clients == NULL) {
     return;
   }
   mesh_tx_frame_t item;
@@ -1868,7 +1942,7 @@ static void drain_root_broadcasts(mesh_tcp_transport_t *transport) {
 }
 
 static void reap_idle_clients(mesh_tcp_transport_t *transport) {
-  if (MeshManager_IsTelemetryPaused()) {
+  if (MeshManager_IsTelemetryPaused() || transport->clients == NULL) {
     return;
   }
   TickType_t now = xTaskGetTickCount();
@@ -1932,6 +2006,10 @@ static void maybe_enqueue_root_status(mesh_tcp_transport_t *transport) {
 }
 
 static void run_root(mesh_tcp_transport_t *transport) {
+  if (!ensure_root_resources(transport)) {
+    wait_transport_poll(transport, 1000);
+    return;
+  }
   if (transport->listen_socket < 0) {
     transport->listen_socket = open_server_socket();
     if (transport->listen_socket < 0) {
@@ -1991,13 +2069,16 @@ static void transport_task(void *parameter) {
     if (transport->active_role != transport->desired_role) {
       close_all_sockets(transport);
       if (transport->desired_role == MESH_ROLE_ROOT) {
+        (void)ensure_root_resources(transport);
         (void)mesh_highrate_configure(0, false, mesh_highrate_get_encoding());
       } else {
         mesh_highrate_encoding_t def_enc =
-#if CONFIG_MESH_BATCH_ENCODING_JSON
+#if defined(CONFIG_MESH_BATCH_ENCODING_JSON) && CONFIG_MESH_BATCH_ENCODING_JSON
             MESH_HIGHRATE_ENC_JSON;
-#else
+#elif defined(CONFIG_MESH_BATCH_ENCODING_BASE64) && CONFIG_MESH_BATCH_ENCODING_BASE64
             MESH_HIGHRATE_ENC_BASE64;
+#else
+            MESH_HIGHRATE_ENC_BINARY;
 #endif
         bool init_stress =
 #if CONFIG_MESH_STRESS_TEST_ENABLE
@@ -2005,8 +2086,7 @@ static void transport_task(void *parameter) {
 #else
             false;
 #endif
-        (void)mesh_highrate_configure(CONFIG_MESH_SEND_FREQ_HZ, init_stress,
-                                      def_enc);
+        (void)mesh_highrate_apply_saved_or_default(def_enc, init_stress);
       }
       mesh_highrate_clear_queue();
       if (transport->broadcast_queue != NULL) {
@@ -2045,7 +2125,8 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
                                    DataManager_t *data,
                                    QueueHandle_t gateway_queue,
                                    mesh_role_t initial_role) {
-  if (transport == NULL || data == NULL || gateway_queue == NULL) {
+  if (transport == NULL || data == NULL ||
+      (initial_role == MESH_ROLE_ROOT && gateway_queue == NULL)) {
     return ESP_ERR_INVALID_ARG;
   }
 
@@ -2058,26 +2139,38 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
   transport->listen_socket = -1;
   transport->reconnect_backoff_ms = RECONNECT_MIN_MS;
   transport->stats_tick = xTaskGetTickCount();
-  for (int i = 0; i < CONFIG_MESH_TCP_MAX_CLIENTS; i++) {
-    transport->clients[i].fd = -1;
-  }
 
   transport->events = xEventGroupCreate();
   if (transport->events == NULL) {
     return ESP_ERR_NO_MEM;
   }
-  transport->broadcast_queue =
-      xQueueCreate(BROADCAST_QUEUE_DEPTH, sizeof(mesh_tx_frame_t));
+  /* Root-only broadcast queue (7.2 KB) & client slots (4.8 KB) are allocated
+   * lazily only on ROOT so Child Nodes reclaim ~12 KB of heap. */
+  if (initial_role == MESH_ROLE_ROOT) {
+    if (!ensure_root_resources(transport)) {
+      if (transport->broadcast_queue != NULL) {
+        vQueueDelete(transport->broadcast_queue);
+        transport->broadcast_queue = NULL;
+      }
+      if (transport->clients != NULL) {
+        free(transport->clients);
+        transport->clients = NULL;
+      }
+      vEventGroupDelete(transport->events);
+      transport->events = NULL;
+      return ESP_ERR_NO_MEM;
+    }
+  }
   transport->node_tx_queue =
       xQueueCreate(NODE_TX_QUEUE_DEPTH, sizeof(mesh_tx_frame_t));
-  if (transport->broadcast_queue == NULL || transport->node_tx_queue == NULL) {
+  if (transport->node_tx_queue == NULL) {
     if (transport->broadcast_queue != NULL) {
       vQueueDelete(transport->broadcast_queue);
       transport->broadcast_queue = NULL;
     }
-    if (transport->node_tx_queue != NULL) {
-      vQueueDelete(transport->node_tx_queue);
-      transport->node_tx_queue = NULL;
+    if (transport->clients != NULL) {
+      free(transport->clients);
+      transport->clients = NULL;
     }
     vEventGroupDelete(transport->events);
     transport->events = NULL;
@@ -2103,8 +2196,7 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
 #else
           false;
 #endif
-      (void)mesh_highrate_configure(CONFIG_MESH_SEND_FREQ_HZ, init_stress,
-                                    def_enc);
+      (void)mesh_highrate_apply_saved_or_default(def_enc, init_stress);
     }
   }
   (void)esp_event_handler_instance_register(
@@ -2127,8 +2219,14 @@ esp_err_t mesh_tcp_transport_start(mesh_tcp_transport_t *transport,
           IP_EVENT, IP_EVENT_STA_GOT_IP, transport->sta_ip_handler);
       transport->sta_ip_handler = NULL;
     }
-    vQueueDelete(transport->broadcast_queue);
-    transport->broadcast_queue = NULL;
+    if (transport->broadcast_queue != NULL) {
+      vQueueDelete(transport->broadcast_queue);
+      transport->broadcast_queue = NULL;
+    }
+    if (transport->clients != NULL) {
+      free(transport->clients);
+      transport->clients = NULL;
+    }
     vQueueDelete(transport->node_tx_queue);
     transport->node_tx_queue = NULL;
     vEventGroupDelete(transport->events);
@@ -2168,6 +2266,10 @@ esp_err_t mesh_tcp_transport_stop(mesh_tcp_transport_t *transport,
     vQueueDelete(transport->broadcast_queue);
     transport->broadcast_queue = NULL;
   }
+  if (transport->clients != NULL) {
+    free(transport->clients);
+    transport->clients = NULL;
+  }
   if (transport->node_tx_queue != NULL) {
     vQueueDelete(transport->node_tx_queue);
     transport->node_tx_queue = NULL;
@@ -2188,8 +2290,16 @@ void mesh_tcp_transport_set_role(mesh_tcp_transport_t *transport,
   }
 }
 
-uint8_t mesh_tcp_transport_client_count(const mesh_tcp_transport_t *transport) {
+void mesh_tcp_transport_set_gateway_queue(mesh_tcp_transport_t *transport,
+                                          QueueHandle_t gateway_queue) {
   if (transport == NULL) {
+    return;
+  }
+  transport->gateway_queue = gateway_queue;
+}
+
+uint8_t mesh_tcp_transport_client_count(const mesh_tcp_transport_t *transport) {
+  if (transport == NULL || transport->clients == NULL) {
     return 0;
   }
   uint8_t count = 0;

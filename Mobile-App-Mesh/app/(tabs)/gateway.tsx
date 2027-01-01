@@ -17,8 +17,9 @@ import AppHeader from '../../src/components/AppHeader';
 import FlatLineChart from '../../src/components/FlatLineChart';
 import SdCardManagerPanel from '../../src/components/SdCardManagerPanel';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
+import { GATEWAY_OFFLINE_MS } from '../../src/constants/mesh';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { isDefaultGatewayId, useMeshStore } from '../../src/store/useMeshStore';
 import { getModeLabel } from '../../src/services/connectionConfig';
 
 const formatUptime = (seconds: number) => {
@@ -36,10 +37,26 @@ export default function GatewayScreen() {
   const router = useRouter();
   const { tr } = useTr();
   const gateway = useMeshStore((state) => state.gateway);
+  const activeGatewayId = useMeshStore((state) => state.activeGatewayId);
+  const selectedGatewayId = useMeshStore((state) => state.selectedGatewayId);
+  const setSelectedGatewayId = useMeshStore((state) => state.setSelectedGatewayId);
+  const gatewaysList = useMeshStore((state) => state.gatewaysList);
+  const gatewaySeenAtById = useMeshStore((state) => state.gatewaySeenAtById);
   const isOnline = useMeshStore((state) => state.isGatewayOnline());
   const gatewaySeries = useMeshStore((state) => state.gatewaySeries);
   const connectionMode = useMeshStore((state) => state.connectionMode);
   const isLocalApLink = connectionMode === 'gateway_ap' || gateway?.connection_mode === 'local_ap';
+
+  const activeInfo = activeGatewayId
+    ? gatewaysList.find((g) => g.gw_id === activeGatewayId) || null
+    : null;
+  const sdHighUsage = Boolean(gateway?.sd_ready && (gateway?.sd_used_pct ?? 0) >= 80);
+
+  const isChipOnline = (gwId: string, fallbackStatus?: string) => {
+    const seen = gatewaySeenAtById[gwId];
+    if (seen !== undefined) return seen > 0 && Date.now() - seen <= GATEWAY_OFFLINE_MS;
+    return String(fallbackStatus || '').toLowerCase() === 'online';
+  };
 
   const getBatteryColor = (percent: number) => {
     if (percent > 50) return COLORS.success;
@@ -63,14 +80,77 @@ export default function GatewayScreen() {
       />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Quick Gateway Switcher Strip when >= 1 gateway is known */}
+        {gatewaysList.length > 0 && (
+          <View style={styles.gwStripWrap}>
+            <View style={styles.gwStripHeader}>
+              <Text style={styles.gwStripLabel}>
+                {tr('REGISTERED GATEWAYS', 'DANH SÁCH GATEWAY')} ({gatewaysList.length})
+              </Text>
+              {selectedGatewayId !== 'all' ? (
+                <TouchableOpacity onPress={() => setSelectedGatewayId('all')} activeOpacity={0.7}>
+                  <Text style={styles.gwStripReset}>{tr('Show All', 'Tất cả')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {gatewaysList.map((gw) => {
+                const online = isChipOnline(gw.gw_id, gw.status);
+                const isActive = activeGatewayId === gw.gw_id;
+                const isLocked = selectedGatewayId === gw.gw_id;
+                const isDef = isDefaultGatewayId(gw.gw_id);
+                return (
+                  <TouchableOpacity
+                    key={gw.gw_id}
+                    style={[
+                      styles.gwChip,
+                      isActive && styles.gwChipActive,
+                      isLocked && styles.gwChipLocked,
+                    ]}
+                    activeOpacity={0.75}
+                    onPress={() => setSelectedGatewayId(gw.gw_id)}
+                  >
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: online ? COLORS.success : COLORS.error },
+                      ]}
+                    />
+                    <Text style={[styles.gwChipText, MONO_TEXT]}>
+                      {gw.name && gw.name !== gw.gw_id ? gw.name : gw.gw_id}
+                    </Text>
+                    {isDef ? (
+                      <Text style={styles.gwChipDefTag}>DEF</Text>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         {!gateway ? (
           <View style={styles.emptyPanel}>
             <Activity size={24} color={COLORS.textMuted} />
             <Text style={styles.emptyTitle}>
-              {tr('Waiting for Gateway', 'Đang chờ trạm Gateway')}
+              {activeInfo
+                ? `${activeInfo.name || activeInfo.gw_id} (${tr('Offline', 'Ngoại tuyến')})`
+                : tr('Waiting for Gateway', 'Đang chờ trạm Gateway')}
             </Text>
             <Text style={styles.emptyText}>
-              {tr('No gateway_status telemetry received yet.', 'Chưa nhận được gói tin gateway_status.')}
+              {activeInfo
+                ? tr(
+                    'No live gateway_status telemetry received from this Gateway yet.',
+                    'Chưa nhận gói tin gateway_status trực tiếp từ trạm Gateway này.'
+                  )
+                : tr(
+                    'No gateway_status telemetry received yet.',
+                    'Chưa nhận được gói tin gateway_status.'
+                  )}
             </Text>
           </View>
         ) : (
@@ -237,12 +317,24 @@ export default function GatewayScreen() {
                   style={[
                     styles.cardValue,
                     MONO_TEXT,
-                    { color: gateway.sd_ready ? COLORS.success : COLORS.error },
+                    {
+                      color: !gateway.sd_ready
+                        ? COLORS.error
+                        : sdHighUsage
+                          ? COLORS.error
+                          : COLORS.success,
+                    },
                   ]}
                 >
                   {gateway.sd_ready ? `${gateway.sd_used_pct ?? 0}%` : 'Error'}
                 </Text>
-                <Text style={[styles.cardSub, MONO_TEXT]}>
+                <Text
+                  style={[
+                    styles.cardSub,
+                    MONO_TEXT,
+                    sdHighUsage && { color: COLORS.error, fontWeight: '700' },
+                  ]}
+                >
                   {gateway.sd_ready
                     ? `${gateway.sd_free_mb ?? 0}/${gateway.sd_total_mb ?? 0} MB free`
                     : gateway.sd_state || 'unmounted'}
@@ -307,6 +399,58 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scrollContent: { padding: 16, paddingBottom: 32 },
+  gwStripWrap: {
+    marginBottom: 12,
+  },
+  gwStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 7,
+  },
+  gwStripLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+    letterSpacing: 0.6,
+  },
+  gwStripReset: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  gwChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  gwChipActive: {
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primaryTint,
+  },
+  gwChipLocked: {
+    borderColor: COLORS.primary,
+  },
+  gwChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textMain,
+  },
+  gwChipDefTag: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: COLORS.warning,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+    backgroundColor: COLORS.warningDark,
+  },
   emptyPanel: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,

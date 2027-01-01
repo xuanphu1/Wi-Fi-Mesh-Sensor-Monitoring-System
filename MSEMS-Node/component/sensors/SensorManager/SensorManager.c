@@ -1,4 +1,6 @@
 #include "SensorManager.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "TimeManager.h"
 #include "UartResourceManager.h"
 #include "PinManager.h"
@@ -133,19 +135,54 @@ uint16_t SensorManager_GetPortSampleFreqHz(PortId_t port) {
   return s_port_sample_freq_hz[port];
 }
 
+static void load_read_freqs_from_nvs(void) {
+  nvs_handle_t h = 0;
+  if (nvs_open("msms_freq", NVS_READONLY, &h) != ESP_OK) {
+    return;
+  }
+  float saved[NUM_PORTS] = {-1.0f, -1.0f, -1.0f};
+  size_t len = sizeof(saved);
+  esp_err_t err = nvs_get_blob(h, "read_hz", saved, &len);
+  nvs_close(h);
+  if (err == ESP_OK && len == sizeof(saved)) {
+    for (int i = 0; i < NUM_PORTS; i++) {
+      if (saved[i] < 0.0f) {
+        s_port_read_freq_hz[i] = -1.0f;
+      } else if (saved[i] <= 1000.0f) {
+        s_port_read_freq_hz[i] = saved[i];
+      }
+    }
+  }
+}
+
+static void save_read_freqs_to_nvs(void) {
+  float cur[NUM_PORTS];
+  for (int i = 0; i < NUM_PORTS; i++) {
+    cur[i] = s_port_read_freq_hz[i];
+  }
+  nvs_handle_t h = 0;
+  if (nvs_open("msms_freq", NVS_READWRITE, &h) != ESP_OK) {
+    return;
+  }
+  if (nvs_set_blob(h, "read_hz", cur, sizeof(cur)) == ESP_OK) {
+    (void)nvs_commit(h);
+  }
+  nvs_close(h);
+}
+
 void SensorManager_SetPortReadFreqHz(PortId_t port, float freq_hz) {
   if (port < PORT_1 || port >= NUM_PORTS) {
     return;
   }
-  if (freq_hz < 0.0f) {
-    /* Negative value restores datasheet default */
-    s_port_read_freq_hz[port] = -1.0f;
+  float next_val = -1.0f;
+  if (freq_hz >= 0.0f) {
+    next_val = (freq_hz > 1000.0f) ? 1000.0f : freq_hz;
+  }
+  if (s_port_read_freq_hz[port] == next_val) {
     return;
   }
-  if (freq_hz > 1000.0f) {
-    freq_hz = 1000.0f;
-  }
-  s_port_read_freq_hz[port] = freq_hz;
+  s_port_read_freq_hz[port] = next_val;
+  save_read_freqs_to_nvs();
 }
 
 float SensorManager_GetPortReadFreqHz(PortId_t port) {
@@ -320,6 +357,8 @@ static system_err_t deinitialize_driver_locked(sensor_driver_t *driver) {
 static void sensor_sample_task(void *parameter) {
   (void)parameter;
   int64_t next_port_read_us[NUM_PORTS] = {0};
+  uint8_t port_fail_streak[NUM_PORTS] = {0};
+  bool port_fault_reported[NUM_PORTS] = {false};
 
   while (!s_stop_requested) {
     uint16_t freq_hz = s_sample_freq_hz;
@@ -330,7 +369,6 @@ static void sensor_sample_task(void *parameter) {
 
     int64_t now_us = TimeManager_GetDisciplinedUptimeUs();
     bool any_assigned = false;
-    bool any_read = false;
     int64_t earliest_due_us = INT64_MAX;
 
     for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
@@ -360,12 +398,17 @@ static void sensor_sample_task(void *parameter) {
         continue;
       }
 
-      /* Default to driver datasheet read_freq_hz until software configures a custom rate. */
+      /* Default to driver datasheet read_freq_hz until software configures a custom rate.
+       * For fast IMU sensors (MPU9250, hardware 1000 Hz), auto-track port send freq when
+       * no explicit software read override is set so 100..1000 Hz tests read fresh samples! */
       sensor_driver_t *driver = sensor_registry_get_driver_mutable(type);
       float hw_hz = (driver != NULL && driver->read_freq_hz > 0.0f)
                         ? driver->read_freq_hz
                         : 1.0f;
       float eff_hz = (sw_read_hz > 0.0f) ? sw_read_hz : hw_hz;
+      if (sw_read_hz < 0.0f && type == SENSOR_MPU9250 && (float)port_req_hz > eff_hz) {
+        eff_hz = (port_req_hz > 1000U) ? 1000.0f : (float)port_req_hz;
+      }
       int64_t port_period_us =
           (eff_hz > 0.01f) ? (int64_t)(1000000.0 / (double)eff_hz) : 1000000LL;
 
@@ -390,11 +433,38 @@ static void sensor_sample_task(void *parameter) {
           if (result == MRS_OK) {
             s_data->port_data[port] = sample;
             s_snapshot_valid[port] = true;
+            port_fail_streak[port] = 0;
+            if (port_fault_reported[port]) {
+              port_fault_reported[port] = false;
+              bool any_other_fault = false;
+              for (int p = 0; p < NUM_PORTS; p++) {
+                if (port_fault_reported[p]) {
+                  any_other_fault = true;
+                  break;
+                }
+              }
+              if (!any_other_fault) {
+                ErrorCodes_ClearRange(s_data->error_code,
+                                      DATA_MANAGER_ERROR_CAPACITY,
+                                      MRS_ERR_SENSORS_READ_FAILED,
+                                      MRS_ERR_SENSORS_READ_FAILED);
+              }
+            }
           } else {
-            ErrorCodes_PushError(s_data->error_code,
-                                 DATA_MANAGER_ERROR_CAPACITY, result);
-            ESP_LOGW(TAG, "Read failed on port %d (%s): %s", (int)port + 1,
-                     sensor_type_to_name(type), system_err_to_name(result));
+            if (port_fail_streak[port] < 255U) {
+              port_fail_streak[port]++;
+            }
+            /* Debounce single-sample I2C glitches (require 5 consecutive failures at >10 Hz,
+             * 2 consecutive at <=10 Hz) and push 0x2004 once per fault episode instead of spamming. */
+            uint8_t fail_thresh = (port_period_us < 100000LL) ? 5U : 2U;
+            if (port_fail_streak[port] >= fail_thresh && !port_fault_reported[port]) {
+              port_fault_reported[port] = true;
+              ErrorCodes_PushError(s_data->error_code,
+                                   DATA_MANAGER_ERROR_CAPACITY, result);
+              ESP_LOGW(TAG, "Read failed on port %d (%s) x%u: %s", (int)port + 1,
+                       sensor_type_to_name(type), (unsigned)port_fail_streak[port],
+                       system_err_to_name(result));
+            }
           }
         }
         give_state_lock();
@@ -415,12 +485,15 @@ static void sensor_sample_task(void *parameter) {
       if (next_port_read_us[port] < earliest_due_us) {
         earliest_due_us = next_port_read_us[port];
       }
-      any_read = true;
 
       if (result == MRS_OK && s_sample_cb != NULL) {
         s_sample_cb(port, type, &sample, s_sample_cb_context);
       }
-      vTaskDelay(pdMS_TO_TICKS(10));
+      /* Only insert 10 ms inter-port yield for slow sensors; fast sensors (>= 25 Hz)
+       * use microsecond scheduling below so 100..1000 Hz sampling is never bottlenecked. */
+      if (port_period_us >= 40000LL) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
     }
 
     if (!any_assigned) {
@@ -433,22 +506,42 @@ static void sensor_sample_task(void *parameter) {
       continue;
     }
 
-    uint32_t interval_ms = 50U;
-    if (earliest_due_us != INT64_MAX) {
-      int64_t rem_us = earliest_due_us - TimeManager_GetDisciplinedUptimeUs();
-      if (rem_us <= 0) {
-        interval_ms = any_read ? 10U : 20U;
+    int64_t rem_us = (earliest_due_us != INT64_MAX)
+                         ? (earliest_due_us - TimeManager_GetDisciplinedUptimeUs())
+                         : 50000LL;
+    if (rem_us <= 0) {
+      /* Yield periodically at high rate (every ~20 ms) so IDLE0 WDT & Wi-Fi stay happy */
+      static int64_t s_last_yield_us = 0;
+      int64_t cur_y = esp_timer_get_time();
+      if ((cur_y - s_last_yield_us) >= 20000LL) {
+        s_last_yield_us = cur_y;
+        vTaskDelay(1);
       } else {
-        interval_ms = (uint32_t)(rem_us / 1000LL);
-        if (interval_ms < 10U) interval_ms = 10U;
-        if (interval_ms > 5000U) interval_ms = 5000U;
+        taskYIELD();
       }
-    }
-    for (uint32_t ms = 0; ms < interval_ms && !s_stop_requested &&
-                          !s_sampling_paused && s_sample_freq_hz != 0;
-         ms += 50U) {
-      uint32_t step = (interval_ms - ms < 50U) ? (interval_ms - ms) : 50U;
-      vTaskDelay(pdMS_TO_TICKS(step));
+    } else if (rem_us < (int64_t)portTICK_PERIOD_MS * 1000LL) {
+      /* Sub-tick precision sleep (for 100..1000 Hz when FreeRTOS tick is 10 ms) */
+      int64_t wait_us = rem_us;
+      while (wait_us > 0 && !s_stop_requested && !s_sampling_paused) {
+        uint32_t step_us = (wait_us > 500LL) ? 500U : (uint32_t)wait_us;
+        esp_rom_delay_us(step_us);
+        wait_us -= (int64_t)step_us;
+      }
+      static int64_t s_last_subtick_yield_us = 0;
+      int64_t cur_sy = esp_timer_get_time();
+      if ((cur_sy - s_last_subtick_yield_us) >= 25000LL) {
+        s_last_subtick_yield_us = cur_sy;
+        vTaskDelay(1);
+      }
+    } else {
+      uint32_t interval_ms = (uint32_t)(rem_us / 1000LL);
+      if (interval_ms > 5000U) interval_ms = 5000U;
+      for (uint32_t ms = 0; ms < interval_ms && !s_stop_requested &&
+                            !s_sampling_paused && s_sample_freq_hz != 0;
+           ms += 50U) {
+        uint32_t step = (interval_ms - ms < 50U) ? (interval_ms - ms) : 50U;
+        vTaskDelay(pdMS_TO_TICKS(step));
+      }
     }
   }
 
@@ -510,6 +603,7 @@ system_err_t SensorManager_Init(DataManager_t *data) {
   s_stop_requested = false;
   s_data = data;
   s_sm_state = SENSOR_MANAGER_STATE_INITIALIZED;
+  load_read_freqs_from_nvs();
   memset(s_snapshot_valid, 0, sizeof(s_snapshot_valid));
   for (PortId_t port = PORT_1; port < NUM_PORTS; port++) {
     s_data->selectedSensor[port] = SENSOR_NONE;

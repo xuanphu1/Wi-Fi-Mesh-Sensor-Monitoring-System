@@ -102,7 +102,10 @@ static system_err_t uart_role_request(mesh_role_t role, void *context) {
 }
 
 static bool scanner_permission_policy(void) {
-  return !MeshManager_IsRoot() && !MeshManager_IsStressTestEnabled();
+  /* Pause periodic I2C/UART Auto Scan during high-rate streaming (>10 Hz) or Stress Test
+   * so background sensor probes never contend with high-speed sensor reads on I2C0. */
+  return !MeshManager_IsRoot() && !MeshManager_IsStressTestEnabled() &&
+         MeshManager_GetSendFreqHz() <= 10U;
 }
 
 static uint32_t s_sd_port_seq[NUM_PORTS] = {0};
@@ -120,18 +123,25 @@ static bool sd_node_replay_send_cb(const uint8_t *frame, size_t len, void *conte
 static void sensor_sample_to_mesh_cb(PortId_t port, SensorType_t type,
                                      const SensorData_t *data, void *context) {
   (void)context;
-  if (data == NULL) {
+  if (data == NULL || port >= NUM_PORTS) {
     return;
   }
-  MeshManager_PushSensorSampleTyped((uint8_t)(port + 1), type, data->data_fl[0], true);
+  sensor_descriptor_t desc = {0};
+  uint8_t field_count = 1U;
+  if (sensor_registry_get_descriptor(type, &desc) && desc.unit_count > 0U) {
+    field_count = desc.unit_count > 5U ? 5U : desc.unit_count;
+  }
 
-  /* Continuous SD black-box logging at each port's exact configured sensor read rate */
-  if (StorageManager_IsMounted() && !MeshManager_IsRoot() && port < NUM_PORTS) {
-    sensor_descriptor_t desc = {0};
-    uint8_t field_count = 1U;
-    if (sensor_registry_get_descriptor(type, &desc) && desc.unit_count > 0U) {
-      field_count = desc.unit_count > 5U ? 5U : desc.unit_count;
-    }
+  /* Push ALL fields (1..5) so high-rate (>10 Hz) batches carry every sensor channel */
+  MeshManager_PushSensorSampleMulti((uint8_t)(port + 1), type, field_count,
+                                    data->data_fl, true);
+
+  /* Continuous SD black-box logging:
+   * - <= 10 Hz: enqueue individual MSBIN v4 float32 frames here.
+   * -  > 10 Hz: high-rate multi-field MSBIN v4 batches are enqueued in mesh_tcp_transport
+   *             (10..20 batches/s instead of 1000 frames/s) so SD queue never overflows! */
+  uint16_t send_hz = MeshManager_GetPortSendFreqHz((uint8_t)(port + 1));
+  if (StorageManager_IsMounted() && !MeshManager_IsRoot() && send_hz <= 10U) {
     float read_hz_f = SensorManager_GetPortReadFreqHz(port);
     uint16_t rate_hz = (read_hz_f >= 1.0f) ? (uint16_t)(read_hz_f + 0.5f) : 1U;
     uint32_t seq = ++s_sd_port_seq[port];
@@ -521,9 +531,8 @@ system_err_t FunctionManager_Init(DataManager_t *data) {
   if (result != MRS_OK) {
     return function_manager_handle_init_failure(STAGE_TELEMETRY_PROVIDER_SET, result);
   }
-  SensorManager_SetSampleFreqHz(MeshManager_GetSendFreqHz());
-  SensorManager_SetSamplingPaused(MeshManager_IsStressTestEnabled() ||
-                                  MeshManager_GetSendFreqHz() == 0);
+  mesh_mode_changed_cb(MeshManager_GetSendFreqHz(),
+                       MeshManager_IsStressTestEnabled(), NULL);
   s_init_stage = STAGE_ALL_DONE;
 
   taskENTER_CRITICAL(&s_fm_gate_lock);

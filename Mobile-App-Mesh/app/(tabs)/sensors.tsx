@@ -25,7 +25,7 @@ import AppHeader from '../../src/components/AppHeader';
 import SensorCard, { MetricData } from '../../src/components/SensorCard';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 import { useToastStore } from '../../src/store/useToastStore';
 
 const STRESS_FREQ_PRESETS = [1, 10, 100, 500, 1000, 2000, 5000, 10000];
@@ -40,8 +40,13 @@ const makeSpark = (val: number) => {
 export default function SensorsScreen() {
   const { tr } = useTr();
   const nodesRecord = useMeshStore((s) => s.nodes);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
   const sendWsMessage = useMeshStore((s) => s.sendWsMessage);
-  const allNodes = useMemo(() => Object.values(nodesRecord), [nodesRecord]);
+  const allNodes = useMemo(
+    () =>
+      Object.values(nodesRecord).filter((n) => nodeMatchesSelectedGateway(n, selectedGatewayId)),
+    [nodesRecord, selectedGatewayId]
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [stressOpen, setStressOpen] = useState(false);

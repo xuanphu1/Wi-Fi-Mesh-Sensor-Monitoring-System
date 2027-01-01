@@ -35,6 +35,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_log.h>
+#include <esp_rom_sys.h>
+#include <driver/gpio.h>
 #include "i2cdev.h"
 #include "PinManager.h"
 
@@ -301,6 +303,78 @@ static esp_err_t i2c_setup_port(const i2c_dev_t *dev)
 }
 
 static uint8_t s_i2c_cmd_buf[I2C_NUM_MAX][I2C_LINK_RECOMMENDED_SIZE(2)];
+static uint8_t s_i2c_timeout_streak[I2C_NUM_MAX] = {0};
+
+/**
+ * Tiered I2C recovery (called while holding states[port].lock):
+ * - 1st timeout: lightweight FIFO reset (0 heap, 5 us).
+ * - 2+ consecutive timeouts: full 9-clock SCL bus unstuck + driver reinstall.
+ */
+static void i2c_handle_timeout_locked(i2c_port_t port)
+{
+    if (port >= I2C_NUM_MAX || !states[port].installed)
+        return;
+
+    s_i2c_timeout_streak[port]++;
+    (void)i2c_reset_tx_fifo(port);
+    (void)i2c_reset_rx_fifo(port);
+    if (s_i2c_timeout_streak[port] < 2U)
+    {
+        return;
+    }
+    s_i2c_timeout_streak[port] = 0;
+
+    i2c_config_t saved = states[port].config;
+    gpio_num_t sda = saved.sda_io_num;
+    gpio_num_t scl = saved.scl_io_num;
+
+    ESP_LOGW(TAG, "Recovering stuck I2C bus %d (SDA=%d, SCL=%d)...", (int)port, (int)sda, (int)scl);
+    (void)i2c_driver_delete(port);
+    states[port].installed = false;
+
+    if (GPIO_IS_VALID_OUTPUT_GPIO(sda) && GPIO_IS_VALID_OUTPUT_GPIO(scl))
+    {
+        gpio_config_t cfg = {
+            .pin_bit_mask = (1ULL << sda) | (1ULL << scl),
+            .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        (void)gpio_config(&cfg);
+        gpio_set_level(sda, 1);
+        gpio_set_level(scl, 1);
+        esp_rom_delay_us(10);
+
+        /* 9 SCL clocks to release any slave stuck mid-byte */
+        for (int i = 0; i < 9; i++)
+        {
+            gpio_set_level(scl, 0);
+            esp_rom_delay_us(6);
+            gpio_set_level(scl, 1);
+            esp_rom_delay_us(6);
+        }
+        /* Generate STOP condition (SDA LOW -> HIGH while SCL HIGH) */
+        gpio_set_level(sda, 0);
+        esp_rom_delay_us(6);
+        gpio_set_level(scl, 1);
+        esp_rom_delay_us(6);
+        gpio_set_level(sda, 1);
+        esp_rom_delay_us(10);
+    }
+
+    if (i2c_param_config(port, &saved) == ESP_OK &&
+        i2c_driver_install(port, saved.mode, 0, 0, 0) == ESP_OK)
+    {
+        states[port].config = saved;
+        states[port].installed = true;
+        ESP_LOGI(TAG, "I2C bus %d recovered successfully", (int)port);
+    }
+    else
+    {
+        ESP_LOGE(TAG, "I2C bus %d recovery reinstall failed", (int)port);
+    }
+}
 
 esp_err_t i2c_dev_probe(const i2c_dev_t *dev, i2c_dev_type_t operation_type)
 {
@@ -362,11 +436,35 @@ esp_err_t i2c_dev_read(const i2c_dev_t *dev, const void *out_data, size_t out_si
             i2c_master_read(cmd, in_data, in_size, I2C_MASTER_LAST_NACK);
             i2c_master_stop(cmd);
 
-            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
-            if (res != ESP_OK)
+            uint32_t io_to_ms = (CONFIG_I2CDEV_TIMEOUT > 120) ? 120 : CONFIG_I2CDEV_TIMEOUT;
+            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(io_to_ms));
+            if (res == ESP_FAIL || res == ESP_ERR_TIMEOUT)
+            {
+                /* Transient glitch (NACK or timeout on shared I2C0 at 1 kHz with OLED/DS3231):
+                 * reset FIFOs, wait 30 us for bus idle, and retry before reporting failure. */
+                int max_retries = (res == ESP_ERR_TIMEOUT) ? 2 : 1;
+                for (int attempt = 0; attempt < max_retries && (res == ESP_FAIL || res == ESP_ERR_TIMEOUT); attempt++)
+                {
+                    (void)i2c_reset_tx_fifo(dev->port);
+                    (void)i2c_reset_rx_fifo(dev->port);
+                    esp_rom_delay_us(30);
+                    res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(io_to_ms));
+                }
+            }
+            if (res == ESP_OK)
+            {
+                s_i2c_timeout_streak[dev->port] = 0;
+            }
+            else
+            {
                 ESP_LOGE(TAG, "Could not read from device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
+            }
 
             i2c_cmd_link_delete_static(cmd);
+            if (res == ESP_ERR_TIMEOUT)
+            {
+                i2c_handle_timeout_locked(dev->port);
+            }
         }
     }
 
@@ -397,10 +495,21 @@ esp_err_t i2c_dev_write(const i2c_dev_t *dev, const void *out_reg, size_t out_re
                 i2c_master_write(cmd, (void *)out_reg, out_reg_size, true);
             i2c_master_write(cmd, (void *)out_data, out_size, true);
             i2c_master_stop(cmd);
-            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(CONFIG_I2CDEV_TIMEOUT));
-            if (res != ESP_OK)
+            uint32_t io_to_ms = (CONFIG_I2CDEV_TIMEOUT > 120) ? 120 : CONFIG_I2CDEV_TIMEOUT;
+            res = i2c_master_cmd_begin(dev->port, cmd, pdMS_TO_TICKS(io_to_ms));
+            if (res == ESP_OK)
+            {
+                s_i2c_timeout_streak[dev->port] = 0;
+            }
+            else
+            {
                 ESP_LOGE(TAG, "Could not write to device [0x%02x at %d]: %d (%s)", dev->addr, dev->port, res, esp_err_to_name(res));
+            }
             i2c_cmd_link_delete_static(cmd);
+            if (res == ESP_ERR_TIMEOUT)
+            {
+                i2c_handle_timeout_locked(dev->port);
+            }
         }
     }
 

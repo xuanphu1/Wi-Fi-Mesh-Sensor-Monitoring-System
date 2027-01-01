@@ -236,7 +236,12 @@ function decodeMsbinFrame(bytes, frameOff, frameLen, sourceFile, sdStatus, metaM
     const ioMask = bytes[pOff + 15];
     const seq = readU32LE(bytes, pOff + 16);
     const uptimeS = readU32LE(bytes, pOff + 20);
-    const freeHeapKb = readU32LE(bytes, pOff + 24);
+    const freeHeapKb = readU16LE(bytes, pOff + 24);
+    const ramUsedPctRaw = bytes[pOff + 26];
+    const cpuLoadPctRaw = bytes[pOff + 27];
+    const hasPerf = ramUsedPctRaw > 0 || cpuLoadPctRaw > 0;
+    const ramUsedPct = hasPerf ? Math.min(100, ramUsedPctRaw) : "";
+    const cpuLoadPct = hasPerf ? Math.min(100, cpuLoadPctRaw) : "";
     if (28 + errCount * 2 > payloadLen) {
       acc.crcErrors += 1;
       return;
@@ -266,6 +271,8 @@ function decodeMsbinFrame(bytes, frameOff, frameLen, sourceFile, sdStatus, metaM
       seq,
       uptimeS,
       freeHeapKb,
+      ramUsedPct,
+      cpuLoadPct,
       errors: errs.join(" "),
       encoding: "msbin_v5",
     });
@@ -692,6 +699,8 @@ export function buildStatusCsvFromDecoded(decoded, includeSourceFile = false) {
     "seq",
     "uptime_s",
     "free_heap_kb",
+    "ram_used_pct",
+    "cpu_load_pct",
     "errors",
     "encoding",
   ];
@@ -719,6 +728,8 @@ export function buildStatusCsvFromDecoded(decoded, includeSourceFile = false) {
       r.seq,
       r.uptimeS,
       r.freeHeapKb,
+      r.ramUsedPct ?? "",
+      r.cpuLoadPct ?? "",
       r.errors,
       r.encoding,
     ];
@@ -1100,6 +1111,8 @@ export function triggerExcelWorkbookDownload(decoded, fileName, options = {}) {
       "seq",
       "uptime_s",
       "free_heap_kb",
+      "ram_used_pct",
+      "cpu_load_pct",
       "errors",
       "encoding",
     ];
@@ -1125,6 +1138,8 @@ export function triggerExcelWorkbookDownload(decoded, fileName, options = {}) {
         r.seq,
         r.uptimeS,
         r.freeHeapKb,
+        r.ramUsedPct ?? "",
+        r.cpuLoadPct ?? "",
         r.errors,
         r.encoding,
       ];

@@ -1,4 +1,5 @@
 #include "bme280.h"
+#include "i2cdev.h"
 
 __attribute__((unused)) static const char *TAG = " bme280";
 
@@ -13,10 +14,14 @@ esp_err_t bme280_init(bme280 *bme280_device, bmp280_params_t *bme280_params,
     }
     memset(bme280_device, 0, sizeof(bme280));
 
-    // First, quickly probe if a device acknowledges this address on the I2C bus
+    // Serialize raw probe against OLED/MPU9250/IP5306 sharing I2C0
+    if (i2cdev_lock_port(i2c_port, 200) != ESP_OK) {
+        return ESP_ERR_TIMEOUT;
+    }
     uint8_t cmd_buf[I2C_LINK_RECOMMENDED_SIZE(1)];
     i2c_cmd_handle_t i2c_command = i2c_cmd_link_create_static(cmd_buf, sizeof(cmd_buf));
     if (i2c_command == NULL) {
+        (void)i2cdev_unlock_port(i2c_port);
         return ESP_ERR_NO_MEM;
     }
     i2c_master_start(i2c_command);
@@ -24,6 +29,7 @@ esp_err_t bme280_init(bme280 *bme280_device, bmp280_params_t *bme280_params,
     i2c_master_stop(i2c_command);
     esp_err_t error_t = i2c_master_cmd_begin(i2c_port, i2c_command, pdMS_TO_TICKS(50));
     i2c_cmd_link_delete_static(i2c_command);
+    (void)i2cdev_unlock_port(i2c_port);
 
     if (error_t != ESP_OK)
     {

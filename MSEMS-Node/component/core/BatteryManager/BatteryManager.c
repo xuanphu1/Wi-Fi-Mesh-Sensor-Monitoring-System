@@ -151,7 +151,7 @@ static void battery_read_task(void *pvParameters) {
     current_level_index_legacy = level_index;
     snprintf(battery_text_legacy, sizeof(battery_text_legacy), "%d%% (%.2fV)%s",
              level, voltage, is_charging ? " CHRG" : "");
-    ESP_LOGI(TAG_BATTERY_MANAGER, "Battery: %d%% (index: %d), Voltage: %.2fV%s",
+    ESP_LOGD(TAG_BATTERY_MANAGER, "Battery: %d%% (index: %d), Voltage: %.2fV%s",
              level, level_index, voltage, is_charging ? " [CHARGING]" : "");
     if (data != NULL) {
       data->objectInfo.batteryInfo.batteryLevel = level_index;
@@ -207,7 +207,7 @@ esp_err_t BatteryManager_StartTask(DataManager_t *data) {
     (void)xSemaphoreTake(s_battery_stopped_sem, 0);
   }
   s_battery_task_state = BATTERY_TASK_STATE_STARTING;
-  BaseType_t ret = xTaskCreatePinnedToCore(battery_read_task, "battery_read_task", 4096, data, 3, &s_battery_task_handle, 0);
+  BaseType_t ret = xTaskCreatePinnedToCore(battery_read_task, "battery_read_task", 2560, data, 3, &s_battery_task_handle, 0);
   if (ret != pdPASS) {
     s_battery_task_handle = NULL;
     s_battery_task_state = BATTERY_TASK_STATE_STOPPED;

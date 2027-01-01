@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, Info, Sliders, XCircle } from 'lucide-reac
 import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 
 type AlertSeverity = 'all' | 'error' | 'warning' | 'info';
 
@@ -27,6 +27,7 @@ export default function AlertsScreen() {
   const isGatewayOnline = useMeshStore((s) => s.isGatewayOnline());
   const wsStatus = useMeshStore((s) => s.wsStatus);
   const nodesRecord = useMeshStore((s) => s.nodes);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
   const eventLog = useMeshStore((s) => s.eventLog);
 
   const alerts = useMemo<AlertEntry[]>(() => {
@@ -63,7 +64,9 @@ export default function AlertsScreen() {
       });
     }
 
-    Object.values(nodesRecord).forEach((node) => {
+    Object.values(nodesRecord)
+      .filter((node) => nodeMatchesSelectedGateway(node, selectedGatewayId))
+      .forEach((node) => {
       if (node.status === 'Offline') {
         items.push({
           id: `node-off-${node.ip}`,
@@ -95,7 +98,7 @@ export default function AlertsScreen() {
     });
 
     return items;
-  }, [gateway, isGatewayOnline, wsStatus, nodesRecord, eventLog]);
+  }, [gateway, isGatewayOnline, wsStatus, nodesRecord, selectedGatewayId, eventLog]);
 
   const filtered = useMemo(
     () => (filter === 'all' ? alerts : alerts.filter((a) => a.severity === filter)),

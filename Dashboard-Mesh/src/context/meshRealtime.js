@@ -301,6 +301,26 @@ function ingestParsedMesh(registry, data) {
       isStatusOnly && typeof rawObj.pps_enabled === "boolean"
         ? nowMs
         : prev.ppsUpdatedAtMs,
+    freeHeapKb:
+      rawObj.free_heap_kb != null && Number.isFinite(Number(rawObj.free_heap_kb))
+        ? Number(rawObj.free_heap_kb)
+        : prev.freeHeapKb ?? null,
+    ramUsedPct:
+      rawObj.ram_used_pct != null && Number.isFinite(Number(rawObj.ram_used_pct))
+        ? Number(rawObj.ram_used_pct)
+        : prev.ramUsedPct ?? null,
+    cpuLoadPct:
+      rawObj.cpu_load_pct != null && Number.isFinite(Number(rawObj.cpu_load_pct))
+        ? Number(rawObj.cpu_load_pct)
+        : prev.cpuLoadPct ?? null,
+    uptimeS:
+      rawObj.uptime_s != null && Number.isFinite(Number(rawObj.uptime_s))
+        ? Number(rawObj.uptime_s)
+        : prev.uptimeS ?? null,
+    parentRssi:
+      rawObj.parent_rssi != null && Number.isFinite(Number(rawObj.parent_rssi))
+        ? Number(rawObj.parent_rssi)
+        : prev.parentRssi ?? null,
     ports: mergedPorts,
     rawPayload: isStatusOnly ? (prev.rawPayload || rawObj) : (data.raw && typeof data.raw === "object" ? data.raw : null),
     reconnectCount: newReconnectCount,
@@ -860,11 +880,17 @@ export function MeshRealtimeProvider({ children }) {
               const levelVal = msg.level ?? msg.n;
               let nextPorts = Array.isArray(existing.ports) ? existing.ports : [];
               if (!msg.stressTest && Number(msg.port) >= 1 && Number(msg.port) <= 3 && Number.isFinite(Number(msg.sensorType)) && Number(msg.sensorType) < 255) {
+                const fieldVals =
+                  Array.isArray(msg.latestFields) && msg.latestFields.length > 0
+                    ? msg.latestFields.map((v) => Number(v))
+                    : Array.isArray(msg.fieldAvgs) && msg.fieldAvgs.length > 0
+                    ? msg.fieldAvgs.map((v) => Number(v))
+                    : [Number(msg.avg ?? 0)];
                 const synth = parseMeshUdpSensorPayload({
                   v: 1,
                   n: Number.isFinite(Number(levelVal)) ? Number(levelVal) : (existing.meshLevel ?? 2),
                   M: mac,
-                  p: [[Number(msg.port), Number(msg.sensorType), Number(msg.avg ?? 0)]],
+                  p: [[Number(msg.port), Number(msg.sensorType), ...fieldVals]],
                 });
                 if (synth.ok && Array.isArray(synth.data.ports) && synth.data.ports.length > 0) {
                   const byPort = new Map();
@@ -1371,7 +1397,16 @@ export function MeshRealtimeProvider({ children }) {
           runtimeErrors: Array.isArray(e.runtimeErrors) ? e.runtimeErrors : [],
           portCount: e.portCount ?? 0,
           online,
-          rssi: null,
+          rssi: e.parentRssi != null && e.parentRssi !== 0 ? e.parentRssi : null,
+          parentRssi: e.parentRssi ?? null,
+          freeHeapKb: e.freeHeapKb ?? null,
+          ramUsedPct: e.ramUsedPct ?? null,
+          cpuLoadPct: e.cpuLoadPct ?? null,
+          uptimeS: e.uptimeS ?? null,
+          ppsEnabled: e.ppsEnabled,
+          ppsActive: e.ppsActive,
+          ppsUpdatedAtMs: e.ppsUpdatedAtMs,
+          rtcIso: e.rtcIso && e.rtcIso !== DEFAULT_RTC_ISO ? e.rtcIso : null,
           lastSeenIso: new Date(e.lastSeenMs).toISOString(),
           latencyMs: typeof e.latencyMs === "number" ? e.latencyMs : null,
           ports: Array.isArray(e.ports) ? e.ports : [],
@@ -1414,10 +1449,13 @@ export function MeshRealtimeProvider({ children }) {
             gw_id: n.gw_id || "gw-default",
             meshLevel: n.meshLevel,
             port: portRow.wirePort,
+            sensorType: portRow.sensorType,
             sensor: portRow.sensorName,
+            fieldKey: r.key,
             label: r.label,
             unit: r.unit,
             value: r.value,
+            updatedAtIso: n.lastSeenIso,
           });
         });
       });

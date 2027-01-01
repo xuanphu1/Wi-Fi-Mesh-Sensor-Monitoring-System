@@ -146,6 +146,9 @@ mesh_highrate_encoding_t MeshManager_GetBatchEncoding(void);
 void MeshManager_SetHighRateSampleSource(mesh_highrate_sample_fn fn, void *context);
 void MeshManager_PushSensorSample(uint8_t port, float value, bool valid);
 void MeshManager_PushSensorSampleTyped(uint8_t port, SensorType_t type, float value, bool valid);
+void MeshManager_PushSensorSampleMulti(uint8_t port, SensorType_t type,
+                                       uint8_t field_count, const float *values,
+                                       bool valid);
 void MeshManager_RegisterModeChangeCallback(mesh_mode_change_cb_t cb, void *context);
 
 #define MESH_ROOT_STRESS_MAX_NODES 8

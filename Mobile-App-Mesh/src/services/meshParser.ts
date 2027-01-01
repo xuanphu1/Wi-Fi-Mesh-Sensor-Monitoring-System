@@ -62,21 +62,26 @@ export function parseTelemetryObject(data: Record<string, any>): ParsedMeshPacke
           wirePort,
           sensorType,
           sensorName,
+          rateHz: Number.isFinite(Number(data.rateHz)) && Number(data.rateHz) > 0 ? Number(data.rateHz) : undefined,
           readings,
         });
       }
     });
   }
 
+  const rawRtc = typeof data.t === 'string' && data.t ? data.t : '';
   return {
     schemaVersion: Number(data.v || 0),
     meshLevel: Number(data.n || 0),
     mac,
-    rtcIso: typeof data.t === 'string' && data.t ? data.t : new Date().toISOString(),
+    gwId: typeof data.gw_id === 'string' && data.gw_id ? data.gw_id : undefined,
+    meshId: typeof data.mesh_id === 'string' && data.mesh_id ? data.mesh_id : undefined,
+    rtcIso: rawRtc,
     firmwareVersion: typeof data.ver === 'string' && data.ver ? data.ver : '',
     runtimeErrors: Array.isArray(data.err) ? data.err.map(String) : [],
     batteryPercent: Number.isFinite(Number(data.b)) ? Number(data.b) : undefined,
     isCharging: data.c != null ? Boolean(data.c) : undefined,
+    rateHz: Number.isFinite(Number(data.rateHz)) && Number(data.rateHz) > 0 ? Number(data.rateHz) : undefined,
     ports,
     raw: data,
   };

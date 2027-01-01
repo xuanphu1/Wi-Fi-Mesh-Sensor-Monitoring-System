@@ -44,7 +44,7 @@ typedef struct {
   uint32_t tx_since_ack;
   mesh_stream_parser_t node_parser;
   int listen_socket;
-  mesh_tcp_client_t clients[CONFIG_MESH_TCP_MAX_CLIENTS];
+  mesh_tcp_client_t *clients;
 
   uint32_t sequence;
   uint32_t port_seq[NUM_PORTS];
@@ -73,6 +73,8 @@ esp_err_t mesh_tcp_transport_stop(mesh_tcp_transport_t *transport,
                                   TickType_t timeout);
 void mesh_tcp_transport_set_role(mesh_tcp_transport_t *transport,
                                  mesh_role_t role);
+void mesh_tcp_transport_set_gateway_queue(mesh_tcp_transport_t *transport,
+                                          QueueHandle_t gateway_queue);
 uint8_t mesh_tcp_transport_client_count(const mesh_tcp_transport_t *transport);
 void mesh_tcp_transport_get_stats(const mesh_tcp_transport_t *transport,
                                   mesh_gateway_stats_t *stats);

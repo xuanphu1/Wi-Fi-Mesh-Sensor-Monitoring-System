@@ -16,6 +16,7 @@ import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import { useDashboardRealtime } from "hooks/useDashboardRealtime";
 import { useLanguage } from "context/language";
+import { sensorTypeToDbName } from "utils/meshUdpJsonSchema";
 import {
   TOKENS,
   panelSx,
@@ -25,6 +26,7 @@ import {
   filterInputSx,
   selectMenuProps,
 } from "assets/theme/surfaceStyles";
+import LiveSensorChartPanel from "./LiveSensorChartPanel";
 import StressTestSection from "./StressTestSection";
 
 function Sensors() {
@@ -37,6 +39,8 @@ function Sensors() {
   const [activeStressCount, setActiveStressCount] = useState(0);
   const [nodeId, setNodeId] = useState("all");
   const [q, setQ] = useState("");
+  const [selectedChartTarget, setSelectedChartTarget] = useState(null);
+  const [activeChartTarget, setActiveChartTarget] = useState(null);
   const {
     latestSensors,
     selectedGatewayId,
@@ -45,6 +49,7 @@ function Sensors() {
     sendMessage,
     subscribeBurst,
     nodeFreqStates,
+    sensorCatalogVersion = 0,
   } = useDashboardRealtime();
 
   useEffect(() => {
@@ -70,6 +75,12 @@ function Sensors() {
       latestSensors.map((s) => ({
         rowId: s.key,
         name: s.sensor || "Unknown",
+        sensorType: s.sensorType,
+        sensorDbName:
+          Number.isFinite(Number(s.sensorType)) && Number(s.sensorType) >= 0
+            ? sensorTypeToDbName(Number(s.sensorType))
+            : "",
+        fieldKey: s.fieldKey || "",
         parameter: s.label || "value",
         port: s.port,
         meshLevel: s.meshLevel,
@@ -235,6 +246,17 @@ function Sensors() {
 
       {/* Live Sensor Channels View */}
       <Box sx={{ display: activeTab === "channels" ? "block" : "none" }}>
+        {/* Live Sensor Chart */}
+        <LiveSensorChartPanel
+          meshNodes={meshNodes}
+          latestSensors={latestSensors}
+          wsConnected={wsOpen}
+          subscribeBurst={subscribeBurst}
+          sensorCatalogVersion={sensorCatalogVersion}
+          selectedTarget={selectedChartTarget}
+          onTargetChange={setActiveChartTarget}
+        />
+
         {/* Filter Bar */}
         <Box sx={{ ...panelSx, mb: 2.5 }}>
           <Grid container spacing={2} alignItems="center">
@@ -283,10 +305,18 @@ function Sensors() {
 
         {/* Sensor Table */}
         <Box sx={panelSx}>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
-            <Typography component="h2" sx={sectionTitleSx}>
-              {tr("Live Sensor Channels", "Danh sách kênh cảm biến Live")}
-            </Typography>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1, mb: 2 }}>
+            <Box>
+              <Typography component="h2" sx={sectionTitleSx}>
+                {tr("Live Sensor Channels", "Danh sách kênh cảm biến Live")}
+              </Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textMuted, mt: 0.25 }}>
+                {tr(
+                  "Click any channel row to plot it on the live chart above.",
+                  "Bấm vào bất kỳ dòng cảm biến nào để vẽ ngay lên đồ thị Live phía trên."
+                )}
+              </Typography>
+            </Box>
             <Box component="span" sx={statusBadgeSx("neutral")}>
               {filtered.length} {tr("channel(s)", "kênh")}
             </Box>
@@ -343,32 +373,72 @@ function Sensors() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((item) => (
-                    <tr key={item.rowId}>
-                      <td style={{ fontWeight: 600 }}>{item.name}</td>
-                      <td style={{ color: TOKENS.textSecondary }}>{item.parameter}</td>
-                      <td style={{ fontFamily: TOKENS.fontMono }}>
-                        <NavLink
-                          to={`/nodes/${encodeURIComponent(item.nodeId)}`}
-                          style={{ color: TOKENS.accent, textDecoration: "none" }}
-                        >
-                          {item.nodeId}
-                        </NavLink>
-                        {item.meshLevel != null && (
-                          <span style={{ color: TOKENS.textMuted, marginLeft: 8, fontSize: "0.75rem" }}>
-                            {item.meshLevel === 255 ? "Wi-Fi" : `L${item.meshLevel}`}
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ fontFamily: TOKENS.fontMono, color: TOKENS.textSecondary }}>
-                        {item.port != null ? `P${item.port}` : "—"}
-                      </td>
-                      <td style={{ textAlign: "right", fontWeight: 600, fontFamily: TOKENS.fontMono, ...tabularSx }}>
-                        {Number.isFinite(item.value) ? item.value.toFixed(3) : String(item.value)}
-                        {item.unit ? <span style={{ color: TOKENS.textSecondary, marginLeft: 4 }}>{item.unit}</span> : null}
-                      </td>
-                    </tr>
-                  ))}
+                  {filtered.map((item) => {
+                    const rowMacUpper = String(item.nodeId || "").trim().toUpperCase();
+                    const isPlotted =
+                      activeChartTarget &&
+                      activeChartTarget.nodeMac === rowMacUpper &&
+                      activeChartTarget.sensor === item.sensorDbName &&
+                      activeChartTarget.field === item.fieldKey;
+                    return (
+                      <tr
+                        key={item.rowId}
+                        onClick={() => {
+                          if (item.sensorDbName && item.fieldKey) {
+                            setSelectedChartTarget({
+                              nodeMac: rowMacUpper,
+                              sensor: item.sensorDbName,
+                              field: item.fieldKey,
+                            });
+                          }
+                        }}
+                        style={{
+                          cursor: item.sensorDbName && item.fieldKey ? "pointer" : "default",
+                          backgroundColor: isPlotted ? "rgba(56, 189, 248, 0.1)" : undefined,
+                        }}
+                      >
+                        <td style={{ fontWeight: 600 }}>
+                          {item.name}
+                          {isPlotted && (
+                            <Box
+                              component="span"
+                              sx={{
+                                ...statusBadgeSx("info"),
+                                ml: 1,
+                                py: 0.1,
+                                px: 0.7,
+                                fontSize: "0.65rem",
+                              }}
+                            >
+                              LIVE
+                            </Box>
+                          )}
+                        </td>
+                        <td style={{ color: TOKENS.textSecondary }}>{item.parameter}</td>
+                        <td style={{ fontFamily: TOKENS.fontMono }}>
+                          <NavLink
+                            to={`/nodes/${encodeURIComponent(item.nodeId)}`}
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ color: TOKENS.accent, textDecoration: "none" }}
+                          >
+                            {item.nodeId}
+                          </NavLink>
+                          {item.meshLevel != null && (
+                            <span style={{ color: TOKENS.textMuted, marginLeft: 8, fontSize: "0.75rem" }}>
+                              {item.meshLevel === 255 ? "Wi-Fi" : `L${item.meshLevel}`}
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ fontFamily: TOKENS.fontMono, color: TOKENS.textSecondary }}>
+                          {item.port != null ? `P${item.port}` : "—"}
+                        </td>
+                        <td style={{ textAlign: "right", fontWeight: 600, fontFamily: TOKENS.fontMono, ...tabularSx }}>
+                          {Number.isFinite(item.value) ? item.value.toFixed(3) : String(item.value)}
+                          {item.unit ? <span style={{ color: TOKENS.textSecondary, marginLeft: 4 }}>{item.unit}</span> : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </Box>
             </Box>

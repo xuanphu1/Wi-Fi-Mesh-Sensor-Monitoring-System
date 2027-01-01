@@ -46,6 +46,7 @@
 
 #include "ErrorCodes.h"
 #include "MeshManager.h"
+#include "SystemPerfomance.h"
 #include "TimeManager.h"
 #include "esp_mac.h"
 #include "esp_mesh_lite.h"
@@ -566,9 +567,17 @@ int mesh_telemetry_build_node_status_v5(
   p[13] = err_count;
   p[14] = (uint8_t)parent_rssi;
   p[15] = io_mask;
+  uint16_t free_heap_kb_u16 = (free_heap_kb > 65535U) ? 65535U : (uint16_t)free_heap_kb;
+  uint8_t ram_used_pct = SystemPerformance_GetLatestRamPercent();
+  uint8_t cpu_load_pct = SystemPerformance_GetLatestCpuPercent();
+
   tel_write_u32_le(p + 16, sequence);
   tel_write_u32_le(p + 20, uptime_s);
-  tel_write_u32_le(p + 24, free_heap_kb);
+  /* Bytes 24..27 pack u16 free_heap_kb + u8 ram_used_pct + u8 cpu_load_pct
+   * inside the fixed 28-byte MSBIN v5 header (zero wire overhead, no Gateway changes). */
+  tel_write_u16_le(p + 24, free_heap_kb_u16);
+  p[26] = ram_used_pct;
+  p[27] = cpu_load_pct;
 
   size_t off = MESH_BIN_V5_HDR_LEN;
   for (uint8_t i = 0; i < err_count; i++) {

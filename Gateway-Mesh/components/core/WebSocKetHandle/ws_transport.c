@@ -287,9 +287,13 @@ void ws_transport_start(void) {
       .uri = url_to_use,
       .reconnect_timeout_ms = WS_RECONNECT_TIMEOUT_MS,
       .network_timeout_ms = WS_NETWORK_TIMEOUT_MS,
+      .ping_interval_sec = WS_PING_INTERVAL_SEC,
       .task_stack = 6144,
       .buffer_size = 3600,
       .keep_alive_enable = true,
+      .keep_alive_idle = 10,
+      .keep_alive_interval = 3,
+      .keep_alive_count = 3,
       .crt_bundle_attach = use_tls ? esp_crt_bundle_attach : NULL,
   };
 

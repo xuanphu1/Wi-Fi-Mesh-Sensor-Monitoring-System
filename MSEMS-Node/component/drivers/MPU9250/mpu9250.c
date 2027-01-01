@@ -314,10 +314,10 @@ esp_err_t mpu9250_init_default_config(mpu9250_config_t *config)
 
     config->accel_range = MPU9250_ACCEL_RANGE_2G;
     config->gyro_range = MPU9250_GYRO_RANGE_250DPS;
-    config->dlpf = MPU9250_DLPF_41HZ;
-    config->accel_dlpf = MPU9250_ACCEL_DLPF_41HZ;
-    config->sample_rate_div = 9; // 1000 / (1 + 9) = 100 Hz
-    config->mag_mode = MPU9250_MAG_MODE_CONT_100HZ;
+    config->dlpf = MPU9250_DLPF_184HZ;
+    config->accel_dlpf = MPU9250_ACCEL_DLPF_184HZ;
+    config->sample_rate_div = 0; // 1000 / (1 + 0) = 1000 Hz internal IMU ODR
+    config->mag_mode = MPU9250_MAG_MODE_OFF;
     config->mag_res = MPU9250_MAG_RES_16BIT;
     return ESP_OK;
 }

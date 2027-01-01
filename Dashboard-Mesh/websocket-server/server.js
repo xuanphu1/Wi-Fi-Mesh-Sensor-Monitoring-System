@@ -331,7 +331,122 @@ const SENSOR_VALUE_FIELD_NAMES = {};
 const sensorCatalogMap = new Map();
 const pendingSchemaQueries = new Map();
 const nodeFreqStates = new Map();
+const desiredNodeFreqConfigs = new Map();
+const lastFreqResyncAt = new Map();
+const FREQ_RESYNC_COOLDOWN_MS = 5000;
 const nodeSdStates = new Map();
+
+function recordDesiredNodeFreq(cmd) {
+  if (!cmd || cmd.type !== "set_mode") return;
+  if (String(cmd.action || "").toLowerCase() === "get") return;
+  if (cmd.stress_test === true) return;
+  const rawTarget = String(cmd.target || cmd.targetMac || cmd.mac || "").trim().toUpperCase();
+  if (!rawTarget || rawTarget === "ALL") return;
+
+  const prev = desiredNodeFreqConfigs.get(rawTarget) || {
+    port_freqs: [1, 1, 1],
+    port_read_freqs: [null, null, null],
+  };
+  const nextPortFreqs = Array.isArray(prev.port_freqs) ? [...prev.port_freqs] : [1, 1, 1];
+  const nextPortRead = Array.isArray(prev.port_read_freqs) ? [...prev.port_read_freqs] : [null, null, null];
+
+  if (Array.isArray(cmd.port_freqs) && cmd.port_freqs.length >= 3) {
+    for (let i = 0; i < 3; i++) {
+      const v = Math.round(Number(cmd.port_freqs[i]));
+      if (Number.isFinite(v) && v >= 0 && v <= 10000) nextPortFreqs[i] = v;
+    }
+  } else if (cmd.freq_hz !== undefined && Number.isFinite(Number(cmd.freq_hz))) {
+    const hz = Math.max(0, Math.min(10000, Math.round(Number(cmd.freq_hz))));
+    const reqPort = Number(cmd.port);
+    if (Number.isInteger(reqPort) && reqPort >= 1 && reqPort <= 3) {
+      nextPortFreqs[reqPort - 1] = hz;
+    } else {
+      nextPortFreqs[0] = hz;
+      nextPortFreqs[1] = hz;
+      nextPortFreqs[2] = hz;
+    }
+  }
+
+  if (cmd.read_freq_hz !== undefined && Number.isFinite(Number(cmd.read_freq_hz))) {
+    const rhz = Number(Number(cmd.read_freq_hz).toFixed(2));
+    const reqPort = Number(cmd.port);
+    if (Number.isInteger(reqPort) && reqPort >= 1 && reqPort <= 3) {
+      nextPortRead[reqPort - 1] = rhz;
+    } else {
+      nextPortRead[0] = rhz;
+      nextPortRead[1] = rhz;
+      nextPortRead[2] = rhz;
+    }
+  }
+
+  desiredNodeFreqConfigs.set(rawTarget, {
+    port_freqs: nextPortFreqs,
+    port_read_freqs: nextPortRead,
+    gw_id: String(cmd.gw_id || prev.gw_id || "").trim(),
+    updatedAtMs: Date.now(),
+  });
+}
+
+function handleIncomingNodeFreqStatus(parsed, state, ws) {
+  const macKey = String(parsed.mac || parsed.target || "").trim().toUpperCase();
+  if (!macKey) return;
+  const normalized = {
+    ...parsed,
+    mac: macKey,
+    gw_id: parsed.gw_id || state?.gwId || "gw-default",
+    updatedAtIso: new Date().toISOString(),
+  };
+  nodeFreqStates.set(macKey, normalized);
+  const pfText = Array.isArray(parsed.port_freqs)
+    ? ` ports=[${parsed.port_freqs.join(",")}]Hz`
+    : "";
+  console.log(
+    `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz${pfText} (stress=${Boolean(parsed.stress_test)}, nvs=${parsed.nvs_saved !== false})`
+  );
+
+  const desired = desiredNodeFreqConfigs.get(macKey);
+  if (parsed.nvs_saved === false && desired && Array.isArray(desired.port_freqs)) {
+    const curPf = Array.isArray(parsed.port_freqs) && parsed.port_freqs.length >= 3
+      ? parsed.port_freqs.map((v) => Math.round(Number(v)))
+      : [Number(parsed.freq_hz || 1), Number(parsed.freq_hz || 1), Number(parsed.freq_hz || 1)];
+    const mismatch = desired.port_freqs.some((v, idx) => v !== curPf[idx]);
+    const nowMs = Date.now();
+    const lastSync = lastFreqResyncAt.get(macKey) || 0;
+    if (mismatch && nowMs - lastSync >= FREQ_RESYNC_COOLDOWN_MS) {
+      lastFreqResyncAt.set(macKey, nowMs);
+      const syncCmd = {
+        type: "set_mode",
+        target: macKey,
+        port_freqs: desired.port_freqs,
+        stress_test: false,
+        timestamp: Math.floor(nowMs / 1000),
+      };
+      const targetGw = normalized.gw_id || desired.gw_id || "";
+      if (targetGw && targetGw !== "all") {
+        sendToDeviceClients(syncCmd, targetGw);
+      } else {
+        broadcast(syncCmd, null);
+      }
+      console.log(
+        `[node-freq] Auto-resynced desired port_freqs=[${desired.port_freqs.join(",")}]Hz to freshly booted node ${macKey}`
+      );
+    }
+  } else if (Array.isArray(parsed.port_freqs) && parsed.port_freqs.length >= 3 && !parsed.stress_test) {
+    // Keep server desired config aligned when Node reports its own NVS/OLED-modified frequencies
+    desiredNodeFreqConfigs.set(macKey, {
+      port_freqs: parsed.port_freqs.slice(0, 3).map((v) => Math.round(Number(v))),
+      port_read_freqs: Array.isArray(parsed.port_read_freqs)
+        ? parsed.port_read_freqs.slice(0, 3).map((v) => (Number.isFinite(Number(v)) ? Number(v) : null))
+        : [null, null, null],
+      gw_id: normalized.gw_id,
+      updatedAtMs: Date.now(),
+    });
+  }
+
+  if (ws) {
+    broadcastToDashboards(normalized, ws);
+  }
+}
 const gatewayPairStates = new Map();
 const sdCapAlertState = new Map();
 const SD_CAP_ALERT_THRESHOLD_PCT = 80;
@@ -857,23 +972,35 @@ function decodeBinarySensorV4(raw) {
     };
   }
 
-  // High-rate / Stress-test batch (int16_le) -> standard burst shape
+  // High-rate / Stress-test batch (int16_le, supports fieldCount 1..5 interleaved)
   const totalVals = sampleCount * fieldCount;
   const samples = new Array(totalVals);
+  const fieldSums = new Array(fieldCount).fill(0);
+  const latestFields = new Array(fieldCount).fill(0);
   let min = Infinity;
   let max = -Infinity;
   let sum = 0;
   let off = pOff + 32;
-  for (let i = 0; i < totalVals; i++) {
-    const val = isFloat32
-      ? buf.readFloatLE(off)
-      : buf.readInt16LE(off) / scale;
-    samples[i] = val;
-    if (val < min) min = val;
-    if (val > max) max = val;
-    sum += val;
-    off += elemSize;
+  for (let s = 0; s < sampleCount; s++) {
+    for (let f = 0; f < fieldCount; f++) {
+      const idx = s * fieldCount + f;
+      const val = isFloat32
+        ? buf.readFloatLE(off)
+        : buf.readInt16LE(off) / scale;
+      samples[idx] = val;
+      fieldSums[f] += val;
+      if (s === sampleCount - 1) {
+        latestFields[f] = Number(val.toFixed(3));
+      }
+      if (f === 0) {
+        if (val < min) min = val;
+        if (val > max) max = val;
+        sum += val;
+      }
+      off += elemSize;
+    }
   }
+  const fieldAvgs = fieldSums.map((fs) => Number((fs / sampleCount).toFixed(3)));
 
   const waveType = waveSine ? "sine" : stressTest ? "triangle" : "sensor";
 
@@ -899,11 +1026,14 @@ function decodeBinarySensorV4(raw) {
       waveType,
       replayed,
       encoding: isFloat32 ? "msbin_v4_f32" : "msbin_v4_i16",
-      count: samples.length,
-      sampleCount: samples.length,
+      count: sampleCount,
+      sampleCount,
+      totalValues: samples.length,
       min,
       max,
-      avg: Number((sum / samples.length).toFixed(3)),
+      avg: Number((sum / sampleCount).toFixed(3)),
+      latestFields,
+      fieldAvgs,
       samples,
     },
   };
@@ -929,7 +1059,12 @@ function decodeBinaryNodeStatusV5(raw) {
   const ioMask = buf[pOff + 15];
   const seq = buf.readUInt32LE(pOff + 16);
   const uptimeS = buf.readUInt32LE(pOff + 20);
-  const freeHeapKb = buf.readUInt32LE(pOff + 24);
+  const freeHeapKb = buf.readUInt16LE(pOff + 24);
+  const ramUsedPctRaw = buf[pOff + 26];
+  const cpuLoadPctRaw = buf[pOff + 27];
+  const hasPerfMetrics = ramUsedPctRaw > 0 || cpuLoadPctRaw > 0;
+  const ramUsedPct = hasPerfMetrics ? Math.min(100, ramUsedPctRaw) : null;
+  const cpuLoadPct = hasPerfMetrics ? Math.min(100, cpuLoadPctRaw) : null;
 
   if (28 + errCount * 2 > payloadLen) return null;
   const err = [];
@@ -959,6 +1094,8 @@ function decodeBinaryNodeStatusV5(raw) {
     io_mask: ioMask,
     uptime_s: uptimeS,
     free_heap_kb: freeHeapKb,
+    ram_used_pct: ramUsedPct,
+    cpu_load_pct: cpuLoadPct,
     err,
     p: [],
     encoding: "msbin_v5",
@@ -1035,46 +1172,95 @@ function decodeHighRateBurst(pkt) {
   };
 }
 
-function trackHighRate(batch) {
+const lastSeqByStream = new Map();
+
+function recordStreamSeq(mac, streamKey, seq, meta = {}) {
+  if (typeof mac !== "string" || !mac || typeof seq !== "number" || !Number.isFinite(seq)) return;
+  const macNorm = mac.trim().toUpperCase();
+  const fullKey = `${macNorm}|${streamKey}`;
+  const prevSeq = lastSeqByStream.get(fullKey);
+  lastSeqByStream.set(fullKey, seq);
+
+  let gapLost = 0;
+  if (prevSeq !== undefined && seq > prevSeq) {
+    const diff = seq - prevSeq - 1;
+    // Ignore unrealistically huge jumps (>5000) caused by reboot/reconfig rollover
+    if (diff > 0 && diff <= 5000) {
+      gapLost = diff;
+    }
+  }
+
+  let stat = seqStats.get(macNorm);
+  if (!stat) {
+    stat = {
+      count: 0,
+      lost: 0,
+      minSeq: seq,
+      maxSeq: seq,
+      meshLevel: Number.isFinite(Number(meta.meshLevel)) ? Number(meta.meshLevel) : 2,
+      schemaVersion: Number.isFinite(Number(meta.schemaVersion)) ? Number(meta.schemaVersion) : 4,
+      gw_id: meta.gw_id || "gw-default",
+      mesh_id: meta.mesh_id || "mesh-default",
+      sourceIp: meta.sourceIp || "",
+    };
+    seqStats.set(macNorm, stat);
+  }
+  stat.count += 1;
+  stat.lost += gapLost;
+  if (seq < stat.minSeq) stat.minSeq = seq;
+  if (seq > stat.maxSeq) stat.maxSeq = seq;
+  if (Number.isFinite(Number(meta.meshLevel))) stat.meshLevel = Number(meta.meshLevel);
+  if (Number.isFinite(Number(meta.schemaVersion))) stat.schemaVersion = Number(meta.schemaVersion);
+  if (meta.gw_id) stat.gw_id = meta.gw_id;
+  if (meta.mesh_id) stat.mesh_id = meta.mesh_id;
+  if (meta.sourceIp) stat.sourceIp = meta.sourceIp;
+}
+
+function trackHighRate(batch, sourceIp = "") {
   if (!batch || !batch.mac) return;
-  let st = highRateStats.get(batch.mac);
+  const macNorm = String(batch.mac).trim().toUpperCase();
+  let st = highRateStats.get(macNorm);
   if (!st) {
-    st = { batches: 0, samples: 0, minSeq: batch.seq, maxSeq: batch.seq, rateHz: batch.rateHz };
-    highRateStats.set(batch.mac, st);
+    st = { batches: 0, samples: 0, minSeq: batch.seq, maxSeq: batch.seq, lost: 0, rateHz: batch.rateHz };
+    highRateStats.set(macNorm, st);
+  }
+  const portTag = Number.isFinite(Number(batch.port)) ? `hr_p${batch.port}` : "hr";
+  const prevSeq = lastSeqByStream.get(`${macNorm}|${portTag}`);
+  if (prevSeq !== undefined && typeof batch.seq === "number" && batch.seq > prevSeq) {
+    const diff = batch.seq - prevSeq - 1;
+    if (diff > 0 && diff <= 5000) st.lost += diff;
   }
   st.batches++;
   st.samples += Number(batch.sampleCount ?? batch.count ?? batch.samples?.length ?? 0);
   st.rateHz = batch.rateHz;
   if (batch.seq < st.minSeq) st.minSeq = batch.seq;
   if (batch.seq > st.maxSeq) st.maxSeq = batch.seq;
+
+  // Feed high-rate MSBIN v4 sequence continuity into unified per-node Packet Loss tracking
+  if (typeof batch.seq === "number" && Number.isFinite(batch.seq) && !batch.replayed) {
+    recordStreamSeq(macNorm, portTag, batch.seq, {
+      meshLevel: batch.meshLevel ?? batch.n ?? 2,
+      schemaVersion: batch.v ?? 4,
+      gw_id: batch.gw_id || batch.gwId,
+      mesh_id: batch.mesh_id || batch.meshId,
+      sourceIp,
+    });
+  }
 }
 
 function trackSeq(pkt, sourceIp = "") {
-  if (!pkt || typeof pkt !== "object") return;
+  if (!pkt || typeof pkt !== "object" || pkt.replayed) return;
   const ip = pkt.M || pkt.i;
   const seq = pkt.seq;
   if (typeof ip === "string" && typeof seq === "number") {
-    if (!seqStats.has(ip)) {
-      seqStats.set(ip, {
-        count: 0,
-        minSeq: seq,
-        maxSeq: seq,
-        meshLevel: Number.isFinite(Number(pkt.n)) ? Number(pkt.n) : 2,
-        schemaVersion: Number.isFinite(Number(pkt.v)) ? Number(pkt.v) : 1,
-        gw_id: pkt.gw_id || pkt.gwId || "gw-default",
-        mesh_id: pkt.mesh_id || pkt.meshId || "mesh-default",
-        sourceIp: sourceIp || "",
-      });
-    }
-    const stat = seqStats.get(ip);
-    stat.count++;
-    if (seq < stat.minSeq) stat.minSeq = seq;
-    if (seq > stat.maxSeq) stat.maxSeq = seq;
-    if (Number.isFinite(Number(pkt.n))) stat.meshLevel = Number(pkt.n);
-    if (Number.isFinite(Number(pkt.v))) stat.schemaVersion = Number(pkt.v);
-    if (pkt.gw_id || pkt.gwId) stat.gw_id = pkt.gw_id || pkt.gwId;
-    if (pkt.mesh_id || pkt.meshId) stat.mesh_id = pkt.mesh_id || pkt.meshId;
-    if (sourceIp) stat.sourceIp = sourceIp;
+    const portTag = Number.isFinite(Number(pkt.port)) ? `p${pkt.port}` : "direct";
+    recordStreamSeq(ip, portTag, seq, {
+      meshLevel: pkt.n,
+      schemaVersion: pkt.v,
+      gw_id: pkt.gw_id || pkt.gwId,
+      mesh_id: pkt.mesh_id || pkt.meshId,
+      sourceIp,
+    });
   }
 }
 
@@ -1746,7 +1932,9 @@ app.get("/api/history/meta", async (req, res) => {
   try {
     const limit = Number(req.query.limit) || 200;
     const gwId = req.query.gw_id || null;
-    const macs = await store.getHistoryMacs(limit, gwId);
+    const from = req.query.from || null;
+    const to = req.query.to || null;
+    const macs = await store.getHistoryMacs(limit, gwId, from, to);
     res.json({ macs });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2027,6 +2215,7 @@ app.post("/api/nodes/:mac/freq", (req, res) => {
         cmd.port = p;
       }
     }
+    recordDesiredNodeFreq(cmd);
     broadcast(cmd, null);
     console.log("[node-freq] Dispatched set_mode:", JSON.stringify(cmd));
     res.json({ ok: true, command: cmd, clients: wss.clients.size });
@@ -2066,6 +2255,7 @@ app.post("/api/nodes/:mac/ports/:port/freq", (req, res) => {
         cmd.read_freq_hz = Number(parsedRead.toFixed(2));
       }
     }
+    recordDesiredNodeFreq(cmd);
     broadcast(cmd, null);
     console.log("[node-freq] Dispatched per-port set_mode:", JSON.stringify(cmd));
     res.json({ ok: true, command: cmd, clients: wss.clients.size });
@@ -2452,7 +2642,7 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
           handledAny = true;
           binBurst.serverRxMs = receivedAt.getTime();
           stampGatewayContext(binBurst, state);
-          trackHighRate(binBurst);
+          trackHighRate(binBurst, ip);
           if (
             typeof store.persistHighRateBatch === "function" &&
             shouldPersistHighRateBatch(binBurst)
@@ -2521,6 +2711,43 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
               ).catch((error) =>
                 console.error("[db] persistHighRateBatch (msbin_v4) failed:", error.message)
               );
+            }
+            /* Also persist a multi-field telemetry summary (~2 Hz) so SQLite History charts
+             * have all fields (e.g. MPU9250 Accel X/Y/Z, Gyro, Temp) even at 100..1000 Hz! */
+            if (
+              !pkt.stressTest &&
+              pkt.port >= 1 &&
+              pkt.sensorType < 255 &&
+              Array.isArray(pkt.latestFields) &&
+              pkt.latestFields.length > 0
+            ) {
+              const sumKey = `${pkt.mac}:${pkt.port}`;
+              const nowMs = receivedAt.getTime();
+              if (!state.lastBurstSummaryMs) state.lastBurstSummaryMs = new Map();
+              const prevSumMs = state.lastBurstSummaryMs.get(sumKey) || 0;
+              if (isReplay || nowMs - prevSumMs >= 500) {
+                state.lastBurstSummaryMs.set(sumKey, nowMs);
+                const summaryPkt = {
+                  v: 4,
+                  seq: pkt.seq,
+                  n: pkt.level,
+                  M: pkt.mac,
+                  gw_id: pkt.gw_id,
+                  mesh_id: pkt.mesh_id,
+                  t: formatEpochLocalIso(Math.floor(effectiveTime.getTime() / 1000)),
+                  p: [[pkt.port, pkt.sensorType, ...pkt.latestFields]],
+                  rateHz: pkt.rateHz,
+                  port: pkt.port,
+                  t0Ms: pkt.t0Ms,
+                  replayed: isReplay,
+                  encoding: "msbin_v4_i16_summary",
+                };
+                Promise.resolve(
+                  store.persistMeshPacket(summaryPkt, ip, effectiveTime)
+                ).catch((error) =>
+                  console.error("[db] persistMeshPacket (v4 burst summary) failed:", error.message)
+                );
+              }
             }
           } else {
             maybeQueryUnknownSensors(pkt, ws, ip);
@@ -2690,21 +2917,17 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
         }
         return;
       }
+      // Record desired node frequency whenever a browser dispatches set_mode over WebSocket
+      if (parsed.type === "set_mode" && !ws.isDeviceClient) {
+        recordDesiredNodeFreq(parsed);
+      }
+
       // Cache per-node telemetry send frequency reported from Mesh Nodes
       if (parsed.type === "node_freq_status") {
-        const macKey = String(parsed.mac || parsed.target || "").trim();
-        if (macKey) {
-          nodeFreqStates.set(macKey, {
-            ...parsed,
-            updatedAtIso: new Date().toISOString(),
-          });
-          const pfText = Array.isArray(parsed.port_freqs)
-            ? ` ports=[${parsed.port_freqs.join(",")}]Hz`
-            : "";
-          console.log(
-            `[node-freq] Updated send freq for ${macKey}: ${parsed.freq_hz} Hz${pfText} (stress=${Boolean(parsed.stress_test)})`
-          );
-        }
+        ws.isDeviceClient = true;
+        stampGatewayContext(parsed, state);
+        handleIncomingNodeFreqStatus(parsed, state, ws);
+        return;
       }
 
       // Gateway-scoped routing for node_power_cmd (especially 2-way mesh_pair_* commands)
@@ -2847,7 +3070,7 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
       if (burstBatch) {
         burstBatch.serverRxMs = receivedAt.getTime();
         stampGatewayContext(burstBatch, state);
-        trackHighRate(burstBatch);
+        trackHighRate(burstBatch, ip);
         outboundPayload = burstBatch;
         if (
           typeof store.persistHighRateBatch === "function" &&
@@ -2876,6 +3099,10 @@ function attachWsSession(ws, ip, { isOutboundBridge = false } = {}) {
         }
         if (obj && obj.type === "mesh_pair_unbound") {
           broadcastToDashboards(obj, ws);
+          return;
+        }
+        if (obj && obj.type === "node_freq_status") {
+          handleIncomingNodeFreqStatus(obj, state, ws);
           return;
         }
         maybeQueryUnknownSensors(obj, ws, ip);
@@ -3136,11 +3363,9 @@ setInterval(() => {
   
   for (const [ip, stat] of seqStats.entries()) {
     if (stat.count > 0) {
-      let expected = stat.maxSeq - stat.minSeq + 1;
-      if (expected < 0 || expected > 10000) expected = stat.count;
-      let lost = expected - stat.count;
-      if (lost < 0) lost = 0;
-      const loss = (lost / expected) * 100;
+      const lost = Math.max(0, Number(stat.lost || 0));
+      const expected = stat.count + lost;
+      const loss = expected > 0 ? (lost / expected) * 100 : 0;
       updates[ip] = Number(loss.toFixed(2));
       
       const lossPkt = {
@@ -3166,8 +3391,7 @@ setInterval(() => {
 setInterval(() => {
   if (highRateStats.size === 0) return;
   for (const [mac, st] of highRateStats.entries()) {
-    const expected = Math.max(st.batches, st.maxSeq - st.minSeq + 1);
-    const lost = Math.max(0, expected - st.batches);
+    const lost = Math.max(0, Number(st.lost || 0));
     const actualHz = (st.samples / 5).toFixed(1);
     console.log(
       `[highrate] MAC=${mac} target=${st.rateHz}Hz actual=${actualHz}Hz batches=${st.batches}/5s lostBatches=${lost}`

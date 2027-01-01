@@ -10,6 +10,8 @@
 
 static uint8_t cpu_history[PERFORMANCE_HISTORY_SIZE];
 static uint8_t ram_history[PERFORMANCE_HISTORY_SIZE];
+static volatile uint8_t s_latest_cpu_pct = 0;
+static volatile uint8_t s_latest_ram_pct = 0;
 static SemaphoreHandle_t perf_mutex;
 
 // --- DUMMY TASK TO TEST CPU LOAD ---
@@ -64,16 +66,18 @@ static void SystemPerformance_Task(void *pvParameter) {
       last_idle_time = idle_sum;
 
       cpu_history[PERFORMANCE_HISTORY_SIZE - 1] = cpu_load;
+      s_latest_cpu_pct = cpu_load;
 
       // RAM Usage
       uint32_t total_heap = heap_caps_get_total_size(MALLOC_CAP_8BIT);
       uint32_t free_heap = esp_get_free_heap_size();
-      uint32_t used_heap = total_heap - free_heap;
+      uint32_t used_heap = (total_heap > free_heap) ? (total_heap - free_heap) : 0;
       uint8_t ram_percent = 0;
       if (total_heap > 0) {
-        ram_percent = (used_heap * 100) / total_heap;
+        ram_percent = (uint8_t)((used_heap * 100U) / total_heap);
       }
       ram_history[PERFORMANCE_HISTORY_SIZE - 1] = ram_percent;
+      s_latest_ram_pct = ram_percent;
 
       xSemaphoreGive(perf_mutex);
     }
@@ -105,4 +109,21 @@ void SystemPerformance_GetRAMHistory(uint8_t *buffer) {
     memcpy(buffer, ram_history, PERFORMANCE_HISTORY_SIZE);
     xSemaphoreGive(perf_mutex);
   }
+}
+
+uint8_t SystemPerformance_GetLatestCpuPercent(void) {
+  uint8_t v = s_latest_cpu_pct;
+  return (v > 100U) ? 100U : v;
+}
+
+uint8_t SystemPerformance_GetLatestRamPercent(void) {
+  uint8_t v = s_latest_ram_pct;
+  if (v == 0U) {
+    uint32_t total_heap = heap_caps_get_total_size(MALLOC_CAP_8BIT);
+    uint32_t free_heap = esp_get_free_heap_size();
+    if (total_heap > 0U && total_heap > free_heap) {
+      v = (uint8_t)(((total_heap - free_heap) * 100U) / total_heap);
+    }
+  }
+  return (v > 100U) ? 100U : v;
 }

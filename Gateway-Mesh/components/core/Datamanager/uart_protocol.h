@@ -18,7 +18,7 @@ typedef struct
 
 /** Payload một frame UART hoàn chỉnh (JSON kèm '\n' hoặc MSBIN v1 binary tối đa 836B). */
 #define UART_NODE_RX_DATA_MAX 900
-#define UART_NODE_RX_QUEUE_DEPTH 32
+#define UART_NODE_RX_QUEUE_DEPTH 48
 
 typedef struct {
     size_t len;

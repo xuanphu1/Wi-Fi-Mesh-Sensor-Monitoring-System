@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Grid from "@mui/material/Grid";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
@@ -11,9 +11,10 @@ import Button from "@mui/material/Button";
 import {
   IoDownloadOutline,
   IoRefreshOutline,
-  IoRadioOutline,
-  IoTimeOutline,
   IoCloudUploadOutline,
+  IoAddOutline,
+  IoRemoveOutline,
+  IoContractOutline,
 } from "react-icons/io5";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
@@ -22,19 +23,14 @@ import LineChart from "examples/Charts/LineCharts/LineChart";
 import MsbImportDialog from "layouts/history/MsbImportDialog";
 import { useMeshRealtime } from "context/meshRealtime";
 import { useLanguage } from "context/language";
-import { getWebSocketUrl, getHttpUrl } from "utils/wsConfig";
-import {
-  getAllSensorSchemas,
-  isMeshUdpSensorPayload,
-  parseMeshUdpSensorPayload,
-} from "utils/meshUdpJsonSchema";
+import { getHttpUrl } from "utils/wsConfig";
+import { getAllSensorSchemas, sensorTypeToDbName } from "utils/meshUdpJsonSchema";
 import {
   TOKENS,
   panelSx,
   wellSx,
   monoSx,
   tabularSx,
-  statusBadgeSx,
   sectionTitleSx,
   labelCapsSx,
   filterInputSx,
@@ -42,15 +38,14 @@ import {
   secondaryBtnSx,
 } from "assets/theme/surfaceStyles";
 
-const LIVE_WINDOWS = [
-  { key: 60, label: "1m" },
-  { key: 300, label: "5m" },
-  { key: 900, label: "15m" },
-  { key: 3600, label: "1h" },
-  { key: 0, label: "All" },
+const QUICK_RANGES = [
+  { key: "15m", label: "15m", ms: 15 * 60_000 },
+  { key: "1h", label: "1h", ms: 60 * 60_000 },
+  { key: "6h", label: "6h", ms: 6 * 3600_000 },
+  { key: "24h", label: "24h", ms: 24 * 3600_000 },
+  { key: "7d", label: "7d", ms: 7 * 24 * 3600_000 },
+  { key: "all", label: "All", ms: 0 },
 ];
-
-const MAX_LIVE_SAMPLES = 2500;
 
 function toDateTimeLocalValue(ms) {
   const d = new Date(ms);
@@ -61,25 +56,33 @@ function toDateTimeLocalValue(ms) {
 function normalizeMacRows(rows) {
   const map = new Map();
   (Array.isArray(rows) ? rows : []).forEach((r) => {
-    const mac = String(r?.mac || r?.ip || "").trim();
+    const mac = String(r?.mac || r?.ip || "").trim().toUpperCase();
     if (!mac) return;
-    if (!map.has(mac)) map.set(mac, { mac, lastSeen: r?.lastSeen || null, sensors: r?.sensors || [] });
+    if (!map.has(mac)) {
+      map.set(mac, {
+        mac,
+        lastSeen: r?.lastSeen || null,
+        sensors: Array.isArray(r?.sensors) ? r.sensors : [],
+        sensorMeta: Array.isArray(r?.sensorMeta) ? r.sensorMeta : [],
+      });
+    }
   });
   return Array.from(map.values());
 }
 
 function buildSensorOptions(availableSensors = null) {
   const sensors = new Map();
+  const hasFilter = Array.isArray(availableSensors);
   getAllSensorSchemas().forEach((schema) => {
     const dbName = schema.dbName;
-    if (availableSensors && !availableSensors.includes(dbName)) return;
+    if (hasFilter && !availableSensors.includes(dbName)) return;
     if (!sensors.has(dbName)) sensors.set(dbName, { label: schema.displayName, fields: [] });
     (schema.fields || []).forEach((d) => {
       sensors.get(dbName).fields.push({ key: d.key, label: d.description || d.key, unit: d.unit || "" });
     });
   });
 
-  if (!availableSensors || availableSensors.includes("System")) {
+  if (!hasFilter || availableSensors.includes("System")) {
     if (!sensors.has("System")) sensors.set("System", { label: "System", fields: [] });
     sensors.get("System").fields.push(
       { key: "packetloss", label: "Packet Loss", unit: "%" },
@@ -87,7 +90,7 @@ function buildSensorOptions(availableSensors = null) {
     );
   }
 
-  if (!availableSensors || availableSensors.includes("Gateway")) {
+  if (!hasFilter || availableSensors.includes("Gateway")) {
     if (!sensors.has("Gateway")) sensors.set("Gateway", { label: "Gateway", fields: [] });
     sensors.get("Gateway").fields.push(
       { key: "cpu_load", label: "CPU Load", unit: "%" },
@@ -98,42 +101,46 @@ function buildSensorOptions(availableSensors = null) {
     );
   }
 
-  return Array.from(sensors.entries())
-    .map(([name, data]) => ({ name, label: data.label, fields: data.fields }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const list = Array.from(sensors.entries()).map(([name, data]) => ({
+    name,
+    label: data.label,
+    fields: data.fields,
+  }));
+
+  if (hasFilter) {
+    const order = new Map(availableSensors.map((name, idx) => [name, idx]));
+    return list.sort((a, b) => (order.get(a.name) ?? 999) - (order.get(b.name) ?? 999));
+  }
+  return list.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 function History() {
   const { tr } = useLanguage();
-  const { selectedGatewayId = "all", sensorCatalogVersion = 0 } = useMeshRealtime() || {};
-  const wsUrl = getWebSocketUrl();
+  const {
+    selectedGatewayId = "all",
+    sensorCatalogVersion = 0,
+    filteredNodes: liveNodes = [],
+  } = useMeshRealtime() || {};
   const httpUrl = getHttpUrl();
   const [nodeMac, setNodeMac] = useState("");
   const [sensor, setSensor] = useState("");
   const [field, setField] = useState("");
-  const [liveMode, setLiveMode] = useState(true);
-  const [liveWindowSec, setLiveWindowSec] = useState(300); // default 5m rolling live window
+  const [activePreset, setActivePreset] = useState("1h");
   const [fromLocal, setFromLocal] = useState(() => toDateTimeLocalValue(Date.now() - 60 * 60_000));
+  const [toLocal, setToLocal] = useState("");
   const [macs, setMacs] = useState([]);
   const [samples, setSamples] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retryCnt, setRetryCnt] = useState(0);
-  const [wsConnected, setWsConnected] = useState(false);
   const [msbDialogOpen, setMsbDialogOpen] = useState(false);
+  const [zoomRange, setZoomRange] = useState(null);
 
-  const wsRef = useRef(null);
-  const selectionRef = useRef({
-    nodeMac: "",
-    sensor: "",
-    field: "",
-    liveMode: true,
-    liveWindowSec: 300,
-  });
-
-  useEffect(() => {
-    selectionRef.current = { nodeMac, sensor, field, liveMode, liveWindowSec };
-  }, [nodeMac, sensor, field, liveMode, liveWindowSec]);
+  const handleSelectPreset = (preset) => {
+    setActivePreset(preset.key);
+    setFromLocal(preset.ms > 0 ? toDateTimeLocalValue(Date.now() - preset.ms) : "");
+    setToLocal("");
+  };
 
   const handleDownloadCsv = () => {
     if (!samples || samples.length === 0) return;
@@ -160,14 +167,132 @@ function History() {
     if (!nodeMac) return;
     const url = new URL("/api/history/export", httpUrl);
     url.searchParams.append("mac", nodeMac);
+    if (fromLocal) {
+      const d = new Date(fromLocal);
+      if (Number.isFinite(d.getTime())) url.searchParams.append("from", d.toISOString());
+    }
+    if (toLocal) {
+      const d = new Date(toLocal);
+      if (Number.isFinite(d.getTime())) url.searchParams.append("to", d.toISOString());
+    }
     window.location.href = url.toString();
   };
 
+  // Load device MAC list + recorded per-node sensors from SQLite scoped to [fromLocal, toLocal]
+  useEffect(() => {
+    let disposed = false;
+    const requestMeta = async () => {
+      try {
+        const metaUrl = new URL("/api/history/meta", httpUrl);
+        metaUrl.searchParams.set("limit", "300");
+        if (selectedGatewayId && selectedGatewayId !== "all") {
+          metaUrl.searchParams.set("gw_id", selectedGatewayId);
+        }
+        if (fromLocal) {
+          const d = new Date(fromLocal);
+          if (Number.isFinite(d.getTime())) metaUrl.searchParams.set("from", d.toISOString());
+        }
+        if (toLocal) {
+          const d = new Date(toLocal);
+          if (Number.isFinite(d.getTime())) metaUrl.searchParams.set("to", d.toISOString());
+        }
+        const res = await fetch(metaUrl.toString());
+        const data = await res.json();
+        if (disposed) return;
+        if (data.macs) {
+          const list = normalizeMacRows(data.macs);
+          setMacs(list);
+          setNodeMac((prev) => {
+            const trimmed = prev ? String(prev).trim().toUpperCase() : "";
+            if (trimmed && list.some((m) => m.mac === trimmed)) return trimmed;
+            return list[0]?.mac || "";
+          });
+        }
+      } catch (err) {
+        if (!disposed) setError(String(err.message));
+      }
+    };
+
+    requestMeta();
+    const timer = setInterval(requestMeta, 15000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [httpUrl, selectedGatewayId, fromLocal, toLocal, retryCnt]);
+
+  const liveSensorsByMac = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(liveNodes) ? liveNodes : []).forEach((n) => {
+      const macKey = String(n?.mac || n?.id || "").trim().toUpperCase();
+      if (!macKey) return;
+      const detected = [];
+      (Array.isArray(n.ports) ? n.ports : []).forEach((p) => {
+        if (p && Number.isFinite(Number(p.sensorType)) && Number(p.sensorType) >= 0) {
+          const dbName = sensorTypeToDbName(Number(p.sensorType));
+          if (dbName && !detected.includes(dbName)) detected.push(dbName);
+        }
+      });
+      map.set(macKey, { online: Boolean(n.online), sensors: detected });
+    });
+    return map;
+  }, [liveNodes]);
+
+  const effectiveMacs = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(macs) ? macs : []).forEach((m) => {
+      const macKey = String(m?.mac || "").trim().toUpperCase();
+      if (!macKey) return;
+      map.set(macKey, { ...m, mac: macKey });
+    });
+    liveSensorsByMac.forEach((info, macKey) => {
+      if (!map.has(macKey)) {
+        map.set(macKey, {
+          mac: macKey,
+          lastSeen: new Date().toISOString(),
+          sensors: info.sensors.length > 0 ? [...info.sensors, "System"] : ["System"],
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [macs, liveSensorsByMac]);
+
+  // Show ONLY sensors recorded in SQLite (or currently attached) for THIS specific node
   const availableSensorsForMac = useMemo(() => {
-    if (!nodeMac) return null;
-    const macData = macs.find((m) => m.mac === nodeMac);
-    return macData && Array.isArray(macData.sensors) && macData.sensors.length > 0 ? macData.sensors : null;
-  }, [macs, nodeMac]);
+    const macKey = String(nodeMac || "").trim().toUpperCase();
+    if (!macKey) return [];
+    const liveInfo = liveSensorsByMac.get(macKey);
+    const macData = effectiveMacs.find((m) => m.mac === macKey);
+    const dbSensors = Array.isArray(macData?.sensors) ? macData.sensors : [];
+
+    const merged = [];
+    (liveInfo?.sensors || []).forEach((s) => {
+      if (s && s !== "System" && !merged.includes(s)) merged.push(s);
+    });
+    dbSensors.forEach((s) => {
+      if (s && s !== "System" && !merged.includes(s)) merged.push(s);
+    });
+    if (merged.length > 0 || dbSensors.includes("System") || liveInfo) {
+      merged.push("System");
+    }
+    return merged;
+  }, [effectiveMacs, liveSensorsByMac, nodeMac]);
+
+  const activeMacSensorMetaMap = useMemo(() => {
+    const macKey = String(nodeMac || "").trim().toUpperCase();
+    const macData = effectiveMacs.find((m) => m.mac === macKey);
+    const map = new Map();
+    (Array.isArray(macData?.sensorMeta) ? macData.sensorMeta : []).forEach((item) => {
+      if (item && item.name) map.set(item.name, item);
+    });
+    return map;
+  }, [effectiveMacs, nodeMac]);
+
+  const activeLiveSensorSet = useMemo(() => {
+    const macKey = String(nodeMac || "").trim().toUpperCase();
+    const liveInfo = liveSensorsByMac.get(macKey);
+    return new Set(liveInfo?.online ? liveInfo.sensors || [] : []);
+  }, [liveSensorsByMac, nodeMac]);
 
   const sensorConfig = useMemo(
     () => buildSensorOptions(availableSensorsForMac),
@@ -192,215 +317,38 @@ function History() {
   }, [currentSensorFields, field]);
 
   useEffect(() => {
-    if (!nodeMac && macs.length > 0) setNodeMac(macs[0].mac);
-  }, [macs, nodeMac]);
+    if (!nodeMac && effectiveMacs.length > 0) setNodeMac(effectiveMacs[0].mac);
+  }, [effectiveMacs, nodeMac]);
 
-  useEffect(() => {
-    if (!wsUrl) {
-      setError("WebSocket URL is not configured.");
-      return undefined;
-    }
-    let disposed = false;
-    let reconnectTimer;
-    let metaTimer;
-
-    const requestMeta = async () => {
-      try {
-        const metaUrl = new URL("/api/history/meta", httpUrl);
-        metaUrl.searchParams.set("limit", "300");
-        if (selectedGatewayId && selectedGatewayId !== "all") {
-          metaUrl.searchParams.set("gw_id", selectedGatewayId);
-        }
-        const res = await fetch(metaUrl.toString());
-        const data = await res.json();
-        if (data.macs) {
-          const list = normalizeMacRows(data.macs);
-          setMacs(list);
-          setNodeMac((prev) => {
-            const trimmed = prev ? String(prev).trim() : "";
-            if (trimmed && list.some((m) => m.mac === trimmed)) return trimmed;
-            return list[0]?.mac || "";
-          });
-        }
-      } catch (err) {
-        setError(String(err.message));
-      }
-    };
-
-    requestMeta();
-
-    const open = () => {
-      if (disposed) return;
-      try {
-        wsRef.current = new WebSocket(wsUrl);
-      } catch {
-        reconnectTimer = setTimeout(open, 3000);
-        return;
-      }
-
-      wsRef.current.onopen = () => {
-        setWsConnected(true);
-        requestMeta();
-        metaTimer = setInterval(requestMeta, 5000);
-      };
-
-      wsRef.current.onmessage = (ev) => {
-        if (typeof ev.data !== "string") return;
-        try {
-          const msg = JSON.parse(ev.data);
-          if (!msg || typeof msg !== "object") return;
-
-          if (msg.type === "welcome" && Array.isArray(msg.nodeSnapshot)) {
-            const fallbackMacs = normalizeMacRows(
-              msg.nodeSnapshot.map((n) => ({ mac: n?.mac || n?.ip, lastSeen: n?.lastSeen || null }))
-            );
-            if (fallbackMacs.length > 0) {
-              setMacs((prev) => (prev.length > 0 ? prev : fallbackMacs));
-              setNodeMac((prev) => (prev ? String(prev).trim() : "") || fallbackMacs[0]?.mac || "");
-            }
-            return;
-          }
-
-          const sel = selectionRef.current;
-          if (!sel.liveMode || !sel.nodeMac || !sel.sensor || !sel.field) return;
-
-          const targetMacUpper = sel.nodeMac.trim().toUpperCase();
-          let matchedValue = null;
-
-          // 1. Live Mesh Node sensor telemetry (MSBIN v2 or JSON)
-          if (isMeshUdpSensorPayload(msg)) {
-            const parsedRes = parseMeshUdpSensorPayload(msg);
-            if (parsedRes.ok && parsedRes.data) {
-              const p = parsedRes.data;
-              const msgMacUpper = String(p.staIpv4 || "").trim().toUpperCase();
-              if (msgMacUpper === targetMacUpper) {
-                if (sel.sensor === "System") {
-                  if (sel.field === "battery_pct" && Number.isFinite(p.batteryPercent)) {
-                    matchedValue = p.batteryPercent;
-                  } else if (sel.field === "packetloss" && Number.isFinite(p.packetLoss)) {
-                    matchedValue = p.packetLoss;
-                  }
-                } else {
-                  const schemas = getAllSensorSchemas();
-                  const targetSchema = schemas.find((s) => s.dbName === sel.sensor);
-                  for (const portRow of p.ports || []) {
-                    const typeMatches =
-                      (targetSchema && Number(portRow.sensorType) === Number(targetSchema.sensorType)) ||
-                      `SENSOR_${String(portRow.sensorName || "").toUpperCase().replace(/[^A-Z0-9]/g, "")}` ===
-                        String(sel.sensor).toUpperCase().replace(/[^A-Z0-9_]/g, "");
-                    if (!typeMatches) continue;
-                    const reading = (portRow.readings || []).find((r) => r.key === sel.field);
-                    if (reading && Number.isFinite(Number(reading.value))) {
-                      matchedValue = Number(reading.value);
-                      break;
-                    }
-                  }
-                }
-              }
-            }
-          } else if (msg.type === "gateway_status" && sel.sensor === "Gateway") {
-            // 2. Live Gateway metrics
-            const gwMacUpper = String(msg.mac || msg.sta_mac || "").trim().toUpperCase();
-            if (gwMacUpper && gwMacUpper === targetMacUpper) {
-              const gwFieldMap = {
-                cpu_load: msg.cpu_load_percent,
-                ram_used: msg.ram_used_percent,
-                wifi_rssi: msg.wifi_rssi,
-                battery_v: msg.battery_voltage_v,
-                uptime_s: msg.uptime_s,
-              };
-              const val = Number(gwFieldMap[sel.field]);
-              if (Number.isFinite(val)) matchedValue = val;
-            }
-          } else if (
-            msg.type === "packetloss_update" &&
-            sel.sensor === "System" &&
-            sel.field === "packetloss" &&
-            msg.data &&
-            typeof msg.data === "object"
-          ) {
-            const entry = Object.entries(msg.data).find(
-              ([k]) => String(k).trim().toUpperCase() === targetMacUpper
-            );
-            if (entry && Number.isFinite(Number(entry[1]))) {
-              matchedValue = Number(entry[1]);
-            }
-          }
-
-          if (matchedValue !== null && Number.isFinite(matchedValue)) {
-            const nowMs = Date.now();
-            const nowIso = new Date(nowMs).toISOString();
-            const cutoffMs = sel.liveWindowSec > 0 ? nowMs - sel.liveWindowSec * 1000 : 0;
-            setSamples((prev) => {
-              const next = [...prev, { time: nowIso, value: matchedValue }];
-              const trimmed =
-                cutoffMs > 0
-                  ? next.filter((item) => {
-                      const t = new Date(item.time).getTime();
-                      return Number.isFinite(t) && t >= cutoffMs;
-                    })
-                  : next;
-              return trimmed.length > MAX_LIVE_SAMPLES
-                ? trimmed.slice(trimmed.length - MAX_LIVE_SAMPLES)
-                : trimmed;
-            });
-          }
-        } catch {}
-      };
-
-      wsRef.current.onclose = () => {
-        setWsConnected(false);
-        if (disposed) return;
-        if (metaTimer) clearInterval(metaTimer);
-        reconnectTimer = setTimeout(open, 3000);
-      };
-
-      wsRef.current.onerror = () => {
-        setError("Unable to reach telemetry server.");
-        setLoading(false);
-      };
-    };
-
-    open();
-    return () => {
-      disposed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (metaTimer) clearInterval(metaTimer);
-      if (wsRef.current) {
-        wsRef.current.onopen = null;
-        wsRef.current.onmessage = null;
-        wsRef.current.onclose = null;
-        wsRef.current.onerror = null;
-        wsRef.current.close();
-      }
-    };
-  }, [wsUrl, httpUrl, selectedGatewayId]);
-
+  // Fetch historical series from SQLite
   useEffect(() => {
     if (!nodeMac || !sensor || !field) {
       setSamples([]);
-      return;
+      return undefined;
     }
 
+    let cancelled = false;
     setLoading(true);
     setError("");
-    const from = liveMode
-      ? liveWindowSec > 0
-        ? new Date(Date.now() - liveWindowSec * 1000).toISOString()
-        : null
-      : fromLocal
-        ? new Date(fromLocal).toISOString()
-        : null;
+    setZoomRange(null);
     const url = new URL("/api/history/series", httpUrl);
     url.searchParams.append("mac", nodeMac);
     url.searchParams.append("sensorName", sensor);
     url.searchParams.append("field", field);
-    if (from) url.searchParams.append("from", from);
+    if (fromLocal) {
+      const d = new Date(fromLocal);
+      if (Number.isFinite(d.getTime())) url.searchParams.append("from", d.toISOString());
+    }
+    if (toLocal) {
+      const d = new Date(toLocal);
+      if (Number.isFinite(d.getTime())) url.searchParams.append("to", d.toISOString());
+    }
     url.searchParams.append("limit", "2000");
 
     fetch(url.toString())
       .then((res) => res.json())
       .then((data) => {
+        if (cancelled) return;
         if (data.error) {
           setError(String(data.error));
           setLoading(false);
@@ -411,10 +359,15 @@ function History() {
         setError("");
       })
       .catch((err) => {
+        if (cancelled) return;
         setError("Failed to load history series: " + err.message);
         setLoading(false);
       });
-  }, [nodeMac, sensor, field, fromLocal, liveMode, liveWindowSec, retryCnt, httpUrl]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeMac, sensor, field, fromLocal, toLocal, retryCnt, httpUrl]);
 
   const chartPoints = useMemo(
     () =>
@@ -424,7 +377,34 @@ function History() {
     [samples]
   );
 
-  const selectedFieldMeta = useMemo(() => currentSensorFields.find((f) => f.key === field) || null, [currentSensorFields, field]);
+  const visiblePoints = useMemo(() => {
+    if (!zoomRange) return chartPoints;
+    return chartPoints.filter((p) => p.x >= zoomRange.min && p.x <= zoomRange.max);
+  }, [chartPoints, zoomRange]);
+
+  const handleZoomStep = (factor) => {
+    if (chartPoints.length < 2) return;
+    const fullMin = chartPoints[0].x;
+    const fullMax = chartPoints[chartPoints.length - 1].x;
+    const curMin = zoomRange ? zoomRange.min : fullMin;
+    const curMax = zoomRange ? zoomRange.max : fullMax;
+    const span = Math.max(100, curMax - curMin);
+    const center = (curMin + curMax) / 2;
+    const nextSpan = span * factor;
+    if (nextSpan >= fullMax - fullMin) {
+      setZoomRange(null);
+      return;
+    }
+    const clampedSpan = Math.max(200, nextSpan);
+    const nextMin = Math.max(fullMin, Math.round(center - clampedSpan / 2));
+    const nextMax = Math.min(fullMax, Math.round(center + clampedSpan / 2));
+    setZoomRange({ min: nextMin, max: nextMax });
+  };
+
+  const selectedFieldMeta = useMemo(
+    () => currentSensorFields.find((f) => f.key === field) || null,
+    [currentSensorFields, field]
+  );
   const unit = selectedFieldMeta?.unit || "";
 
   const chartData = useMemo(
@@ -443,7 +423,30 @@ function History() {
         background: "transparent",
         foreColor: TOKENS.textSecondary,
         fontFamily: TOKENS.fontSans,
-        toolbar: { show: false },
+        zoom: { enabled: true, type: "x", autoScaleYaxis: true },
+        toolbar: {
+          show: true,
+          autoSelected: "zoom",
+          tools: {
+            download: false,
+            selection: true,
+            zoom: true,
+            zoomin: true,
+            zoomout: true,
+            pan: true,
+            reset: true,
+          },
+        },
+        events: {
+          zoomed: (_ctx, { xaxis }) => {
+            if (xaxis && Number.isFinite(xaxis.min) && Number.isFinite(xaxis.max)) {
+              setZoomRange({ min: Math.round(xaxis.min), max: Math.round(xaxis.max) });
+            }
+          },
+          beforeResetZoom: () => {
+            setZoomRange(null);
+          },
+        },
         animations: { enabled: false },
         dropShadow: { enabled: false },
       },
@@ -464,13 +467,22 @@ function History() {
       tooltip: { theme: "dark" },
       xaxis: {
         type: "datetime",
+        min: zoomRange ? zoomRange.min : undefined,
+        max: zoomRange ? zoomRange.max : undefined,
         axisBorder: { color: TOKENS.borderDefault },
         axisTicks: { color: TOKENS.borderDefault },
         labels: {
           datetimeUTC: false,
           style: { colors: TOKENS.textMuted, fontSize: "11px", fontFamily: TOKENS.fontMono },
           formatter: (val) =>
-            val ? new Date(val).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "",
+            val
+              ? new Date(val).toLocaleTimeString([], {
+                  hour12: false,
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                })
+              : "",
         },
       },
       yaxis: {
@@ -483,29 +495,25 @@ function History() {
         },
       },
     }),
-    [unit]
+    [unit, zoomRange]
   );
 
   const summary = useMemo(() => {
-    const avg = chartPoints.length
-      ? (chartPoints.reduce((a, b) => a + b.y, 0) / chartPoints.length).toFixed(2)
+    const pts = visiblePoints;
+    const avg = pts.length
+      ? (pts.reduce((a, b) => a + b.y, 0) / pts.length).toFixed(2)
       : "—";
-    const minVal = chartPoints.length ? Math.min(...chartPoints.map((s) => s.y)).toFixed(2) : "—";
-    const maxVal = chartPoints.length ? Math.max(...chartPoints.map((s) => s.y)).toFixed(2) : "—";
-    const durationMs = chartPoints.length >= 2 ? chartPoints[chartPoints.length - 1].x - chartPoints[0].x : 0;
+    const minVal = pts.length ? Math.min(...pts.map((s) => s.y)).toFixed(2) : "—";
+    const maxVal = pts.length ? Math.max(...pts.map((s) => s.y)).toFixed(2) : "—";
+    const durationMs =
+      pts.length >= 2 ? pts[pts.length - 1].x - pts[0].x : 0;
     const totalSec = Math.floor(durationMs / 1000);
     const hrs = Math.floor(totalSec / 3600);
     const mins = Math.floor((totalSec % 3600) / 60);
     const secs = totalSec % 60;
-    const dur =
-      hrs > 0
-        ? `${hrs}h ${mins}m`
-        : mins > 0
-          ? `${mins}m ${secs}s`
-          : `${secs}s`;
-    const latestVal = chartPoints.length > 0 ? chartPoints[chartPoints.length - 1].y : null;
-    return { avg, min: minVal, max: maxVal, pts: chartPoints.length, dur, latestVal };
-  }, [chartPoints]);
+    const dur = hrs > 0 ? `${hrs}h ${mins}m` : mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+    return { avg, min: minVal, max: maxVal, pts: pts.length, dur };
+  }, [visiblePoints]);
 
   return (
     <DashboardLayout>
@@ -521,15 +529,15 @@ function History() {
                 labelId="history-mac-label"
                 label={tr("Device MAC / IP", "Địa chỉ MAC / IP thiết bị")}
                 value={nodeMac}
-                onChange={(e) => setNodeMac(String(e.target.value || "").trim())}
+                onChange={(e) => setNodeMac(String(e.target.value || "").trim().toUpperCase())}
                 MenuProps={selectMenuProps}
               >
-                {macs.length === 0 && (
+                {effectiveMacs.length === 0 && (
                   <MenuItem value="" disabled>
                     {tr("No devices in database", "Chưa có thiết bị trong cơ sở dữ liệu")}
                   </MenuItem>
                 )}
-                {macs.map((n) => (
+                {effectiveMacs.map((n) => (
                   <MenuItem key={n.mac} value={n.mac}>
                     {n.sensors?.includes("Gateway") ? `${n.mac} (Gateway)` : n.mac}
                   </MenuItem>
@@ -540,19 +548,33 @@ function History() {
 
           <Grid item xs={12} sm={6} lg={3}>
             <FormControl fullWidth size="small" sx={filterInputSx}>
-              <InputLabel id="history-sensor-label">{tr("Sensor Source", "Nguồn cảm biến")}</InputLabel>
+              <InputLabel id="history-sensor-label">{tr("Recorded Sensor", "Cảm biến đã ghi nhận")}</InputLabel>
               <Select
                 labelId="history-sensor-label"
-                label={tr("Sensor Source", "Nguồn cảm biến")}
+                label={tr("Recorded Sensor", "Cảm biến đã ghi nhận")}
                 value={sensor}
                 onChange={(e) => setSensor(e.target.value)}
                 MenuProps={selectMenuProps}
               >
-                {sensorConfig.map((s) => (
-                  <MenuItem key={s.name} value={s.name}>
-                    {s.label}
-                  </MenuItem>
-                ))}
+                {sensorConfig.map((s) => {
+                  const meta = activeMacSensorMetaMap.get(s.name);
+                  const isAttached = activeLiveSensorSet.has(s.name);
+                  const cntText =
+                    meta && Number(meta.sampleCount) > 0
+                      ? `${Number(meta.sampleCount).toLocaleString()} ${tr("pts", "mẫu")}`
+                      : "";
+                  const suffix = [
+                    isAttached ? tr("Live", "Đang gắn") : "",
+                    cntText,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <MenuItem key={s.name} value={s.name}>
+                      {suffix ? `${s.label} (${suffix})` : s.label}
+                    </MenuItem>
+                  );
+                })}
               </Select>
             </FormControl>
           </Grid>
@@ -577,183 +599,141 @@ function History() {
           </Grid>
 
           <Grid item xs={12} sm={6} lg={3}>
-            {liveMode ? (
-              <Box>
-                <Typography sx={{ fontSize: "0.7rem", color: TOKENS.textMuted, mb: 0.45 }}>
-                  {tr("Live Rolling Window", "Khung thời gian Live")}
-                </Typography>
-                <Box
-                  role="group"
-                  aria-label={tr("Live Rolling Window", "Khung thời gian Live")}
-                  sx={{
-                    display: "inline-flex",
-                    width: "100%",
-                    p: "2px",
-                    borderRadius: "8px",
-                    backgroundColor: TOKENS.bgWell,
-                    border: `1px solid ${TOKENS.borderInput}`,
-                  }}
-                >
-                  {LIVE_WINDOWS.map((w) => {
-                    const active = liveWindowSec === w.key;
-                    return (
-                      <Button
-                        key={w.key}
-                        size="small"
-                        onClick={() => setLiveWindowSec(w.key)}
-                        sx={{
-                          flex: 1,
-                          minWidth: 0,
-                          px: 0.75,
-                          py: 0.35,
-                          minHeight: "32px",
-                          fontSize: "0.75rem",
-                          fontWeight: 600,
-                          textTransform: "none",
-                          borderRadius: "6px",
-                          ...monoSx,
-                          backgroundColor: active ? TOKENS.accentTint : "transparent",
-                          color: active ? TOKENS.accent : TOKENS.textSecondary,
-                          border: `1px solid ${active ? TOKENS.accentBorder : "transparent"}`,
-                          "&:hover": {
-                            color: TOKENS.textPrimary,
-                            backgroundColor: active ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
-                          },
-                        }}
-                      >
-                        {w.label}
-                      </Button>
-                    );
-                  })}
-                </Box>
-              </Box>
-            ) : (
-              <TextField
-                fullWidth
-                size="small"
-                type="datetime-local"
-                label={tr("Start Time", "Thời gian bắt đầu")}
-                value={fromLocal}
-                onChange={(e) => setFromLocal(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-                inputProps={{ step: 60 }}
-                sx={filterInputSx}
-              />
-            )}
+            <Box
+              role="group"
+              aria-label={tr("Quick Time Range", "Khoảng thời gian nhanh")}
+              sx={{
+                display: "inline-flex",
+                width: "100%",
+                p: "2px",
+                borderRadius: "8px",
+                backgroundColor: TOKENS.bgWell,
+                border: `1px solid ${TOKENS.borderInput}`,
+              }}
+            >
+              {QUICK_RANGES.map((r) => {
+                const active = activePreset === r.key;
+                return (
+                  <Button
+                    key={r.key}
+                    size="small"
+                    onClick={() => handleSelectPreset(r)}
+                    sx={{
+                      flex: 1,
+                      minWidth: 0,
+                      px: 0.75,
+                      py: 0.35,
+                      minHeight: "34px",
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      textTransform: "none",
+                      borderRadius: "6px",
+                      ...monoSx,
+                      backgroundColor: active ? TOKENS.accentTint : "transparent",
+                      color: active ? TOKENS.accent : TOKENS.textSecondary,
+                      border: `1px solid ${active ? TOKENS.accentBorder : "transparent"}`,
+                      "&:hover": {
+                        color: TOKENS.textPrimary,
+                        backgroundColor: active ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
+                      },
+                    }}
+                  >
+                    {r.label}
+                  </Button>
+                );
+              })}
+            </Box>
+          </Grid>
+
+          <Grid item xs={12} sm={6} lg={4}>
+            <TextField
+              fullWidth
+              size="small"
+              type="datetime-local"
+              label={tr("From Time", "Từ thời điểm")}
+              value={fromLocal}
+              onChange={(e) => {
+                setActivePreset("");
+                setFromLocal(e.target.value);
+              }}
+              InputLabelProps={{ shrink: true }}
+              inputProps={{ step: 60 }}
+              sx={filterInputSx}
+            />
+          </Grid>
+
+          <Grid item xs={12} sm={6} lg={4}>
+            <TextField
+              fullWidth
+              size="small"
+              type="datetime-local"
+              label={tr("To Time (blank = now)", "Đến thời điểm (trống = hiện tại)")}
+              value={toLocal}
+              onChange={(e) => {
+                setActivePreset("");
+                setToLocal(e.target.value);
+              }}
+              InputLabelProps={{ shrink: true }}
+              inputProps={{ step: 60 }}
+              sx={filterInputSx}
+            />
+          </Grid>
+
+          <Grid item xs={12} lg={4} sx={{ display: "flex", justifyContent: { xs: "flex-start", lg: "flex-end" } }}>
+            <Button
+              size="small"
+              disabled={!nodeMac || loading}
+              onClick={() => setRetryCnt((c) => c + 1)}
+              startIcon={<IoRefreshOutline size={14} />}
+              sx={secondaryBtnSx}
+            >
+              {tr("Reload History", "Tải lại dữ liệu")}
+            </Button>
           </Grid>
         </Grid>
       </Box>
 
-      {/* Main Chart Panel */}
+      {/* Main Historical Chart Panel */}
       <Box sx={panelSx}>
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
           <Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
-              <Typography component="h2" sx={sectionTitleSx}>
-                {tr("Telemetry Time Series", "Biểu đồ dữ liệu theo thời gian")}
-              </Typography>
-              {liveMode && (
-                <Box
-                  component="span"
-                  sx={{
-                    ...statusBadgeSx(wsConnected ? "success" : "warning"),
-                    ...monoSx,
-                  }}
-                >
-                  <Box
-                    sx={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: "50%",
-                      backgroundColor: wsConnected ? TOKENS.success : TOKENS.warning,
-                    }}
-                  />
-                  {wsConnected ? "LIVE" : tr("RECONNECTING", "ĐANG KẾT NỐI")}
-                </Box>
-              )}
-              {liveMode && summary.latestVal != null && (
-                <Typography
-                  component="span"
-                  sx={{
-                    fontSize: "0.9375rem",
-                    fontWeight: 700,
-                    color: TOKENS.accent,
-                    ...monoSx,
-                  }}
-                >
-                  {summary.latestVal.toFixed(2)}
-                  {unit ? ` ${unit}` : ""}
-                </Typography>
-              )}
-            </Box>
+            <Typography component="h2" sx={sectionTitleSx}>
+              {tr("Historical Telemetry Chart", "Biểu đồ dữ liệu lịch sử")}
+            </Typography>
             <Typography sx={{ fontSize: "0.75rem", color: TOKENS.textSecondary, mt: 0.25, ...monoSx }}>
               {nodeMac || "—"} · {sensor || "—"} · {selectedFieldMeta?.label || field || "—"} · {samples.length}{" "}
               {tr("sample(s)", "mẫu")}
             </Typography>
           </Box>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-            {/* Live / History Mode Toggle */}
-            <Box
-              role="group"
-              aria-label={tr("Chart Mode", "Chế độ biểu đồ")}
-              sx={{
-                display: "inline-flex",
-                p: "2px",
-                borderRadius: "8px",
-                backgroundColor: TOKENS.bgWell,
-                border: `1px solid ${TOKENS.borderDefault}`,
-              }}
+            <Button
+              size="small"
+              disabled={chartPoints.length < 2}
+              onClick={() => handleZoomStep(0.5)}
+              startIcon={<IoAddOutline size={14} />}
+              sx={secondaryBtnSx}
             >
+              Zoom +
+            </Button>
+            <Button
+              size="small"
+              disabled={!zoomRange}
+              onClick={() => handleZoomStep(2)}
+              startIcon={<IoRemoveOutline size={14} />}
+              sx={secondaryBtnSx}
+            >
+              Zoom -
+            </Button>
+            {zoomRange && (
               <Button
                 size="small"
-                onClick={() => setLiveMode(true)}
-                startIcon={<IoRadioOutline size={14} />}
-                sx={{
-                  minWidth: 0,
-                  px: 1.4,
-                  py: 0.4,
-                  minHeight: "30px",
-                  fontSize: "0.75rem",
-                  fontWeight: 600,
-                  textTransform: "none",
-                  borderRadius: "6px",
-                  backgroundColor: liveMode ? TOKENS.successTint : "transparent",
-                  color: liveMode ? TOKENS.success : TOKENS.textSecondary,
-                  border: `1px solid ${liveMode ? TOKENS.successBorder : "transparent"}`,
-                  "&:hover": {
-                    color: TOKENS.textPrimary,
-                    backgroundColor: liveMode ? TOKENS.successTint : "rgba(255,255,255,0.04)",
-                  },
-                }}
+                onClick={() => setZoomRange(null)}
+                startIcon={<IoContractOutline size={14} />}
+                sx={secondaryBtnSx}
               >
-                Live
+                {tr("Reset Zoom", "Khôi phục Zoom")}
               </Button>
-              <Button
-                size="small"
-                onClick={() => setLiveMode(false)}
-                startIcon={<IoTimeOutline size={14} />}
-                sx={{
-                  minWidth: 0,
-                  px: 1.4,
-                  py: 0.4,
-                  minHeight: "30px",
-                  fontSize: "0.75rem",
-                  fontWeight: 600,
-                  textTransform: "none",
-                  borderRadius: "6px",
-                  backgroundColor: !liveMode ? TOKENS.accentTint : "transparent",
-                  color: !liveMode ? TOKENS.accent : TOKENS.textSecondary,
-                  border: `1px solid ${!liveMode ? TOKENS.accentBorder : "transparent"}`,
-                  "&:hover": {
-                    color: TOKENS.textPrimary,
-                    backgroundColor: !liveMode ? TOKENS.accentTint : "rgba(255,255,255,0.04)",
-                  },
-                }}
-              >
-                {tr("History", "Lịch sử")}
-              </Button>
-            </Box>
-
+            )}
             <Button
               size="small"
               disabled={samples.length === 0}
@@ -811,14 +791,14 @@ function History() {
               {error}
             </Typography>
             <Button size="small" onClick={() => setRetryCnt((c) => c + 1)} startIcon={<IoRefreshOutline size={14} />} sx={secondaryBtnSx}>
-              Retry
+              {tr("Retry", "Thử lại")}
             </Button>
           </Box>
         )}
 
         {loading && (
           <Typography sx={{ fontSize: "0.8125rem", color: TOKENS.textSecondary, mb: 1.5 }}>
-            Loading historical samples...
+            {tr("Loading historical samples...", "Đang tải dữ liệu lịch sử...")}
           </Typography>
         )}
 

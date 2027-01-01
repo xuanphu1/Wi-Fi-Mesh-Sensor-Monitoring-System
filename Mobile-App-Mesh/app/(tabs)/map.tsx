@@ -7,7 +7,7 @@ import { Wifi, GitBranch, Battery, Radio, Settings } from 'lucide-react-native';
 import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES, TOKENS } from '../../src/constants/theme';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 import type { MeshNode } from '../../src/types/mesh';
 
 export default function MeshMapScreen() {
@@ -17,9 +17,14 @@ export default function MeshMapScreen() {
   const rootStatus = useMeshStore((s) => s.rootStatus);
   const isGatewayOnline = useMeshStore((s) => s.isGatewayOnline());
   const nodesRecord = useMeshStore((s) => s.nodes);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
   const [selectedMac, setSelectedMac] = useState<string | null>(null);
 
-  const nodes = useMemo(() => Object.values(nodesRecord), [nodesRecord]);
+  const nodes = useMemo(
+    () =>
+      Object.values(nodesRecord).filter((n) => nodeMatchesSelectedGateway(n, selectedGatewayId)),
+    [nodesRecord, selectedGatewayId]
+  );
   const onlineCount = nodes.filter((n) => n.status === 'Online').length;
 
   const groupedByLayer = useMemo(() => {

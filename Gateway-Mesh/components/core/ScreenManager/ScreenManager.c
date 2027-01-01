@@ -144,6 +144,8 @@ static void tft_screen_task(void *arg) {
   TickType_t last_wave_draw_tick = 0;
 
   TickType_t last_touch_check = 0;
+  TickType_t touch_ready_tick = xTaskGetTickCount() + pdMS_TO_TICKS(1500);
+  bool touch_was_pressed = false;
 
   while (1) {
     if (ctx && ctx->metrics && ctx->metrics->mutex &&
@@ -346,11 +348,14 @@ static void tft_screen_task(void *arg) {
     }
 
     // Touch Polling cho Nút Target Server / Local (bx=148..232, by=43..85)
-    // và vùng đáy quay lại Stress Monitor khi đang có Node stress test
-    if ((now_tick - last_touch_check) >= pdMS_TO_TICKS(150)) {
+    // và vùng đáy quay lại Stress Monitor khi đang có Node stress test.
+    // Bỏ qua 1.5s đầu sau boot + bắt sườn nhấn (edge-triggered) tránh nhiễu GPIO36/39 tự lật LOCAL!
+    if ((int32_t)(now_tick - touch_ready_tick) >= 0 &&
+        (now_tick - last_touch_check) >= pdMS_TO_TICKS(150)) {
       last_touch_check = now_tick;
       int16_t tx = 0, ty = 0;
-      if (xpt2046_soft_poll(&tx, &ty)) {
+      bool pressed = xpt2046_soft_poll(&tx, &ty);
+      if (pressed && !touch_was_pressed) {
         if (stress_count > 0 && ty >= 285 && ty <= TFT_HEIGHT) {
           stress_user_forced_dash = false;
         } else if (ty >= 40 && ty <= 88 && tx >= 144 && tx <= 236) {
@@ -363,6 +368,7 @@ static void tft_screen_task(void *arg) {
                                             : WEBSOCKET_TARGET_SERVER);
         }
       }
+      touch_was_pressed = pressed;
     }
 
     // Tính toán Throughput & RX/TX packet rate

@@ -18,10 +18,28 @@ export type ResolvedEndpoints = {
   label: string;
 };
 
+export type GatewayInfo = {
+  gw_id: string;
+  name?: string;
+  location?: string;
+  mesh_id?: string;
+  root_mac?: string;
+  mac?: string;
+  ip?: string;
+  sta_ip?: string;
+  firmware_ver?: string;
+  status?: 'online' | 'offline' | string;
+  last_seen?: string;
+  node_count?: number;
+  notes?: string;
+};
+
 export type GatewayStatus = {
   type: 'gateway_status';
   clientType?: string;
   gw_id?: string;
+  name?: string;
+  location?: string;
   mesh_id?: string;
   mac?: string;
   sta_mac?: string;
@@ -55,6 +73,8 @@ export type GatewayStatus = {
 
 export type RootStatus = {
   type: 'root_status';
+  gw_id?: string;
+  mesh_id?: string;
   mac: string;
   n: number;
   ver: string;
@@ -94,6 +114,10 @@ export type NodeStatusPacket = {
   io_mask?: number;
   uptime_s?: number;
   free_heap_kb?: number;
+  ram_used_pct?: number | null;
+  cpu_load_pct?: number | null;
+  gw_id?: string;
+  mesh_id?: string;
   err: string[];
   encoding?: string;
 };
@@ -145,10 +169,18 @@ export type SensorReading = {
   value: number;
 };
 
+export type SensorCatalogItem = {
+  sensor_type: number;
+  name?: string;
+  display_name?: string;
+  read_freq_hz?: number;
+};
+
 export type MeshPort = {
   wirePort: number;
   sensorType: number;
   sensorName: string;
+  rateHz?: number;
   readings: SensorReading[];
 };
 
@@ -156,11 +188,14 @@ export type ParsedMeshPacket = {
   schemaVersion: number;
   meshLevel: number;
   mac: string;
+  gwId?: string;
+  meshId?: string;
   rtcIso: string;
   firmwareVersion: string;
   runtimeErrors: string[];
   batteryPercent?: number;
   isCharging?: boolean;
+  rateHz?: number;
   ports: MeshPort[];
   raw: unknown;
 };
@@ -168,25 +203,35 @@ export type ParsedMeshPacket = {
 export type MeshNode = {
   ip: string;
   name: string;
+  gwId?: string;
+  meshId?: string;
   status: 'Online' | 'Offline';
   lastSeen: number | null;
   schemaVersion: number;
   firmwareVersion: string;
   meshLevel: number;
   validRtc: boolean;
+  rtcIso?: string;
   latencyMs: number | null;
+  reconnectCount?: number;
   runtimeErrors: string[];
-  sensorEntries: Array<SensorReading & { sensorName: string; port: number }>;
+  sensorEntries: Array<
+    SensorReading & { sensorName: string; sensorType?: number; port: number; rateHz?: number }
+  >;
   portCount: number;
   batteryPercent?: number;
   isCharging?: boolean;
   parentRssi?: number;
   uptimeS?: number;
   freeHeapKb?: number;
+  ramUsedPct?: number | null;
+  cpuLoadPct?: number | null;
+  ioMask?: number;
   rail5v?: boolean;
   rail3v3?: boolean;
   ppsEnabled?: boolean;
   ppsActive?: boolean;
+  ppsUpdatedAtMs?: number;
   packetLoss?: number;
   highRate?: {
     rateHz: number;

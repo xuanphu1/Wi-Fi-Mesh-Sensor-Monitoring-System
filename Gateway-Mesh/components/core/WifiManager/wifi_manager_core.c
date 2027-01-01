@@ -48,7 +48,7 @@ static bool wifi_try_sta_once(wifi_manager_ctx_t *ctx, const char *ssid,
   esp_wifi_stop();
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
-  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+  esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_start();
   xSemaphoreGive(ctx->mutex);
 
@@ -136,6 +136,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     ctx->sta_connecting = true;
     esp_wifi_connect();
   } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
+    (void)esp_wifi_set_ps(WIFI_PS_NONE);
     xEventGroupSetBits(ctx->event_group, WIFI_STA_LINKED_BIT);
     xEventGroupClearBits(ctx->event_group, WIFI_FAIL_BIT);
     ctx->sta_connecting = false;

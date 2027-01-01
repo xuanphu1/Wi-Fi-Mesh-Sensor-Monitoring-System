@@ -268,6 +268,9 @@ function SdCardManagerPanel({
         total = Number(listResp.total ?? collected.length);
         hasMore = Boolean(listResp.has_more) && pageFiles.length > 0;
         page += 1;
+        if (hasMore && scope === "node") {
+          await new Promise((r) => setTimeout(r, 50));
+        }
       }
 
       // Sort newest directories first, then SESSION.JSONL / DATA.MSB / RETRY.MSB

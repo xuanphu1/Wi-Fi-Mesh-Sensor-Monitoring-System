@@ -30,11 +30,11 @@
 
 static const char *TAG = "STORAGE_MANAGER";
 
-/* Core storage tuning (post-25/12/2026 unified spec) */
-#define SD_FRAME_MAX_LEN 128U
+/* Core storage tuning (supports both low-rate v4 float32 and high-rate multi-field v4 int16 batches up to 860B) */
+#define SD_FRAME_MAX_LEN 860U
 #define SD_QUEUE_DEPTH 16
 #define SD_WRITE_VBUF_SIZE 1024U
-#define SD_FLUSH_BYTES_THRESH 1024U
+#define SD_FLUSH_BYTES_THRESH 2048U
 #define SD_FLUSH_INTERVAL_MS 2000U
 #define SD_SPACE_CHECK_BYTES (256U * 1024U)
 #define SD_SPACE_CHECK_INTERVAL_MS 15000U
@@ -81,6 +81,7 @@ static volatile bool s_accepting_frames = false;
 static bool s_task_started = false;
 static QueueHandle_t s_sd_queue = NULL;
 static SemaphoreHandle_t s_sd_mutex = NULL;
+static SemaphoreHandle_t s_sd_enq_mutex = NULL;
 static DataManager_t *s_data_mgr = NULL;
 
 static sd_link_online_fn s_link_fn = NULL;
@@ -138,6 +139,9 @@ static uint32_t s_outage_frames = 0;
 static void ensure_mutex(void) {
   if (s_sd_mutex == NULL) {
     s_sd_mutex = xSemaphoreCreateMutex();
+  }
+  if (s_sd_enq_mutex == NULL) {
+    s_sd_enq_mutex = xSemaphoreCreateMutex();
   }
 }
 
@@ -1473,11 +1477,19 @@ bool StorageManager_EnqueueFrame(const uint8_t *frame, size_t len, bool link_onl
     }
   }
 
-  sd_queue_item_t item;
-  item.len = (uint16_t)len;
-  item.status_flag = link_online ? SD_REC_STATUS_LIVE_OK : SD_REC_STATUS_LOST_ROOT;
-  memcpy(item.data, frame, len);
-  if (xQueueSend(s_sd_queue, &item, 0) != pdTRUE) {
+  static sd_queue_item_t s_enq_item;
+  if (s_sd_enq_mutex == NULL ||
+      xSemaphoreTake(s_sd_enq_mutex, pdMS_TO_TICKS(10)) != pdTRUE) {
+    s_ram_overflow_drops++;
+    s_ram_overflow_pending_log = true;
+    return false;
+  }
+  s_enq_item.len = (uint16_t)len;
+  s_enq_item.status_flag = link_online ? SD_REC_STATUS_LIVE_OK : SD_REC_STATUS_LOST_ROOT;
+  memcpy(s_enq_item.data, frame, len);
+  BaseType_t sent = xQueueSend(s_sd_queue, &s_enq_item, 0);
+  xSemaphoreGive(s_sd_enq_mutex);
+  if (sent != pdTRUE) {
     s_ram_overflow_drops++;
     s_ram_overflow_pending_log = true;
     return false;
@@ -1533,9 +1545,9 @@ esp_err_t StorageManager_SafeEject(void) {
 
   if (s_mounted) {
     if (s_sd_queue != NULL) {
-      sd_queue_item_t item;
-      while (xQueueReceive(s_sd_queue, &item, 0) == pdTRUE) {
-        (void)write_item_to_sd_locked(&item);
+      static sd_queue_item_t s_eject_item;
+      while (xQueueReceive(s_sd_queue, &s_eject_item, 0) == pdTRUE) {
+        (void)write_item_to_sd_locked(&s_eject_item);
       }
     }
     close_active_files_locked(true, "safe_eject");
@@ -1727,88 +1739,169 @@ esp_err_t StorageManager_ListFilesJson(char *out_buf, size_t out_sz,
   int total = 0;
   int emitted = 0;
   bool has_more = false;
+  bool done_scan = false;
   size_t pos = 0;
   out_buf[pos++] = '[';
 
-  /* 1. List .msb files inside /sdcard/data/<YYMMDD|BOOTNNNN>/ */
+  /* 1. List .msb files inside /sdcard/data/<YYMMDD|BOOTNNNN>/
+   * Collect subfolder names first & close data_dir before opening each subfolder
+   * so only 1 FatFs DIR (~500 B heap) is open at a time (avoids nested DIR spikes).
+   * Also skip stat() for entries outside [skip, skip + page_size) and early-exit
+   * once we have emitted page_size items and confirmed has_more, preventing
+   * s_sd_mutex / mesh_tcp starvation during 1000 Hz streaming. */
+  char data_subdirs[32][16];
+  int data_subdir_cnt = 0;
   DIR *data_dir = opendir(SD_DATA_ROOT);
   if (data_dir != NULL) {
     struct dirent *de;
-    while ((de = readdir(data_dir)) != NULL) {
+    while ((de = readdir(data_dir)) != NULL && data_subdir_cnt < 32) {
       if (!is_data_sub_folder(de->d_name)) continue;
-      char sub_path[64];
-      snprintf(sub_path, sizeof(sub_path), SD_DATA_ROOT "/%.12s", de->d_name);
-      DIR *sd = opendir(sub_path);
-      if (sd == NULL) continue;
-      struct dirent *fe;
-      while ((fe = readdir(sd)) != NULL) {
-        if (strcmp(fe->d_name, ".") == 0 || strcmp(fe->d_name, "..") == 0) continue;
-        char fpath[144];
-        snprintf(fpath, sizeof(fpath), "%.60s/%.64s", sub_path, fe->d_name);
-        struct stat st;
-        if (stat(fpath, &st) != 0 || S_ISDIR(st.st_mode)) continue;
-        char rel[96];
-        snprintf(rel, sizeof(rel), "data/%.12s/%.64s", de->d_name, fe->d_name);
-        emit_file_entry(out_buf, out_sz, &pos, skip, page_size, &total, &emitted,
-                        &has_more, rel, (unsigned long)st.st_size);
-      }
-      closedir(sd);
+      snprintf(data_subdirs[data_subdir_cnt], sizeof(data_subdirs[0]), "%.15s",
+               de->d_name);
+      data_subdir_cnt++;
     }
     closedir(data_dir);
   }
 
-  /* 2. List .jsonl files inside /sdcard/log/ */
-  DIR *log_dir = opendir(SD_LOG_ROOT);
-  if (log_dir != NULL) {
-    struct dirent *le;
-    while ((le = readdir(log_dir)) != NULL) {
-      if (strcmp(le->d_name, ".") == 0 || strcmp(le->d_name, "..") == 0) continue;
-      char fpath[112];
-      snprintf(fpath, sizeof(fpath), SD_LOG_ROOT "/%.64s", le->d_name);
+  for (int si = 0; si < data_subdir_cnt && !done_scan; si++) {
+    char sub_path[64];
+    snprintf(sub_path, sizeof(sub_path), SD_DATA_ROOT "/%.15s", data_subdirs[si]);
+    DIR *sd = opendir(sub_path);
+    if (sd == NULL) continue;
+    struct dirent *fe;
+    while ((fe = readdir(sd)) != NULL) {
+      if (strcmp(fe->d_name, ".") == 0 || strcmp(fe->d_name, "..") == 0) continue;
+      if (fe->d_type == DT_DIR) continue;
+      if (total < skip) {
+        total++;
+        continue;
+      }
+      if (emitted >= page_size) {
+        has_more = true;
+        total++;
+        done_scan = true;
+        break;
+      }
+      char fpath[144];
+      snprintf(fpath, sizeof(fpath), "%.60s/%.64s", sub_path, fe->d_name);
       struct stat st;
       if (stat(fpath, &st) != 0 || S_ISDIR(st.st_mode)) continue;
-      char rel[80];
-      snprintf(rel, sizeof(rel), "log/%.64s", le->d_name);
+      char rel[96];
+      snprintf(rel, sizeof(rel), "data/%.15s/%.64s", data_subdirs[si], fe->d_name);
       emit_file_entry(out_buf, out_sz, &pos, skip, page_size, &total, &emitted,
                       &has_more, rel, (unsigned long)st.st_size);
+      if (has_more) {
+        done_scan = true;
+        break;
+      }
     }
-    closedir(log_dir);
+    closedir(sd);
+  }
+
+  /* 2. List .jsonl files inside /sdcard/log/ */
+  if (!done_scan) {
+    DIR *log_dir = opendir(SD_LOG_ROOT);
+    if (log_dir != NULL) {
+      struct dirent *le;
+      while ((le = readdir(log_dir)) != NULL) {
+        if (strcmp(le->d_name, ".") == 0 || strcmp(le->d_name, "..") == 0) continue;
+        if (le->d_type == DT_DIR) continue;
+        if (total < skip) {
+          total++;
+          continue;
+        }
+        if (emitted >= page_size) {
+          has_more = true;
+          total++;
+          done_scan = true;
+          break;
+        }
+        char fpath[112];
+        snprintf(fpath, sizeof(fpath), SD_LOG_ROOT "/%.64s", le->d_name);
+        struct stat st;
+        if (stat(fpath, &st) != 0 || S_ISDIR(st.st_mode)) continue;
+        char rel[80];
+        snprintf(rel, sizeof(rel), "log/%.64s", le->d_name);
+        emit_file_entry(out_buf, out_sz, &pos, skip, page_size, &total, &emitted,
+                        &has_more, rel, (unsigned long)st.st_size);
+        if (has_more) {
+          done_scan = true;
+          break;
+        }
+      }
+      closedir(log_dir);
+    }
   }
 
   /* 3. Backward-compatible listing of legacy /sdcard/<YYYY-MM-DD>/<HH>/ files */
-  DIR *root = opendir(MOUNT_POINT);
-  if (root != NULL) {
-    struct dirent *de;
-    while ((de = readdir(root)) != NULL) {
-      if (!is_legacy_root_folder(de->d_name)) continue;
+  if (!done_scan) {
+    char legacy_days[16][16];
+    int legacy_day_cnt = 0;
+    DIR *root = opendir(MOUNT_POINT);
+    if (root != NULL) {
+      struct dirent *de;
+      while ((de = readdir(root)) != NULL && legacy_day_cnt < 16) {
+        if (!is_legacy_root_folder(de->d_name)) continue;
+        snprintf(legacy_days[legacy_day_cnt], sizeof(legacy_days[0]), "%.15s",
+                 de->d_name);
+        legacy_day_cnt++;
+      }
+      closedir(root);
+    }
+
+    for (int di = 0; di < legacy_day_cnt && !done_scan; di++) {
       char dpath[64];
-      snprintf(dpath, sizeof(dpath), MOUNT_POINT "/%.12s", de->d_name);
+      snprintf(dpath, sizeof(dpath), MOUNT_POINT "/%.15s", legacy_days[di]);
+      char hours[24][4];
+      int hour_cnt = 0;
       DIR *dd = opendir(dpath);
-      if (dd == NULL) continue;
-      struct dirent *he;
-      while ((he = readdir(dd)) != NULL) {
-        if (!is_digits_n(he->d_name, 2)) continue;
+      if (dd != NULL) {
+        struct dirent *he;
+        while ((he = readdir(dd)) != NULL && hour_cnt < 24) {
+          if (!is_digits_n(he->d_name, 2)) continue;
+          snprintf(hours[hour_cnt], sizeof(hours[0]), "%.2s", he->d_name);
+          hour_cnt++;
+        }
+        closedir(dd);
+      }
+
+      for (int hi = 0; hi < hour_cnt && !done_scan; hi++) {
         char hpath[80];
-        snprintf(hpath, sizeof(hpath), MOUNT_POINT "/%.12s/%.2s", de->d_name, he->d_name);
+        snprintf(hpath, sizeof(hpath), MOUNT_POINT "/%.15s/%.2s",
+                 legacy_days[di], hours[hi]);
         DIR *hd = opendir(hpath);
         if (hd == NULL) continue;
         struct dirent *fe;
         while ((fe = readdir(hd)) != NULL) {
           if (strcmp(fe->d_name, ".") == 0 || strcmp(fe->d_name, "..") == 0) continue;
+          if (fe->d_type == DT_DIR) continue;
+          if (total < skip) {
+            total++;
+            continue;
+          }
+          if (emitted >= page_size) {
+            has_more = true;
+            total++;
+            done_scan = true;
+            break;
+          }
           char fpath[144];
           snprintf(fpath, sizeof(fpath), "%.78s/%.48s", hpath, fe->d_name);
           struct stat st;
           if (stat(fpath, &st) != 0 || S_ISDIR(st.st_mode)) continue;
           char rel[80];
-          snprintf(rel, sizeof(rel), "%.12s/%.2s/%.48s", de->d_name, he->d_name, fe->d_name);
+          snprintf(rel, sizeof(rel), "%.15s/%.2s/%.48s", legacy_days[di],
+                   hours[hi], fe->d_name);
           emit_file_entry(out_buf, out_sz, &pos, skip, page_size, &total, &emitted,
                           &has_more, rel, (unsigned long)st.st_size);
+          if (has_more) {
+            done_scan = true;
+            break;
+          }
         }
         closedir(hd);
       }
-      closedir(dd);
     }
-    closedir(root);
   }
 
   out_buf[pos++] = ']';

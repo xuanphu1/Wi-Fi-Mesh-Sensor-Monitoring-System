@@ -52,6 +52,26 @@ function formatPacketLoss(packetLoss) {
   return `${packetLoss.toFixed(1)}%`;
 }
 
+function formatUptime(uptimeS) {
+  if (typeof uptimeS !== "number" || !Number.isFinite(uptimeS) || uptimeS < 0) return "—";
+  const total = Math.floor(uptimeS);
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function perfColor(pct) {
+  if (pct == null || !Number.isFinite(pct)) return TOKENS.textMuted;
+  if (pct >= 88) return TOKENS.error;
+  if (pct >= 75) return TOKENS.warning;
+  return TOKENS.success;
+}
+
 function safeDecode(value) {
   if (typeof value !== "string") return "";
   try {
@@ -126,20 +146,43 @@ function NodeDetail() {
     return 1;
   }, [remoteNodeFreq]);
 
-  // Query live node telemetry send rate when opening Node Detail
+  // Query live node telemetry send rate when opening Node Detail or when Node reconnects online
+  const isNodeOnline = Boolean(node?.online);
   useEffect(() => {
     if (!nodeKey || !wsConnected) return;
     sendMessage({
       type: "set_mode",
       target: nodeKey,
+      gw_id: node?.gw_id || undefined,
       action: "get",
       timestamp: Math.floor(Date.now() / 1000),
     });
-  }, [nodeKey, wsConnected]);
+  }, [nodeKey, wsConnected, isNodeOnline]);
 
   useEffect(() => {
-    if (remoteNodeFreq && Number.isFinite(Number(remoteNodeFreq.freq_hz))) {
+    if (!remoteNodeFreq) return;
+    if (Number.isFinite(Number(remoteNodeFreq.freq_hz))) {
       setNodeFreqDraft(String(Number(remoteNodeFreq.freq_hz)));
+    }
+    if (Array.isArray(remoteNodeFreq.port_freqs) && remoteNodeFreq.port_freqs.length >= 3) {
+      setPortSendDrafts((prev) => {
+        const next = { ...prev };
+        for (let p = 1; p <= 3; p += 1) {
+          const v = Number(remoteNodeFreq.port_freqs[p - 1]);
+          if (Number.isFinite(v)) next[p] = String(v);
+        }
+        return next;
+      });
+    }
+    if (Array.isArray(remoteNodeFreq.port_read_freqs) && remoteNodeFreq.port_read_freqs.length >= 3) {
+      setPortReadDrafts((prev) => {
+        const next = { ...prev };
+        for (let p = 1; p <= 3; p += 1) {
+          const v = Number(remoteNodeFreq.port_read_freqs[p - 1]);
+          if (Number.isFinite(v)) next[p] = String(v);
+        }
+        return next;
+      });
     }
   }, [remoteNodeFreq]);
 
@@ -689,6 +732,44 @@ function NodeDetail() {
       { label: tr("Reconnects", "Số lần kết nối lại"), value: `${node.reconnectCount || 0}`, mono: true },
       { label: tr("Sensor Ports", "Số cổng cảm biến"), value: String(node.portCount ?? 0), mono: true },
       {
+        label: tr("CPU Load", "Tải CPU"),
+        meter:
+          node.cpuLoadPct != null && Number.isFinite(Number(node.cpuLoadPct))
+            ? {
+                pct: Math.max(0, Math.min(100, Number(node.cpuLoadPct))),
+                text: `${Math.round(Number(node.cpuLoadPct))}%`,
+              }
+            : null,
+        value: "—",
+        mono: true,
+      },
+      {
+        label: tr("RAM Usage", "Bộ nhớ RAM"),
+        meter:
+          node.ramUsedPct != null && Number.isFinite(Number(node.ramUsedPct))
+            ? {
+                pct: Math.max(0, Math.min(100, Number(node.ramUsedPct))),
+                text:
+                  node.freeHeapKb != null && Number.isFinite(Number(node.freeHeapKb))
+                    ? `${Math.round(Number(node.ramUsedPct))}% (${Math.round(Number(node.freeHeapKb))} KB ${tr("free", "trống")})`
+                    : `${Math.round(Number(node.ramUsedPct))}%`,
+              }
+            : null,
+        value:
+          node.freeHeapKb != null && Number.isFinite(Number(node.freeHeapKb))
+            ? `${Math.round(Number(node.freeHeapKb))} KB ${tr("free", "trống")}`
+            : "—",
+        mono: true,
+      },
+      {
+        label: tr("Uptime / RSSI", "Uptime / Tín hiệu"),
+        value:
+          node.uptimeS != null || (node.parentRssi != null && node.parentRssi !== 0)
+            ? `${formatUptime(node.uptimeS)}${node.parentRssi != null && node.parentRssi !== 0 ? ` · ${node.parentRssi} dBm` : ""}`
+            : "—",
+        mono: true,
+      },
+      {
         label: tr("SD Storage", "Bộ nhớ thẻ SD"),
         value: sdText,
         mono: true,
@@ -769,6 +850,35 @@ function NodeDetail() {
                       {row.badge ? (
                         <Box component="span" sx={statusBadgeSx(row.badge.tone)}>
                           {row.badge.text}
+                        </Box>
+                      ) : row.meter ? (
+                        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 0.45, minWidth: 132 }}>
+                          <Typography
+                            sx={{
+                              fontSize: "0.8125rem",
+                              fontWeight: 600,
+                              color: perfColor(row.meter.pct),
+                              textAlign: "right",
+                              ...monoSx,
+                              ...tabularSx,
+                            }}
+                          >
+                            {row.meter.text}
+                          </Typography>
+                          <LinearProgress
+                            variant="determinate"
+                            value={row.meter.pct}
+                            sx={{
+                              width: "100%",
+                              height: 5,
+                              borderRadius: "999px",
+                              backgroundColor: TOKENS.bgHover,
+                              "& .MuiLinearProgress-bar": {
+                                borderRadius: "999px",
+                                backgroundColor: perfColor(row.meter.pct),
+                              },
+                            }}
+                          />
                         </Box>
                       ) : (
                         <Typography

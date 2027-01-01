@@ -199,6 +199,12 @@ void WebSocket_Handler(void *pvParameter) {
   wifi_manager_register_local_ws_callbacks(ws_local_ap_state_cb,
                                            ws_local_ap_rx_cb);
 
+  ESP_LOGI(TAG_WEBSOCKET, "Boot WebSocket destination: %s -> %s",
+           s_ws_selected_target == WEBSOCKET_TARGET_SERVER
+               ? "Internet server"
+               : (s_ws_selected_target == WEBSOCKET_TARGET_LOCAL ? "Local (mDNS)" : "Custom"),
+           get_ws_url());
+
   TickType_t last_wifi_tick = xTaskGetTickCount();
   TickType_t last_gateway_tick = xTaskGetTickCount();
   int64_t last_time_sync_us = 0;
@@ -227,42 +233,80 @@ void WebSocket_Handler(void *pvParameter) {
       }
     }
 
-    /* Static buffers (singleton task) to avoid 908B+ stack pressure and coalesce backlogged MSBIN frames */
+    /* Static buffers (singleton task) to avoid 908B+ stack pressure and coalesce MSBIN frames */
     static uart_node_rx_item_t s_uart_rx;
     static uart_node_rx_item_t s_peek_rx;
+    /* Keep each coalesced WS binary write <= 3500B (fits 4x838B = 3352B cleanly in 1 TLS 4KB record) */
     enum { WS_BIN_BUNDLE_MAX = 3500 };
     static uint8_t s_bin_bundle[WS_BIN_BUNDLE_MAX];
 
     if (!fota_is_running() && ctx && ctx->uart && ctx->uart->uplink_queue) {
-      TickType_t qwait = pdMS_TO_TICKS(100);
+      TickType_t qwait = pdMS_TO_TICKS(50);
       if (xQueueReceive(ctx->uart->uplink_queue, &s_uart_rx, qwait) == pdTRUE) {
         int bundles_sent = 0;
         do {
-          if (ws_client_can_send()) {
-            if (s_uart_rx.is_binary && s_uart_rx.len <= WS_BIN_BUNDLE_MAX) {
-              /* Coalesce up to 4 already-queued MSBIN frames into 1 WS write (0ms extra latency when idle) */
-              size_t bundle_len = s_uart_rx.len;
-              memcpy(s_bin_bundle, s_uart_rx.data, bundle_len);
-              while (xQueuePeek(ctx->uart->uplink_queue, &s_peek_rx, 0) == pdTRUE) {
-                if (!s_peek_rx.is_binary ||
-                    (bundle_len + s_peek_rx.len) > WS_BIN_BUNDLE_MAX) {
-                  break;
+          if (!ws_client_can_send()) {
+            break;
+          }
+          int send_rc = 0;
+          if (s_uart_rx.is_binary && s_uart_rx.len <= WS_BIN_BUNDLE_MAX) {
+            /* For high-rate bulk frames (>128B), micro-batch up to 180ms or 4 frames (~3.35KB)
+             * into 1 single TLS WebSocket record (cuts Internet TLS writes ~3.5x!).
+             * Priority small frames (<=128B: MSBIN v5/v3/low-rate) flush immediately with 0ms wait. */
+            size_t bundle_len = s_uart_rx.len;
+            memcpy(s_bin_bundle, s_uart_rx.data, bundle_len);
+            const bool is_bulk = (s_uart_rx.len > 128U);
+            const TickType_t deadline =
+                (is_bulk && ws_cloud_is_connected())
+                    ? (xTaskGetTickCount() + pdMS_TO_TICKS(180))
+                    : 0;
+            for (;;) {
+              TickType_t wait_ticks = 0;
+              if (deadline != 0 && (bundle_len + 850U) <= WS_BIN_BUNDLE_MAX) {
+                TickType_t now_t = xTaskGetTickCount();
+                if ((int32_t)(deadline - now_t) > 0) {
+                  wait_ticks = deadline - now_t;
+                  if (wait_ticks > pdMS_TO_TICKS(40)) {
+                    wait_ticks = pdMS_TO_TICKS(40);
+                  }
                 }
-                if (xQueueReceive(ctx->uart->uplink_queue, &s_peek_rx, 0) != pdTRUE) {
-                  break;
-                }
-                memcpy(s_bin_bundle + bundle_len, s_peek_rx.data, s_peek_rx.len);
-                bundle_len += s_peek_rx.len;
               }
-              (void)ws_send_bin_locked(s_bin_bundle, bundle_len,
-                                       pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
-            } else {
-              ws_send_uart_rx_item(&s_uart_rx);
+              if (xQueuePeek(ctx->uart->uplink_queue, &s_peek_rx, wait_ticks) != pdTRUE) {
+                if (deadline != 0 &&
+                    (bundle_len + 850U) <= WS_BIN_BUNDLE_MAX &&
+                    (int32_t)(deadline - xTaskGetTickCount()) > 0 &&
+                    ws_client_can_send()) {
+                  continue;
+                }
+                break;
+              }
+              if (!s_peek_rx.is_binary ||
+                  (bundle_len + s_peek_rx.len) > WS_BIN_BUNDLE_MAX) {
+                break;
+              }
+              if (xQueueReceive(ctx->uart->uplink_queue, &s_peek_rx, 0) != pdTRUE) {
+                break;
+              }
+              memcpy(s_bin_bundle + bundle_len, s_peek_rx.data, s_peek_rx.len);
+              bundle_len += s_peek_rx.len;
+              if ((bundle_len + 850U) > WS_BIN_BUNDLE_MAX) {
+                break;
+              }
             }
+            send_rc = ws_send_bin_locked(s_bin_bundle, bundle_len,
+                                         pdMS_TO_TICKS(WS_SEND_TIMEOUT_MS));
+          } else {
+            ws_send_uart_rx_item(&s_uart_rx);
+          }
+          if (send_rc < 0) {
+            /* Stop hammering a stalled/disconnected socket; let reconnect & status tasks run */
+            break;
           }
           bundles_sent++;
           if (bundles_sent >= 4) {
-            break; /* Yield to periodic status/reconnect checks */
+            /* Yield briefly so esp_websocket_client_task acquires lock to service RX/PING/PONG */
+            vTaskDelay(1);
+            break;
           }
         } while (xQueueReceive(ctx->uart->uplink_queue, &s_uart_rx, 0) == pdTRUE);
       }

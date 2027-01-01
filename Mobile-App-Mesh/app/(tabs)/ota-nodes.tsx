@@ -7,16 +7,19 @@ import AppHeader from '../../src/components/AppHeader';
 import { COLORS, MONO_TEXT, SIZES } from '../../src/constants/theme';
 import { listFirmware } from '../../src/services/modules/firmware';
 import { useTr } from '../../src/store/useLanguageStore';
-import { useMeshStore } from '../../src/store/useMeshStore';
+import { nodeMatchesSelectedGateway, useMeshStore } from '../../src/store/useMeshStore';
 import { useToastStore } from '../../src/store/useToastStore';
 
 export default function OtaNodesScreen() {
   const { tr } = useTr();
   const nodesByIp = useMeshStore((s) => s.nodes);
+  const selectedGatewayId = useMeshStore((s) => s.selectedGatewayId);
   const hasHttpBackend = useMeshStore((s) => s.hasHttpBackend);
   const apiBaseUrl = useMeshStore((s) => s.apiBaseUrl);
   const sendWsMessage = useMeshStore((s) => s.sendWsMessage);
-  const nodes = Object.values(nodesByIp);
+  const nodes = Object.values(nodesByIp).filter((n) =>
+    nodeMatchesSelectedGateway(n, selectedGatewayId)
+  );
 
   const firmwareQuery = useQuery({
     queryKey: ['firmware', apiBaseUrl],
@@ -39,6 +42,9 @@ export default function OtaNodesScreen() {
               type: 'ota_update',
               target: 'node',
               version,
+              ...(selectedGatewayId && selectedGatewayId !== 'all'
+                ? { gw_id: selectedGatewayId }
+                : {}),
             });
             useToastStore
               .getState()

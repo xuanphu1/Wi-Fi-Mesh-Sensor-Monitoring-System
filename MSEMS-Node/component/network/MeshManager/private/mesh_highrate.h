@@ -131,6 +131,9 @@ esp_err_t mesh_highrate_configure(uint16_t freq_hz, bool stress_test,
 esp_err_t mesh_highrate_configure_wave(uint16_t freq_hz,
                                        mesh_stress_wave_t wave,
                                        mesh_highrate_encoding_t encoding);
+esp_err_t mesh_highrate_apply_saved_or_default(mesh_highrate_encoding_t encoding,
+                                               bool init_stress);
+bool mesh_highrate_has_saved_nvs_config(void);
 esp_err_t mesh_highrate_set_port_freq_hz(uint8_t port, uint16_t freq_hz);
 esp_err_t mesh_highrate_set_all_port_freqs(const uint16_t freqs[3]);
 uint16_t mesh_highrate_get_port_freq_hz(uint8_t port);
@@ -145,6 +148,9 @@ mesh_highrate_encoding_t mesh_highrate_get_encoding(void);
 void mesh_highrate_set_sample_source(mesh_highrate_sample_fn fn, void *context);
 void mesh_highrate_set_mode_change_cb(mesh_mode_change_cb_t cb, void *context);
 void mesh_highrate_update_cached_sensor(uint8_t port, float value, bool valid);
+void mesh_highrate_update_cached_sensor_multi(uint8_t port, uint8_t sensor_type,
+                                              uint8_t field_count,
+                                              const float *values, bool valid);
 void mesh_highrate_update_cached_sensor_type(uint8_t port, uint8_t sensor_type);
 void mesh_highrate_set_sensor_port(uint8_t port);
 uint8_t mesh_highrate_get_sensor_port(void);

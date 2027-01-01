@@ -18,6 +18,7 @@
 #include "WifiManager.h"
 
 #include <ctype.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -229,13 +230,35 @@ static bool uart_rx_is_no_node_only_life(const uint8_t *data, size_t len) {
   return skip;
 }
 
-/** Đẩy 1 frame hoàn chỉnh (text '\n' hoặc MSBIN v1 binary) vào queue WS. */
+/** Đẩy 1 frame hoàn chỉnh (text '\n' hoặc MSBIN binary) vào queue WS.
+ * Dành riêng 6 slot cuối cho gói ưu tiên (JSON điều khiển/SD/freq + MSBIN v5 34B CPU/RAM + MSBIN v3 48B)
+ * để không bao giờ mất trạng thái hoặc lệnh điều khiển khi mạng Internet nghẽn tạm thời. */
 static void uart_node_enqueue_frame(const uint8_t *data, size_t len,
                                     bool is_binary) {
   if (!s_uplink_queue || !data || len == 0 || len > UART_NODE_RX_DATA_MAX) {
     return;
   }
   if (s_ws_state == NULL || !s_ws_state->connected) {
+    return;
+  }
+
+  static uint32_t s_drop_total = 0;
+  static uint32_t s_drop_window = 0;
+  static int64_t s_last_drop_log_us = 0;
+
+  const bool is_highrate_bulk = (is_binary && len > 128U);
+  if (is_highrate_bulk && uxQueueSpacesAvailable(s_uplink_queue) <= 6U) {
+    s_drop_total++;
+    s_drop_window++;
+    int64_t now_us = esp_timer_get_time();
+    if (s_last_drop_log_us == 0 || (now_us - s_last_drop_log_us) >= 2000000LL) {
+      ESP_LOGW(TAG,
+               "uart uplink congested (preserving 6 priority slots): dropped %" PRIu32
+               " bulk frame(s) in 2s (total=%" PRIu32 ")",
+               s_drop_window, s_drop_total);
+      s_drop_window = 0;
+      s_last_drop_log_us = now_us;
+    }
     return;
   }
 
@@ -246,8 +269,18 @@ static void uart_node_enqueue_frame(const uint8_t *data, size_t len,
   memcpy(s_item.data, data, len);
 
   if (xQueueSend(s_uplink_queue, &s_item, 0) != pdTRUE) {
-    ESP_LOGW(TAG, "uart uplink queue full, drop %u bytes (%s)", (unsigned)len,
-             is_binary ? "bin" : "txt");
+    s_drop_total++;
+    s_drop_window++;
+    int64_t now_us = esp_timer_get_time();
+    if (s_last_drop_log_us == 0 || (now_us - s_last_drop_log_us) >= 2000000LL) {
+      ESP_LOGW(TAG,
+               "uart uplink queue full: dropped %" PRIu32
+               " frame(s) in 2s (last=%uB %s, total=%" PRIu32 ")",
+               s_drop_window, (unsigned)len, is_binary ? "bin" : "txt",
+               s_drop_total);
+      s_drop_window = 0;
+      s_last_drop_log_us = now_us;
+    }
   }
 }
 

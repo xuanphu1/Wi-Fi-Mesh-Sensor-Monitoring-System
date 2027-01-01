@@ -25,4 +25,14 @@ void SystemPerformance_GetCPUHistory(uint8_t *buffer);
  */
 void SystemPerformance_GetRAMHistory(uint8_t *buffer);
 
+/**
+ * @brief Get the most recent CPU load percentage (0-100%, lock-free).
+ */
+uint8_t SystemPerformance_GetLatestCpuPercent(void);
+
+/**
+ * @brief Get the most recent RAM usage percentage (0-100%, lock-free).
+ */
+uint8_t SystemPerformance_GetLatestRamPercent(void);
+
 #endif /* SYSTEM_PERFORMANCE_H */
