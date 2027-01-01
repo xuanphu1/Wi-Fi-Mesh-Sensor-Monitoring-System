@@ -1,19 +1,21 @@
 \babel@toc {vietnamese}{}\relax 
-\contentsline {table}{\numberline {2.1}{\ignorespaces Tần suất lấy mẫu và số trường dữ liệu của các cảm biến hỗ trợ}}{10}{table.caption.8}%
-\contentsline {table}{\numberline {2.2}{\ignorespaces Thông số truyền dữ liệu trong mạng Wi-Fi Mesh (ESP-Mesh-Lite)}}{11}{table.caption.9}%
-\contentsline {table}{\numberline {2.3}{\ignorespaces Giới hạn tốc độ khuyến nghị để đảm bảo không mất mát dữ liệu}}{12}{table.caption.10}%
-\contentsline {table}{\numberline {3.1}{\ignorespaces Thông số kỹ thuật ESP32}}{17}{table.caption.13}%
-\contentsline {table}{\numberline {3.2}{\ignorespaces Thông số kỹ thuật DS3231}}{18}{table.caption.16}%
-\contentsline {table}{\numberline {3.3}{\ignorespaces Thông số kỹ thuật thẻ nhớ SD}}{19}{table.caption.19}%
-\contentsline {table}{\numberline {3.4}{\ignorespaces Thông số kỹ thuật IP5306}}{20}{table.caption.22}%
-\contentsline {table}{\numberline {3.5}{\ignorespaces Thông số kỹ thuật Pin Lithium Polymer}}{22}{table.caption.25}%
-\contentsline {table}{\numberline {3.6}{\ignorespaces Thông số kỹ thuật SSD1306}}{23}{table.caption.28}%
-\contentsline {table}{\numberline {3.7}{\ignorespaces Thông số kỹ thuật AMS1117-3.3}}{24}{table.caption.31}%
-\contentsline {table}{\numberline {3.8}{\ignorespaces Thông số kỹ thuật TFT ILI9341}}{25}{table.caption.34}%
-\contentsline {table}{\numberline {3.9}{\ignorespaces Thông số kỹ thuật PCF8574}}{26}{table.caption.37}%
-\contentsline {table}{\numberline {3.10}{\ignorespaces Thông số kỹ thuật MOSFET AO3400 và AO3401}}{27}{table.caption.40}%
-\contentsline {table}{\numberline {3.11}{\ignorespaces Thông số kỹ thuật CH340C}}{28}{table.caption.43}%
-\contentsline {table}{\numberline {3.12}{\ignorespaces Thông số kỹ thuật MOSFET BSS138}}{29}{table.caption.46}%
-\contentsline {table}{\numberline {3.13}{\ignorespaces Bảng tính toán công suất nguồn Node MSMS ở kịch bản Peak}}{30}{table.caption.48}%
-\contentsline {table}{\numberline {3.14}{\ignorespaces Bảng tính toán công suất nguồn định mức mạch Gateway}}{38}{table.caption.55}%
-\contentsline {table}{\numberline {4.1}{\ignorespaces Tóm tắt kết quả kiểm thử hệ thống tổng thể}}{67}{table.caption.77}%
+\contentsline {table}{\numberline {2.1}{\ignorespaces Tần suất lấy mẫu và số trường dữ liệu của các cảm biến hỗ trợ\relax }}{12}{table.caption.8}%
+\contentsline {table}{\numberline {2.2}{\ignorespaces Thông số truyền dữ liệu trong mạng Wi-Fi Mesh (ESP-Mesh-Lite)\relax }}{13}{table.caption.9}%
+\contentsline {table}{\numberline {2.3}{\ignorespaces Giới hạn tốc độ khuyến nghị để đảm bảo không mất mát dữ liệu\relax }}{14}{table.caption.10}%
+\contentsline {table}{\numberline {3.1}{\ignorespaces Thông số kỹ thuật ESP32\relax }}{19}{table.caption.13}%
+\contentsline {table}{\numberline {3.2}{\ignorespaces Thông số kỹ thuật DS3231\relax }}{20}{table.caption.16}%
+\contentsline {table}{\numberline {3.3}{\ignorespaces Thông số kỹ thuật thẻ nhớ SD\relax }}{21}{table.caption.19}%
+\contentsline {table}{\numberline {3.4}{\ignorespaces Thông số kỹ thuật IP5306\relax }}{22}{table.caption.22}%
+\contentsline {table}{\numberline {3.5}{\ignorespaces Thông số kỹ thuật Pin Lithium Polymer\relax }}{24}{table.caption.25}%
+\contentsline {table}{\numberline {3.6}{\ignorespaces Thông số kỹ thuật SSD1306\relax }}{25}{table.caption.28}%
+\contentsline {table}{\numberline {3.7}{\ignorespaces Thông số kỹ thuật AMS1117-3.3\relax }}{26}{table.caption.31}%
+\contentsline {table}{\numberline {3.8}{\ignorespaces Thông số kỹ thuật TFT ILI9341\relax }}{27}{table.caption.34}%
+\contentsline {table}{\numberline {3.9}{\ignorespaces Thông số kỹ thuật PCF8574\relax }}{28}{table.caption.37}%
+\contentsline {table}{\numberline {3.10}{\ignorespaces Thông số kỹ thuật MOSFET AO3400 và AO3401\relax }}{29}{table.caption.40}%
+\contentsline {table}{\numberline {3.11}{\ignorespaces Thông số kỹ thuật CH340C\relax }}{30}{table.caption.43}%
+\contentsline {table}{\numberline {3.12}{\ignorespaces Thông số kỹ thuật MOSFET BSS138\relax }}{31}{table.caption.46}%
+\contentsline {table}{\numberline {3.13}{\ignorespaces Bảng tính toán công suất nguồn Node MSEMS ở kịch bản Peak\relax }}{32}{table.caption.48}%
+\contentsline {table}{\numberline {3.14}{\ignorespaces Bảng tính toán công suất nguồn định mức mạch Gateway\relax }}{40}{table.caption.55}%
+\contentsline {table}{\numberline {3.15}{\ignorespaces Cấu trúc Header của khung dữ liệu cảm biến MSBIN v4 (32~byte, Little-Endian)\relax }}{54}{table.caption.67}%
+\contentsline {table}{\numberline {3.16}{\ignorespaces Quy luật gom mẫu thích ứng (Adaptive Batching) của MSBIN v4\relax }}{55}{table.caption.68}%
+\contentsline {table}{\numberline {4.1}{\ignorespaces Tóm tắt kết quả kiểm thử hệ thống tổng thể\relax }}{71}{table.caption.79}%

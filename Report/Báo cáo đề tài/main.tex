@@ -5,10 +5,10 @@
 \usepackage{mathptmx} % Time New Roman
 \usepackage{graphicx} % Thư viện chèn ảnh
 \usepackage{float} % Set vị trí chèn ảnh
+\usepackage[table]{xcolor}
 \usepackage{tikz} % Thư viện tạo khung bìa
 \usepackage{enumitem}
 \usepackage{array}
-\usepackage[table]{xcolor}
 \usepackage{tabularx}
 \usepackage{colortbl}
 \usepackage[utf8]{inputenc}
@@ -73,10 +73,12 @@
 \newtheorem{lemma}[theorem]{Bổ đề}
 
 \usepackage{lipsum} % Thư viện tạo chữ linh tinh.
-\renewcommand{\contentsname}{MỤC LỤC}
-\renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
-\renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
-\renewcommand{\refname}{TÀI LIỆU THAM KHẢO}
+\addto\captionsvietnamese{%
+  \renewcommand{\contentsname}{MỤC LỤC}%
+  \renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}%
+  \renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}%
+  \renewcommand{\refname}{TÀI LIỆU THAM KHẢO}%
+}
 
 \usepackage[unicode]{hyperref}
 \usepackage{forloop}
@@ -87,42 +89,42 @@
 
 
 \input{Bia} % Bìa đồ án.
-\input{LoiNoiDau} % Lời nói đầu.
+\input{LoiCamDoan} % Lời cam đoan.
+\input{LoiNoiDau} % Lời cảm ơn.
 
 
  % Tạo mục lục tự động
+\pagestyle{empty}
 \addtocontents{toc}{\protect\thispagestyle{empty}}
-\tableofcontents 
-\thispagestyle{empty}
+\tableofcontents
 \cleardoublepage
+\pagestyle{plain}
 
 \pagenumbering{arabic} % Đánh theo số
 \input{Abbreviations} % Danh mục ký hiệu và chữ viết tắt
 
 %Tạo danh mục hình vẽ.
+\phantomsection\addcontentsline{toc}{section}{\numberline {} DANH MỤC HÌNH VẼ}
 {\let\oldnumberline\numberline
 \renewcommand{\numberline}{Hình~\oldnumberline}
-\listoffigures} 
-\phantomsection\addcontentsline{toc}{section}{\numberline {} DANH MỤC HÌNH ẢNH}
+\listoffigures}
 \newpage
 
  %Tạo danh mục bảng biểu.
+\phantomsection\addcontentsline{toc}{section}{\numberline {} DANH MỤC BẢNG BIỂU}
 {\let\oldnumberline\numberline
 \renewcommand{\numberline}{Bảng~\oldnumberline}
 \listoftables}
-\phantomsection\addcontentsline{toc}{section}{\numberline {} DANH MỤC BẢNG BIỂU}
 \newpage
 
  %Thêm phần tóm tắt đồ án.
-\phantomsection\addcontentsline{toc}{section}{\numberline {} TÓM TẮT DỰ ÁN}
-\newpage
-
+\phantomsection\addcontentsline{toc}{section}{\numberline {} TÓM TẮT ĐỒ ÁN}
 \input{Abstract} % Tóm tắt đồ án 
 \section*{CHƯƠNG 1.  CHƯƠNG MỞ ĐẦU}
 \addcontentsline{toc}{section}{\numberline{}CHƯƠNG 1.  CHƯƠNG MỞ ĐẦU}
 \setcounter{section}{1}
 \subsection{Giới thiệu vấn đề và giải pháp}
-Trong bối cảnh Internet of Things (IoT) phát triển mạnh mẽ, nhu cầu thu thập và giám sát dữ liệu từ đa dạng các loại cảm biến đang tăng mạnh trong nhiều lĩnh vực. Theo \textit{RST Journal (2024)}, hiện có khoảng 55\% dân số thế giới sống ở đô thị và con số này dự kiến sẽ tăng lên 68\% trong các thập kỷ tới, dẫn đến sự bùng nổ về nhu cầu sử dụng cảm biến cho các đô thị thông minh. Các nhóm cảm biến chính được quan tâm đặc biệt bao gồm: cảm biến nhiệt độ, cảm biến bụi, cảm biến mực nước và cảm biến hồng ngoại. Đồng thời, thị trường cảm biến chất lượng không khí được dự báo sẽ tăng từ 6,31 tỷ USD vào năm 2025 lên 7,04 tỷ USD vào năm 2026, với tốc độ tăng trưởng kép hàng năm (CAGR) đạt 11,5\%.
+Trong bối cảnh Internet of Things (IoT) và mạng cảm biến không dây (WSN) phát triển mạnh mẽ~\cite{Akyildiz_WSN2002, Gubbi_IoT2013, Zanella_SmartCities2014}, nhu cầu thu thập và giám sát dữ liệu từ đa dạng các loại cảm biến đang tăng mạnh trong nhiều lĩnh vực. Theo \textit{RST Journal (2024)}, hiện có khoảng 55\% dân số thế giới sống ở đô thị và con số này dự kiến sẽ tăng lên 68\% trong các thập kỷ tới, dẫn đến sự bùng nổ về nhu cầu sử dụng cảm biến cho các đô thị thông minh. Các nhóm cảm biến chính được quan tâm đặc biệt bao gồm: cảm biến nhiệt độ, cảm biến bụi, cảm biến mực nước và cảm biến hồng ngoại. Đồng thời, thị trường cảm biến chất lượng không khí được dự báo sẽ tăng từ 6,31 tỷ USD vào năm 2025 lên 7,04 tỷ USD vào năm 2026, với tốc độ tăng trưởng kép hàng năm (CAGR) đạt 11,5\%.
 
 Sự phát triển nhanh chóng này kéo theo nhiều thách thức lớn trong việc triển khai các hệ thống cảm biến:
 \begin{itemize}
@@ -141,12 +143,12 @@ Trên thị trường hiện nay đã xuất hiện nhiều thiết bị cảm b
     \caption{Ví dụ các module cảm biến đơn chức năng trên thị trường.}
 \end{figure}
 
-Để giải quyết các vấn đề trên, đề tài tập trung phát triển một \textbf{hệ thống nhúng chuẩn hóa kết nối và quản lý đa cảm biến} dựa trên vi điều khiển ESP32, ứng dụng mô hình truyền thông không dây \textbf{Wi-Fi Mesh}. Thay vì thiết kế một hệ thống cứng nhắc phục vụ một bài toán duy nhất, dự án cung cấp một bộ giải pháp toàn diện bao gồm cả thiết bị đầu cuối (Node) và bộ thu thập trung tâm (Gateway). Cụ thể, hệ thống cho phép:
+Để giải quyết các vấn đề trên, đề tài tập trung \textbf{thiết kế và xây dựng hệ thống nhúng chuẩn hóa kết nối và quản lý đa cảm biến trên nền tảng Wi-Fi Mesh} dựa trên vi điều khiển ESP32. Thay vì thiết kế một hệ thống cứng nhắc phục vụ một bài toán duy nhất, dự án cung cấp một bộ giải pháp toàn diện bao gồm cả thiết bị đầu cuối (Node) và bộ thu thập trung tâm (Gateway). Cụ thể, hệ thống cho phép:
 \begin{itemize}
-    \item Tại các Node cảm biến (MSMS): Người dùng được phép tùy chọn và tự động ánh xạ loại cảm biến muốn sử dụng thông qua hệ thống menu trên màn hình OLED.
-    \item Về kết nối mạng: Tích hợp nhiều Node cảm biến thành một mạng \textbf{Wi-Fi Mesh (ESP-Mesh-Lite)} không cần Router định tuyến trung tâm, giúp tự động kết nối và thu thập dữ liệu trên diện rộng.
-    \item Tại mạch Gateway: Thu thập, tập hợp dữ liệu từ toàn mạng Mesh, sau đó đồng bộ lên máy chủ (server/backend) qua các giao thức MQTT/WebSocket.
-    \item Về giám sát: Dữ liệu được lưu trữ, phân tích và trực quan hóa thời gian thực trên các nền tảng Web Dashboard và Mobile App.
+    \item Tại các Node cảm biến (MSEMS): Người dùng được phép tùy chọn hoặc tự động quét và ánh xạ loại cảm biến muốn sử dụng thông qua hệ thống menu trên màn hình OLED, đồng thời hỗ trợ tự công bố cấu trúc trường dữ liệu động (\texttt{sensor\_schema\_info}).
+    \item Về kết nối mạng: Tích hợp nhiều Node cảm biến thành một mạng \textbf{Wi-Fi Mesh (ESP-Mesh-Lite)} không cần Router định tuyến trung tâm, truyền dữ liệu tin cậy qua kết nối \textbf{TCP} bằng khung nhị phân nén \textbf{MSBIN v4/v5} (hỗ trợ cả lấy mẫu thông thường 1--10~Hz và tốc độ cao tới 10~kHz).
+    \item Tại mạch Gateway: Thu thập, chuyển tiếp nguyên bản (\textit{Zero-Re-Encoding Pass-Through}) các khung nhị phân từ toàn mạng Mesh qua UART tốc độ cao và đẩy lên máy chủ qua giao thức \textbf{WebSocket (WS/WSS)}.
+    \item Về giám sát: Dữ liệu được giải mã, lưu trữ trong cơ sở dữ liệu \textbf{SQLite (WAL)}, phân tích và trực quan hóa thời gian thực trên các nền tảng Web Dashboard và Mobile App.
 \end{itemize}
 
 Hệ thống vì thế không chỉ là một trạm đo đơn lẻ, mà là một \textbf{giải pháp IoT linh hoạt, toàn diện từ biên đến đám mây}, có thể tái cấu hình cho nhiều bài toán giám sát khác nhau (nhiệt độ–độ ẩm, chất lượng không khí, khí gas, chất lượng nước...) và vận hành bền bỉ trên quy mô lớn.
@@ -154,19 +156,19 @@ Hệ thống vì thế không chỉ là một trạm đo đơn lẻ, mà là m�
 \subsection{Mục tiêu và phạm vi của dự án}
 Cụ thể:
 \begin{itemize}
-    \item Thiết kế và chuẩn hóa phần cứng/phần mềm cho các thiết bị Node cảm biến (MSMS): Hỗ trợ giao diện chọn cảm biến trực quan qua màn hình, dễ dàng thêm/bớt các loại cảm biến mới mà không cần can thiệp lại mã nguồn.
+    \item Thiết kế và chuẩn hóa phần cứng/phần mềm cho các thiết bị Node cảm biến (MSEMS): Hỗ trợ giao diện chọn cảm biến trực quan qua màn hình, dễ dàng thêm/bớt các loại cảm biến mới mà không cần can thiệp lại mã nguồn.
     \item Triển khai giải pháp \textbf{mạng Wi-Fi Mesh (ESP-Mesh-Lite)} không dùng Router, cho phép các Node tự động kết nối, định tuyến và truyền dữ liệu tầm xa về một điểm tập trung.
-    \item Xây dựng thiết bị \textbf{Gateway} để làm cầu nối tiếp nhận dữ liệu từ mạng Mesh, xử lý và đẩy dữ liệu lên máy chủ ứng dụng qua MQTT/WebSocket.
+    \item Xây dựng thiết bị \textbf{Gateway} để làm cầu nối tiếp nhận luồng dữ liệu từ mạng Mesh qua UART tốc độ cao và đẩy dữ liệu lên máy chủ ứng dụng qua \textbf{WebSocket (WS/WSS)}.
     \item Xây dựng hệ sinh thái phần mềm bao gồm Web Dashboard để giám sát dữ liệu và công cụ Python để đo đạc tải mạng, kiểm thử tỷ lệ Packet Loss.
 \end{itemize}
 \begin{itemize}
     \item Chế tạo hoàn thiện thiết bị Node cảm biến hỗ trợ cấu hình đa cổng và thiết bị Gateway thu thập dữ liệu mạng Mesh.
-    \item Triển khai luồng dữ liệu thông suốt: Cảm biến $\rightarrow$ Node (MSMS) $\rightarrow$ Mạng Wi-Fi Mesh $\rightarrow$ Gateway $\rightarrow$ Server $\rightarrow$ Giao diện Web.
+    \item Triển khai luồng dữ liệu thông suốt: Cảm biến $\rightarrow$ Node (MSEMS) $\rightarrow$ Mạng Wi-Fi Mesh $\rightarrow$ Gateway $\rightarrow$ Server $\rightarrow$ Giao diện Web.
     \item Đo đạc và đánh giá mức độ ổn định của giao thức mạng Mesh khi truyền tải dữ liệu với lưu lượng giả lập lớn.
 \end{itemize}
 
 \subsection{Tóm tắt cấu trúc dự án}
-Báo cáo dự án ``Xây dựng hệ thống nhúng chuẩn hóa kết nối \& quản lý đa cảm biến'' gồm 5 chương:
+Báo cáo đồ án ``Thiết kế và xây dựng hệ thống nhúng chuẩn hóa kết nối và quản lý đa cảm biến trên nền tảng Wi-Fi Mesh'' gồm 5 chương:
 \begin{itemize}
     \item \textbf{Chương 1 – Chương mở đầu}: Trình bày bối cảnh, lý do chọn đề tài, mục tiêu, phạm vi và cấu trúc báo cáo.
     \item \textbf{Chương 2 – Phân tích yêu cầu kĩ thuật}: Xác định yêu cầu chức năng, phi chức năng và thiết kế hệ thống tổng thể (Node đa cảm biến, Wi-Fi Mesh, Gateway, Web/App).
@@ -188,20 +190,20 @@ Báo cáo dự án ``Xây dựng hệ thống nhúng chuẩn hóa kết nối \&
 
 \subsection{Các trường dữ liệu và loại cảm biến}
 \label{canguavan}
-Để module MSMS có thể tái sử dụng cho nhiều bài toán khác nhau, trước hết cần xác định rõ \textbf{những nhóm trường dữ liệu chính} mà hệ thống phải hỗ trợ, tương ứng với các loại cảm biến được tích hợp. Trong phạm vi đồ án, các nhóm dữ liệu chính được xem xét như sau:
+Để module MSEMS có thể tái sử dụng cho nhiều bài toán khác nhau, trước hết cần xác định rõ \textbf{những nhóm trường dữ liệu chính} mà hệ thống phải hỗ trợ, tương ứng với các loại cảm biến được tích hợp. Trong phạm vi đồ án, các nhóm dữ liệu chính được xem xét như sau:
 
 \begin{itemize}
     \item \textbf{Nhóm cảm biến môi trường:}  
-    Bao gồm các trường dữ liệu như nhiệt độ, độ ẩm, áp suất không khí, có thể được cung cấp bởi các cảm biến như BME280, DHT22 hoặc các cảm biến tương đương. Đây là nhóm dữ liệu phổ biến trong các ứng dụng giám sát môi trường, nhà thông minh và nông nghiệp thông minh.
+    Bao gồm các trường dữ liệu như nhiệt độ, độ ẩm, áp suất không khí, có thể được cung cấp bởi các cảm biến như BME280~\cite{BME280_Datasheet}, DHT22 hoặc các cảm biến tương đương. Đây là nhóm dữ liệu phổ biến trong các ứng dụng giám sát môi trường, nhà thông minh và nông nghiệp thông minh.
 
     \item \textbf{Nhóm cảm biến chất lượng nước:}  
     Gồm các trường dữ liệu như pH, độ dẫn điện (EC), tổng chất rắn hòa tan (TDS), độ đục, nhiệt độ nước, hàm lượng oxy hòa tan (DO), \dots Nhóm này phù hợp cho các ứng dụng giám sát ao nuôi thủy sản, chất lượng nước sinh hoạt, nước thải công nghiệp hoặc các mô hình thí nghiệm trong phòng lab.
 
     \item \textbf{Nhóm cảm biến khí và chất lượng không khí:}  
-    Gồm các chỉ số như nồng độ CO\textsubscript{2}, khí gas dễ cháy, khói, các khí độc; các giá trị này thường được thể hiện theo đơn vị ppm hoặc µg/m\textsuperscript{3} và có thể mở rộng thêm tuỳ theo loại cảm biến được hỗ trợ.
+    Gồm các chỉ số như nồng độ CO\textsubscript{2} (MH-Z14A~\cite{MHZ14A_Datasheet}), bụi mịn (PMS7003~\cite{PMS7003_Datasheet}), khí gas dễ cháy, khói, các khí độc; các giá trị này thường được thể hiện theo đơn vị ppm hoặc µg/m\textsuperscript{3} và có thể mở rộng thêm tuỳ theo loại cảm biến được hỗ trợ.
 
     \item \textbf{Nhóm dữ liệu mở rộng:}  
-    Hệ thống MSMS được thiết kế để có thể bổ sung thêm các loại cảm biến mới (ví dụ cảm biến dòng điện, điện áp, rung động, ánh sáng, \dots) mà không cần thay đổi kiến trúc tổng thể. Mỗi cảm biến mới chỉ cần khai báo thêm tập trường dữ liệu (tên trường, đơn vị, số lượng trường) tương ứng.
+    Hệ thống MSEMS được thiết kế để có thể bổ sung thêm các loại cảm biến mới (ví dụ cảm biến dòng điện, điện áp, rung động/quán tính như MPU-9250~\cite{MPU9250_Datasheet}, ánh sáng, \dots) mà không cần thay đổi kiến trúc tổng thể. Mỗi cảm biến mới chỉ cần khai báo thêm tập trường dữ liệu (tên trường, đơn vị, số lượng trường) tương ứng.
 \end{itemize}
 
 Ở mức trừu tượng, mỗi loại cảm biến trong hệ thống đều đi kèm với:
@@ -211,13 +213,13 @@ Báo cáo dự án ``Xây dựng hệ thống nhúng chuẩn hóa kết nối \&
     \item Các giới hạn đo và độ phân giải phù hợp với từng ứng dụng.
 \end{itemize}
 
-Với cách phân nhóm như trên, MSMS không bị ràng buộc vào một loại cảm biến cố định mà có thể mở rộng dần danh sách cảm biến hỗ trợ, miễn là mô tả được các trường dữ liệu và đơn vị đo tương ứng.
+Với cách phân nhóm như trên, MSEMS không bị ràng buộc vào một loại cảm biến cố định mà có thể mở rộng dần danh sách cảm biến hỗ trợ, miễn là mô tả được các trường dữ liệu và đơn vị đo tương ứng.
 
 \subsection{Tốc độ lấy mẫu và giới hạn truyền dữ liệu}
 \label{tocdo}
-Để đảm bảo hệ thống không bị mất mát dữ liệu khi nhiều node MSMS gửi đồng thời về gateway, cần phân tích và giới hạn tốc độ lấy mẫu, kích thước gói tin cũng như băng thông tổng hợp tại mạch gateway.
-\subsubsection{Tốc độ lấy mẫu tại node MSMS}
-Mỗi node MSMS có thể trang bị tối đa 3 cổng cảm biến, mỗi cổng một loại cảm biến. Tần suất lấy mẫu điển hình của một số cảm biến được hỗ trợ trong hệ thống:
+Để đảm bảo hệ thống không bị mất mát dữ liệu khi nhiều node MSEMS gửi đồng thời về gateway, cần phân tích và giới hạn tốc độ lấy mẫu, kích thước gói tin cũng như băng thông tổng hợp tại mạch gateway.
+\subsubsection{Tốc độ lấy mẫu tại node MSEMS}
+Mỗi node MSEMS có thể trang bị tối đa 3 cổng cảm biến, mỗi cổng một loại cảm biến. Tần suất lấy mẫu điển hình của một số cảm biến được hỗ trợ trong hệ thống:
 \begin{table}[H]
     \centering
     \caption{Tần suất lấy mẫu và số trường dữ liệu của các cảm biến hỗ trợ}
@@ -228,100 +230,100 @@ Mỗi node MSMS có thể trang bị tối đa 3 cổng cảm biến, mỗi cổ
     \hline
     \textbf{Cảm biến} & \textbf{Tần suất tối đa} & \textbf{Tần suất khuyến nghị} & \textbf{Số trường dữ liệu} \\
     \hline
-    BME280 & 157.5 Hz & 1 Hz & 3 (nhiệt độ, độ ẩm, áp suất) \\
-    DHT22 & 0.5 Hz & 0.5 Hz & 2 (nhiệt độ, độ ẩm) \\
-    MH-Z14A (CO\textsubscript{2}) & 1 Hz & 0.2 Hz & 1 (CO\textsubscript{2} ppm) \\
-    MQ-2, MQ-135 & 10 Hz & 1 Hz & 1 (nồng độ khí) \\
-    PMS7003 & 1 Hz & 0.2 Hz & 3 (PM1.0, PM2.5, PM10) \\
-    \dots & \dots & \dots & \dots \\
+    BME280 & 157.5 Hz & 1 Hz & 3 (nhiệt độ, áp suất, độ ẩm) \\
+    AHT10 / HTU21D & 1--2 Hz & 1 Hz & 2 (nhiệt độ, độ ẩm) \\
+    DHT11 / DHT22 & 0.5--1 Hz & 0.5 Hz & 2 (nhiệt độ, độ ẩm) \\
+    MH-Z14A (CO\textsubscript{2}) & 1 Hz & 0.5 Hz & 2 (CO\textsubscript{2} ppm, nhiệt độ) \\
+    PMS7003 & 1 Hz & 1 Hz & 3 (PM1.0, PM2.5, PM10) \\
+    MPU-9250 / 6500 / 9255 & 1000 Hz & 1--100 Hz & 5 (Accel X/Y/Z, Gyro Mag, Temp) \\
     \hline
     \end{tabular}%
     }
 \end{table}
-Trong thực tế, tần suất lấy mẫu khuyến nghị cho toàn hệ thống là \textbf{1 lần/giây (1~Hz)} với các cảm biến thông thường và \textbf{0.2~Hz} với các cảm biến cần ổn định lâu như MH-Z14A, PMS7003. Mỗi bản ghi gửi lên gateway được đóng gói dưới định dạng chuỗi JSON (UTF-8, compact) với cấu trúc như sau:
+Trong hệ thống thực tế, mỗi cổng cảm biến (Port 1..3) hỗ trợ cấu hình độc lập tần số đọc và tần số gửi từ \textbf{1~Hz đến 10,000~Hz}. Thay vì đóng gói chuỗi văn bản JSON cồng kềnh (130--200~byte/gói) cho dữ liệu đo lường tần suất cao, hệ thống sử dụng giao thức nhị phân thống nhất \textbf{MSBIN} với khung bọc gồm: 2~byte đồng bộ (\texttt{0xAA 0x55}), 2~byte độ dài (\texttt{payload\_len}), phần thân dữ liệu và 2~byte kiểm tra lỗi \textbf{CRC16-CCITT}. Cụ thể đối với dữ liệu cảm biến (\textbf{MSBIN v4}):
 \begin{itemize}
-    \item \textbf{Metadata:} Bao gồm schema version (\texttt{v}), sequence counter (\texttt{seq}), mesh level (\texttt{n}), IPv4 (\texttt{i}), thời gian RTC (\texttt{t}), version (\texttt{ver}), và mã lỗi (\texttt{err}) -- chiếm khoảng 100~byte.
-    \item \textbf{Payload (\texttt{p}):} Chứa mảng dữ liệu của các cổng cảm biến, với mỗi cổng mang thông tin \texttt{[port, type, val1, val2, ...]} -- chiếm từ 15 đến 30~byte mỗi cổng.
+    \item \textbf{Chế độ Direct (1--10~Hz, \texttt{FMT\_FLOAT32 = 1}):} Mỗi bản tin mang 32~byte header và 1--5 trường \texttt{float32\_le} (4~byte/trường), kích thước cả khung chỉ \textbf{46--58~byte} (nhỏ hơn 3--4 lần so với gói JSON tương đương).
+    \item \textbf{Chế độ Auto-Batch / High-Rate (11--10,000~Hz, \texttt{FMT\_FLOAT32 = 0}):} Bộ định thời phần cứng \texttt{gptimer} (1~MHz, chia tần DDS) gom 2--400 mẫu \texttt{int16\_le} (có hệ số \texttt{scale} 1/10/100) vào một khung kích thước \textbf{42--838~byte}, giữ tốc độ gửi gói chỉ 10--25~gói/giây.
 \end{itemize}
-Với cấu hình tối đa 3 cổng cảm biến đồng thời, kích thước một gói tin điển hình dao động từ \textbf{130 đến 200~byte}.
+Song song đó, các bản tin điều khiển hai chiều, cấu hình và tự công bố cảm biến động (\texttt{sensor\_schema\_info}) sử dụng định dạng dòng văn bản \textbf{NDJSON} (kết thúc bằng \texttt{\textbackslash n}) trên cùng kênh truyền (\textit{Dual-Mode Framing}).
+
 \subsubsection{Tốc độ truyền qua Wi-Fi Mesh và xử lý tại Root - Gateway}
-Giao tiếp giữa các node MSMS và mạch Root sử dụng ESP-Mesh-Lite trên Wi-Fi 802.11n (2.4~GHz). Băng thông lý thuyết tối đa đạt 72.2~Mbps (single stream MCS7), tuy nhiên trong môi trường mesh thực tế, mỗi hop trung gian làm giảm throughput và tăng độ trễ do phải nhận rồi chuyển tiếp gói tin trên cùng một kênh vô tuyến. Mạch Root đóng vai trò đầu cuối tập trung toàn bộ luồng dữ liệu từ mọi node MSMS. Sau đó, mạch Root chuyển tiếp luồng dữ liệu này sang mạch Gateway thông qua kết nối nối tiếp UART. Mạch Gateway sẽ chịu trách nhiệm xử lý CPU cường độ cao (parse JSON, ghi SD card, kết nối server và gửi MQTT/WebSocket). Các thông số truyền dữ liệu Mesh thực tế được tóm tắt trong bảng~\ref{tab:mesh_rate}.
+Giao tiếp giữa các node MSEMS và mạch Root sử dụng ESP-Mesh-Lite~\cite{ESP_Mesh_Lite_Doc} trên Wi-Fi 802.11n (2.4~GHz, chế độ \texttt{WIFI\_PS\_NONE}). Dữ liệu từ Node về Root được truyền tin cậy qua kết nối \textbf{TCP (cổng 8070)} với tùy chọn \texttt{TCP\_NODELAY} và cơ chế xác nhận định kỳ \texttt{ACK}. Hệ thống áp dụng nguyên lý \textbf{Zero-Re-Encoding Pass-Through}: các khung nhị phân MSBIN được đóng gói một lần duy nhất tại Node, đi nguyên bản qua \textbf{TCP $\rightarrow$ UART (Root $\rightarrow$ Gateway) $\rightarrow$ WebSocket Binary (Gateway $\rightarrow$ Server)} mà không phải giải mã hay mã hóa lại trên Root hay Gateway; chỉ tới Backend Server dữ liệu mới được giải mã để lưu vào SQLite và gửi tới Dashboard. Các thông số truyền dữ liệu Mesh thực tế được tóm tắt trong bảng~\ref{tab:mesh_rate}.
 \begin{table}[H]
     \centering
     \caption{Thông số truyền dữ liệu trong mạng Wi-Fi Mesh (ESP-Mesh-Lite)}
     \label{tab:mesh_rate}
     \renewcommand{\arraystretch}{1.3}
+    \resizebox{\textwidth}{!}{%
     \begin{tabular}{|l|c|}
     \hline
     \textbf{Thông số} & \textbf{Giá trị} \\
     \hline
-    Chuẩn Wi-Fi & 802.11b/g/n (2.4~GHz) \\
+    Chuẩn Wi-Fi & 802.11b/g/n (2.4~GHz, \texttt{WIFI\_PS\_NONE}) \\
     Throughput ứng dụng thực tế (1 hop) & 1--5~Mbps \\
     Độ trễ mỗi hop & 10--50~ms \\
-    Kích thước gói MSMS điển hình & 130--200~byte \\
-    Số node tối đa mỗi lớp (ESP-Mesh-Lite) & lên đến 10~node \\
-    Giao thức lớp ứng dụng & TCP/UDP (socket) \\
+    Kích thước khung MSBIN v4 (Direct 1--10~Hz) & 46--58~byte (2--5 trường \texttt{float32}) \\
+    Kích thước khung MSBIN v4 (High-Rate 10~kHz) & tối đa 838~byte (400 mẫu \texttt{int16}, 25~gói/s) \\
+    Giao thức truyền vận Mesh & TCP cổng 8070 (\texttt{TCP\_NODELAY}) \\
+    Đóng gói lên Server & WebSocket Binary Coalescing (tối đa 3500~byte/gói) \\
     \hline
-    \end{tabular}
+    \end{tabular}%
+    }
 \end{table}
 \subsubsection{Phân tích và tính toán giới hạn tốc độ toàn hệ thống}
-Để đảm bảo hệ thống hoạt động ổn định và không bị rớt gói tin (packet loss), băng thông tại mỗi chặng truyền dữ liệu phải lớn hơn hoặc bằng tổng lưu lượng do toàn bộ các node cảm biến sinh ra. Giả sử hệ thống có $N$ node MSMS, mỗi node gửi $f$ gói/giây với kích thước $S$~byte. Tổng lưu lượng sinh ra là:
+Để đảm bảo hệ thống hoạt động ổn định và không bị rớt gói tin (packet loss), băng thông tại mỗi chặng truyền dữ liệu phải lớn hơn hoặc bằng tổng lưu lượng do toàn bộ các node cảm biến sinh ra. Giả sử hệ thống có $N$ node MSEMS, mỗi node gửi $f$ gói/giây với kích thước $S$~byte. Tổng lưu lượng sinh ra là:
 \[
 R_{\text{total}} = N \times f \times S \times 8 \quad \text{(bit/s)}
 \]
-Luồng dữ liệu đi qua hai chặng chính: (1) từ các node qua mạng Wi-Fi Mesh truyền về mạch Root, và (2) từ mạch Root qua giao tiếp UART đẩy sang mạch Gateway.
+Luồng dữ liệu đi qua hai chặng chính tại biên: (1) từ các node qua mạng Wi-Fi Mesh (TCP) truyền về mạch Root, và (2) từ mạch Root qua giao tiếp UART đẩy sang mạch Gateway.
 
 \textbf{Chặng 1: Giới hạn của mạng Wi-Fi Mesh}\\
-Gọi $R_{\text{mesh\_rx}}$ là băng thông nhận ứng dụng thực tế tối đa mà mạch Root có thể xử lý từ mạng Wi-Fi ESP-Mesh-Lite. Lấy $R_{\text{mesh\_rx}} \approx 1~\text{Mbps}$ (mức an toàn qua 1 hop mesh). Để không nghẽn tại chặng này, cần $R_{\text{total}} \leq R_{\text{mesh\_rx}}$. Với $S = 200$~byte, $f = 1$~Hz, số node tối đa mạch Root gánh được trên mạng Mesh là:
-\[
-N_{\text{mesh}} = \frac{R_{\text{mesh\_rx}}}{f \times S \times 8} = \frac{1{,}000{,}000}{1 \times 200 \times 8} = 625 \text{ node}
-\]
-
-\textbf{Chặng 2: Giới hạn của giao tiếp UART (Root $\rightarrow$ Gateway)}\\
-Giả sử giao tiếp UART được cấu hình ở tốc độ baud rate là $B$ (bps). Với khung truyền chuẩn 8N1 (1 start bit, 8 data bits, 1 stop bit), mỗi byte dữ liệu cần 10 bit để truyền tải. Số gói tin tối đa UART truyền được trong một giây (với kích thước $S = 200$~byte) là $P_{\text{UART}} = \frac{B}{10 \times S}$. Số node tối đa đáp ứng được qua UART (ứng với $f = 1$~Hz) là:
-\[
-N_{\text{uart}} = P_{\text{UART}} = \frac{B}{2000} \text{ node}
-\]
-Dựa vào tốc độ baud, ta có các kịch bản:
+Gọi $R_{\text{mesh\_rx}}$ là băng thông nhận ứng dụng thực tế mà mạch Root xử lý ổn định từ mạng ESP-Mesh-Lite, lấy mức an toàn $R_{\text{mesh\_rx}} \approx 1~\text{Mbps}$ (125~KB/s).
 \begin{itemize}
-    \item \textbf{115,200 bps}: $N_{\text{uart}} \approx \textbf{57 node}$. UART trở thành điểm nghẽn nghiêm trọng, làm lãng phí băng thông Mesh và dễ gây tràn hàng đợi (queue overflow) tại Root.
-    \item \textbf{921,600 bps}: $N_{\text{uart}} \approx \textbf{460 node}$. Đáp ứng được phần lớn các mạng IoT quy mô trung bình.
-    \item \textbf{1,500,000 bps}: $N_{\text{uart}} = \textbf{750 node}$. Tốc độ UART hoàn toàn vượt qua khả năng thu thập của Mesh ($750 > 625$), giải phóng triệt để điểm nghẽn.
+    \item Ở chế độ \textbf{Direct (1~Hz)}, mỗi cổng cảm biến 3 trường (\texttt{MSBIN v4}) có kích thước $S = 50$~byte (nếu đủ 3 cổng + kênh trạng thái \texttt{MSBIN v5} 0.5~Hz thì tổng tải mỗi node chỉ khoảng 168~byte/s $\approx 1.34$~Kbps). Số luồng cổng 1~Hz lý thuyết mạng Mesh gánh được:
+    \[
+    N_{\text{mesh,1Hz}} = \frac{1{,}000{,}000}{1 \times 50 \times 8} = 2{,}500 \text{ cổng cảm biến}
+    \]
+    \item Ở chế độ \textbf{High-Rate (10~kHz)}, mỗi cổng gửi 25~gói/s $\times$ 838~byte $\approx 20.95$~KB/s ($\approx 167.6$~Kbps), cho phép chạy đồng thời nhiều luồng lấy mẫu tốc độ cao trên cùng mạng Mesh mà không nghẽn đường truyền.
 \end{itemize}
 
-\textbf{Kết luận về giới hạn lý thuyết}\\
-Sức chứa lý thuyết tối đa của toàn hệ thống được quyết định bởi điểm thắt cổ chai hẹp nhất giữa hai chặng:
-\[
-N_{\text{max}} = \min(N_{\text{mesh}}, N_{\text{uart}})
-\]
-Như vậy, để hệ thống có thể phát huy tối đa giới hạn 625 node của mạng ESP-Mesh-Lite, kết nối UART buộc phải thiết lập ở tốc độ từ \textbf{1,250,000 bps trở lên}. 
+\textbf{Chặng 2: Giới hạn của giao tiếp UART (Root $\rightarrow$ Gateway)}\\
+Với khung truyền UART chuẩn 8N1 (10~bit/byte) ở tốc độ baud $B$ (bps), băng thông khả dụng là $B / 10$~(byte/s):
+\begin{itemize}
+    \item \textbf{115,200 bps} ($\approx 11.52$~KB/s): Không đủ đáp ứng ngay cả 1 luồng High-Rate 10~kHz ($20.95$~KB/s), dễ gây tràn hàng đợi (\texttt{gateway\_queue}) tại Root.
+    \item \textbf{921,600 bps} ($\approx 92.16$~KB/s -- cấu hình mặc định của hệ thống): Đáp ứng tốt hàng trăm cổng Direct 1~Hz và đồng thời tới $\sim 4$ luồng High-Rate 10~kHz.
+    \item \textbf{2,000,000 -- 5,000,000 bps} (tùy chọn mở rộng qua Kconfig): Thông lượng đạt 200--500~KB/s, loại bỏ hoàn toàn điểm nghẽn UART ngay cả khi mạng Mesh tải cực đại.
+\end{itemize}
 
-Tuy nhiên, giới hạn tổng thể của hệ thống thực tế không chỉ nằm ở mạng Mesh hay UART, mà còn phụ thuộc vào khả năng chịu tải CPU của mạch Gateway khi phân tích chuỗi JSON và tốc độ ghi thẻ SD card (giới hạn ở mức 1--4~MB/s cho FAT32). Do đó, giới hạn an toàn thực tế thấp hơn nhiều so với khả năng truyền tải lý thuyết. Bảng~\ref{tab:rate_limit} đưa ra các ngưỡng an toàn khuyến nghị cho hệ thống:
+\textbf{Kết luận về giới hạn thiết kế}\\
+Nhờ chuyển sang khung nhị phân \textbf{MSBIN v4} và kiến trúc \textit{Zero-Re-Encoding Pass-Through}, tải CPU trên Root và Gateway giảm đáng kể so với việc phân tích/mã hóa JSON cho từng gói tin, đồng thời Gateway còn gom nhiều khung MSBIN vào một gói WebSocket Binary (tối đa 3500~byte) để giảm overhead TLS/TCP. Bảng~\ref{tab:rate_limit} tổng hợp các ngưỡng vận hành khuyến nghị của hệ thống:
 \begin{table}[H]
     \centering
     \caption{Giới hạn tốc độ khuyến nghị để đảm bảo không mất mát dữ liệu}
     \label{tab:rate_limit}
     \renewcommand{\arraystretch}{1.3}
+    \resizebox{\textwidth}{!}{%
     \begin{tabular}{|l|c|c|}
     \hline
-    \textbf{Tham số} & \textbf{Giới hạn khuyến nghị} & \textbf{Giới hạn tối đa} \\
+    \textbf{Tham số} & \textbf{Mức vận hành chuẩn} & \textbf{Giới hạn thiết kế tối đa} \\
     \hline
-    Số node MSMS & $\leq 10$ node & 20 node \\
-    Tần suất gửi mỗi node & 1 lần/giây & 5 lần/giây \\
-    Kích thước gói mỗi bản ghi & $\leq 512$~byte & 1024~byte \\
-    Tổng lưu lượng đến gateway & $\leq 50$~Kbps & 200~Kbps \\
-    Số hop tối đa trong mesh & 3 hop & 5 hop \\
+    Số client TCP kết nối đồng thời tới Root & $\leq 5$ node trực tiếp & Mở rộng nhiều hop qua Mesh-Lite \\
+    Tần suất lấy mẫu / gửi mỗi cổng (\texttt{MSBIN v4}) & 1--10~Hz (Direct \texttt{float32}) & 10,000~Hz (Auto-Batch \texttt{int16}) \\
+    Kích thước tối đa 1 khung MSBIN & 46--58~byte (Direct) & 900~byte (High-Rate tối đa 838~byte) \\
+    Tốc độ UART Root $\leftrightarrow$ Gateway & 921,600~bps & 5,000,000~bps (Kconfig) \\
+    Gom khung WebSocket (Gateway $\rightarrow$ Server) & Tự động theo hàng đợi & Tối đa 3,500~byte/gói Binary \\
     \hline
-    \end{tabular}
+    \end{tabular}%
+    }
 \end{table}
-Trong phạm vi đồ án, hệ thống được kiểm thử với \textbf{2 node MSMS} và 1 mạch gateway, tần suất gửi 1~Hz với gói tin khoảng 200~byte, tổng lưu lượng chỉ khoảng 3.2~Kbps — hoàn toàn nằm trong ngưỡng an toàn. Firmware node MSMS tích hợp cơ chế đệm dữ liệu tạm thời trong RAM khi mất kết nối mesh và gửi lại khi kết nối được phục hồi, đảm bảo không mất mát dữ liệu trong điều kiện mạng không ổn định.
+Khi mất kết nối tới Gateway hoặc Server, hệ thống tích hợp hàng đợi đệm trong RAM (\texttt{s\_batch\_queue}, \texttt{gateway\_queue}, \texttt{uplink\_queue}) kết hợp cơ chế lưu trữ dự phòng khung nhị phân trực tiếp xuống thẻ nhớ SD để đảm bảo không mất mát dữ liệu đo đạc.
 
 \subsection{Yêu cầu chức năng}
 \label{yeucauchucnang}
 Từ mục tiêu đề tài đã trình bày ở Chương~1, các yêu cầu chức năng chính của toàn bộ hệ thống có thể được phân chia theo từng thành phần như sau:
 
 \begin{itemize}
-    \item \textbf{Tại các Node cảm biến (MSMS):}
+    \item \textbf{Tại các Node cảm biến (MSEMS):}
     \begin{itemize}
         \item \textbf{Quản lý và cấu hình cảm biến trực tiếp:} Hệ thống cần quản lý danh sách các loại cảm biến được hỗ trợ. Người dùng phải có thể chọn và cấu hình loại cảm biến gắn trên tối đa 3 cổng thông qua menu OLED bằng 3 nút bấm (BACK, SELECT, MOVE), không cần nạp lại code.
         \item \textbf{Thu thập và hiển thị:} Tự động đọc dữ liệu theo chu kỳ, hiển thị kết quả (giá trị, đơn vị) cùng các trạng thái cơ bản (Wi-Fi, mức pin) lên màn hình OLED.
@@ -332,7 +334,7 @@ Từ mục tiêu đề tài đã trình bày ở Chương~1, các yêu cầu ch�
     \begin{itemize}
         \item \textbf{Tập hợp dữ liệu:} Mạch Root đóng vai trò là đỉnh của mạng Mesh, có nhiệm vụ tiếp nhận toàn bộ gói tin từ các node con và truyền sang mạch Gateway qua cổng UART tốc độ cao.
         \item \textbf{Đồng bộ hóa thời gian và lưu trữ:} Cập nhật thời gian thực qua RTC và lưu trữ dự phòng dữ liệu toàn mạng vào thẻ SD Card.
-        \item \textbf{Giao tiếp Server:} Mạch Gateway xử lý phân tích gói tin JSON, sau đó đẩy dữ liệu lên hệ thống máy chủ thông qua giao thức WebSocket và MQTT.
+        \item \textbf{Giao tiếp Server:} Mạch Gateway tiếp nhận khung nhị phân MSBIN và bản tin điều khiển NDJSON qua UART, lưu trữ dự phòng vào thẻ SD và chuyển tiếp lên máy chủ thông qua giao thức \textbf{WebSocket (WS/WSS)}.
     \end{itemize}
     
     \item \textbf{Tại hệ thống quản lý (Dashboard \& Mobile App):}
@@ -382,7 +384,7 @@ của dự án này. Toàn bộ chương 3 này sẽ trình bày thiết kế ha
 
 Hình 3.1 minh họa sơ đồ kiến trúc tổng quan của toàn bộ hệ thống Wi-Fi Mesh Sensor Monitoring System. Khác với một module đo đạc đơn lẻ, dự án được thiết kế phân lớp rõ ràng nhằm giải quyết bài toán thu thập dữ liệu ở quy mô lớn. Hệ thống bao gồm 4 phân lớp chính:
 
-\textbf{1. Lớp Ngoại vi và Node Cảm biến (MSMS Nodes):}
+\textbf{1. Lớp Ngoại vi và Node Cảm biến (MSEMS Nodes):}
 \begin{itemize}
     \item Mỗi node là một thiết bị ESP32 độc lập, được trang bị các cổng cắm module cảm biến (BME280, PMS7003, MQ-135...) giao tiếp qua I2C/UART/ADC.
     \item Để phục vụ nhu cầu thao tác tại chỗ, mỗi node có một màn hình OLED SSD1306 (độ phân giải 128$\times$64, giao tiếp I2C) để hiển thị thông số và một hệ thống 3 nút bấm cơ học (BACK, SELECT, MOVE) để người dùng điều hướng menu, cấu hình thiết bị trực tiếp mà không cần nạp lại phần mềm.
@@ -391,24 +393,24 @@ Hình 3.1 minh họa sơ đồ kiến trúc tổng quan của toàn bộ hệ th
 
 \textbf{2. Lớp Mạng cảm biến không dây (Wi-Fi Mesh):}
 \begin{itemize}
-    \item Các MSMS Node tự động kết nối với nhau để hình thành một mạng lưới không dây sử dụng giao thức ESP-Mesh-Lite.
-    \item Mạng lưới này cho phép các node ở xa truyền tiếp (hop) dữ liệu qua các node trung gian, cuối cùng đổ dồn toàn bộ gói tin về một node trung tâm duy nhất gọi là \textbf{MSMS Root}.
+    \item Các MSEMS Node tự động kết nối với nhau để hình thành một mạng lưới không dây sử dụng giao thức ESP-Mesh-Lite.
+    \item Mạng lưới này cho phép các node ở xa truyền tiếp (hop) dữ liệu qua các node trung gian, cuối cùng đổ dồn toàn bộ gói tin về một node trung tâm duy nhất gọi là \textbf{MSEMS Root}.
 \end{itemize}
 
 \textbf{3. Lớp Trạm thu thập trung tâm (Gateway):}
 \begin{itemize}
-    \item Lớp này bao gồm 2 vi điều khiển ghép nối với nhau: MSMS Root và Gateway.
-    \item \textbf{MSMS Root} chỉ đóng vai trò duy trì mạng Mesh và gom dữ liệu. Sau khi nhận dữ liệu từ các node, mạch Root đẩy toàn bộ sang mạch Gateway thông qua kết nối dây nối tiếp \textbf{UART} ở tốc độ rất cao ($\ge$ 921,600 bps) để tránh nghẽn cổ chai.
-    \item \textbf{Mạch Gateway} đóng vai trò như một máy chủ xử lý dữ liệu ở vùng biên (edge server). Nó phân tích chuỗi JSON nhận được, đóng dấu thời gian từ module RTC DS3231 (giao tiếp I2C), sau đó thực hiện 3 nhiệm vụ song song: 
-    (1) Lưu trữ dự phòng dữ liệu toàn mạng vào thẻ nhớ \textbf{SD Card} (giao tiếp SPI). 
-    (2) Hiển thị thông số tổng hợp lên \textbf{màn hình TFT} (giao tiếp SPI) phục vụ người giám sát trạm.
-    (3) Đóng gói và truyền lên đám mây.
+    \item Lớp này bao gồm 2 vi điều khiển ghép nối với nhau: MSEMS Root và Gateway.
+    \item \textbf{MSEMS Root} chỉ đóng vai trò duy trì mạng Mesh và gom dữ liệu. Sau khi nhận dữ liệu từ các node, mạch Root đẩy toàn bộ sang mạch Gateway thông qua kết nối dây nối tiếp \textbf{UART} ở tốc độ rất cao ($\ge$ 921,600 bps) để tránh nghẽn cổ chai.
+    \item \textbf{Mạch Gateway} đóng vai trò cầu nối biên (edge bridge). Gateway tiếp nhận luồng khung nhị phân MSBIN và bản tin NDJSON từ UART (trên Core 1), đồng bộ thời gian thực qua module RTC DS3231 (giao tiếp I2C), sau đó thực hiện 3 nhiệm vụ song song:
+    (1) Lưu trữ dự phòng dữ liệu nhị phân vào thẻ nhớ \textbf{SD Card} (giao tiếp SPI).
+    (2) Hiển thị trạng thái mạng và số liệu tóm tắt lên \textbf{màn hình TFT} (giao tiếp SPI) phục vụ giám sát tại chỗ.
+    (3) Gom khung nhị phân (MSBIN Coalescing) và đẩy lên máy chủ qua \textbf{WebSocket}.
 \end{itemize}
 
 \textbf{4. Lớp Đám mây và Hệ thống giám sát (Internet \& Clients):}
 \begin{itemize}
-    \item Mạch Gateway kết nối Internet thông qua Wi-Fi ở chế độ trạm (STA) và truyền dữ liệu JSON tới hệ thống máy chủ thông qua giao thức \textbf{MQTT} hoặc \textbf{WebSocket}.
-    \item Dữ liệu từ Server sau đó được phân phối theo thời gian thực tới các nền tảng khách hàng (Clients) bao gồm: \textbf{Web Dashboard} (xây dựng bằng React), \textbf{Mobile App} (xây dựng bằng React Native), và các script Python (dùng để stress test hoặc trích xuất số liệu phân tích).
+    \item Mạch Gateway kết nối Internet thông qua Wi-Fi ở chế độ trạm (STA) và truyền dữ liệu tới máy chủ trung tâm thông qua giao thức \textbf{WebSocket (WS/WSS)}.
+    \item Tại máy chủ Node.js, các khung MSBIN được giải mã thành JSON chuẩn, lưu vào cơ sở dữ liệu \textbf{SQLite (WAL)} và phân phối thời gian thực tới các ứng dụng khách: \textbf{Web Dashboard} (React), \textbf{Mobile App} (React Native) và các công cụ kiểm thử Python.
 \end{itemize}
 
 Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu thập dữ liệu rải rác ngoài thực địa, vừa giảm tải xử lý cho mạch Mesh trung tâm, đồng thời cung cấp được đa dạng phương thức giám sát từ cục bộ (OLED/TFT) đến toàn cầu (Web/App).
@@ -419,7 +421,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{A) Vi điều khiển ESP32}
     \textbf{Vi điều khiển ESP32}
 
-    ESP32 là một dòng vi điều khiển tích hợp module Wi-Fi và Bluetooth hiệu suất cao, giá thành thấp, được sản xuất bởi Espressif Systems. Với khả năng xử lý mạnh mẽ, ESP32 phù hợp cho các ứng dụng IoT, đặc biệt là các ứng dụng yêu cầu khả năng giao tiếp không dây mạnh mẽ và đáng tin cậy.
+    ESP32 là một dòng vi điều khiển tích hợp module Wi-Fi và Bluetooth hiệu suất cao, giá thành thấp, được sản xuất bởi Espressif Systems~\cite{ESP32_TRM}. Với khả năng xử lý mạnh mẽ, ESP32 phù hợp cho các ứng dụng IoT, đặc biệt là các ứng dụng yêu cầu khả năng giao tiếp không dây mạnh mẽ và đáng tin cậy.
     \begin{table}[H]
         \centering
         \caption{Thông số kỹ thuật ESP32}
@@ -455,7 +457,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{B) Module RTC DS3231}
     \textbf{Module RTC DS3231}
 
-    DS3231 là một module đồng hồ thời gian thực (RTC) có độ chính xác cao, sử dụng dao động thạch anh tích hợp bên trong và bộ bù nhiệt độ. Nó cho phép đo thời gian chính xác đến từng giây, có pin dự phòng nên vẫn hoạt động trong điều kiện mất nguồn. DS3231 hỗ trợ giao tiếp I2C và thường được sử dụng trong các ứng dụng cần hẹn giờ, lưu trữ log theo thời gian thực.
+    DS3231 là một module đồng hồ thời gian thực (RTC) có độ chính xác cao, sử dụng dao động thạch anh tích hợp bên trong và bộ bù nhiệt độ~\cite{DS3231_Datasheet}. Nó cho phép đo thời gian chính xác đến từng giây, có pin dự phòng nên vẫn hoạt động trong điều kiện mất nguồn. DS3231 hỗ trợ giao tiếp I2C và thường được sử dụng trong các ứng dụng cần hẹn giờ, lưu trữ log theo thời gian thực.
 
     \begin{table}[H]
         \centering
@@ -491,7 +493,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
 
     SD Card là một giải pháp lưu trữ ngoài tiện lợi, thường được sử dụng trong các hệ thống nhúng để lưu dữ liệu một cách lâu dài và đáng tin cậy.
 
-    SD Card được giao tiếp với vi điều khiển thông qua chuẩn SPI – một giao tiếp nối tiếp tốc độ cao, dễ tích hợp và tương thích với cả ESP32 lẫn STM32.
+    SD Card được giao tiếp với vi điều khiển thông qua chuẩn SPI~\cite{SDCard_Spec} – một giao tiếp nối tiếp tốc độ cao, dễ tích hợp và tương thích với cả ESP32 lẫn STM32.
     \begin{table}[H]
         \centering
         \caption{Thông số kỹ thuật thẻ nhớ SD}
@@ -521,7 +523,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{D) Module mạch sạc IP5306}
     \textbf{Module mạch sạc IP5306}
 
-    IP5306 là một module quản lý nguồn tích hợp được thiết kế để sạc pin lithium và cung cấp đầu ra 5V cho các ứng dụng di động và thiết bị nhúng. Module này tích hợp các chức năng sạc pin, boost converter và power path management trong một chip duy nhất, giúp đơn giản hóa thiết kế mạch nguồn và tối ưu hiệu suất sử dụng pin.
+    IP5306 là một module quản lý nguồn tích hợp được thiết kế để sạc pin lithium và cung cấp đầu ra 5V cho các ứng dụng di động và thiết bị nhúng~\cite{IP5306_Datasheet}. Module này tích hợp các chức năng sạc pin, boost converter và power path management trong một chip duy nhất, giúp đơn giản hóa thiết kế mạch nguồn và tối ưu hiệu suất sử dụng pin.
 
     Module IP5306 hoạt động như một hệ thống quản lý nguồn thông minh với khả năng tự động chuyển đổi giữa chế độ sạc và xả. Khi có nguồn ngoài qua cổng USB Type-C, module sẽ tự động sạc pin và đồng thời cấp nguồn cho tải thông qua tính năng power path management. Khi không có nguồn ngoài, module sẽ sử dụng năng lượng từ pin và boost lên 5V để cấp cho hệ thống.
 
@@ -573,13 +575,13 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
         \item \textbf{Hiển thị trạng thái bằng LED:} Module tích hợp 4 đèn LED để hiển thị trạng thái nguồn, mức pin và trạng thái sạc/xả, giúp người dùng dễ dàng theo dõi tình trạng hệ thống.
     \end{itemize}
 
-    Trong hệ thống MSMS, module IP5306 đóng vai trò là khối quản lý nguồn chính, đảm bảo hệ thống có thể hoạt động độc lập với pin lithium trong thời gian dài, đồng thời tự động sạc pin khi có nguồn ngoài và cung cấp nguồn ổn định 5V cho các thành phần khác trong hệ thống.
+    Trong hệ thống MSEMS, module IP5306 đóng vai trò là khối quản lý nguồn chính, đảm bảo hệ thống có thể hoạt động độc lập với pin lithium trong thời gian dài, đồng thời tự động sạc pin khi có nguồn ngoài và cung cấp nguồn ổn định 5V cho các thành phần khác trong hệ thống.
 
     \item \phantomsection
     \addcontentsline{toc}{paragraph}{E) Pin Lithium Polymer}
     \textbf{Pin Lithium Polymer (LiPo)}
 
-    Pin Lithium Polymer là nguồn năng lượng chính của hệ thống MSMS, cung cấp điện năng cho toàn bộ thiết bị khi hoạt động độc lập không có nguồn điện lưới. Pin LiPo được sử dụng trong hệ thống có kích thước nhỏ gọn, trọng lượng nhẹ và có khả năng cung cấp dòng điện ổn định, rất phù hợp cho các ứng dụng IoT di động và thiết bị nhúng.
+    Pin Lithium Polymer là nguồn năng lượng chính của hệ thống MSEMS, cung cấp điện năng cho toàn bộ thiết bị khi hoạt động độc lập không có nguồn điện lưới. Pin LiPo được sử dụng trong hệ thống có kích thước nhỏ gọn, trọng lượng nhẹ và có khả năng cung cấp dòng điện ổn định, rất phù hợp cho các ứng dụng IoT di động và thiết bị nhúng.
 
     Pin LiPo hoạt động dựa trên nguyên lý hóa học của lithium-ion, với chất điện phân dạng polymer cho phép thiết kế pin dạng túi (pouch cell) mỏng và linh hoạt hơn so với pin lithium-ion dạng hình trụ truyền thống. Pin được tích hợp mạch bảo vệ PCM (Protection Circuit Module) để ngăn chặn các tình huống nguy hiểm như quá sạc, quá xả, ngắn mạch và quá dòng, đảm bảo an toàn trong quá trình sử dụng.
 
@@ -613,15 +615,15 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \end{figure}
     
     
-    Pin LiPo trong hệ thống MSMS được kết nối với module IP5306 thông qua đầu nối JST để quản lý quá trình sạc và xả. Khi có nguồn ngoài qua cổng USB Type-C của IP5306, pin sẽ được sạc với dòng điện tối đa 2.4A cho đến khi đạt điện áp 4.2V. Khi không có nguồn ngoài, pin sẽ cung cấp năng lượng cho hệ thống thông qua module IP5306, đảm bảo hệ thống có thể hoạt động liên tục trong thời gian dài mà không cần kết nối với nguồn điện lưới.
+    Pin LiPo trong hệ thống MSEMS được kết nối với module IP5306 thông qua đầu nối JST để quản lý quá trình sạc và xả. Khi có nguồn ngoài qua cổng USB Type-C của IP5306, pin sẽ được sạc với dòng điện tối đa 2.4A cho đến khi đạt điện áp 4.2V. Khi không có nguồn ngoài, pin sẽ cung cấp năng lượng cho hệ thống thông qua module IP5306, đảm bảo hệ thống có thể hoạt động liên tục trong thời gian dài mà không cần kết nối với nguồn điện lưới.
 
-    Với dung lượng 1500mAh và điện áp danh định 3.7V, pin có thể cung cấp năng lượng cho hệ thống MSMS trong nhiều giờ tùy thuộc vào mức tiêu thụ công suất của các thành phần. Ở kịch bản Peak với hai cảm biến hoạt động đồng thời ở mức tiêu thụ cao nhất, pin có thể duy trì hoạt động khoảng 1.9 giờ. Trong điều kiện sử dụng thực tế với các chế độ tiết kiệm năng lượng, thời gian hoạt động có thể kéo dài từ 5.1 đến 6.9 giờ. Module IP5306 sẽ tự động quản lý chu kỳ sạc/xả và bảo vệ pin khỏi các tình huống nguy hiểm, kéo dài tuổi thọ và đảm bảo an toàn cho hệ thống.
+    Với dung lượng 1500mAh và điện áp danh định 3.7V, pin có thể cung cấp năng lượng cho hệ thống MSEMS trong nhiều giờ tùy thuộc vào mức tiêu thụ công suất của các thành phần. Ở kịch bản Peak với hai cảm biến hoạt động đồng thời ở mức tiêu thụ cao nhất, pin có thể duy trì hoạt động khoảng 1.9 giờ. Trong điều kiện sử dụng thực tế với các chế độ tiết kiệm năng lượng, thời gian hoạt động có thể kéo dài từ 5.1 đến 6.9 giờ. Module IP5306 sẽ tự động quản lý chu kỳ sạc/xả và bảo vệ pin khỏi các tình huống nguy hiểm, kéo dài tuổi thọ và đảm bảo an toàn cho hệ thống.
 
     \item \phantomsection
     \addcontentsline{toc}{paragraph}{F) Module màn hình OLED SSD1306}
     \textbf{Module màn hình OLED SSD1306}
 
-    SSD1306 là màn hình OLED (Organic Light Emitting Diode) với độ phân giải 128x64 pixel, sử dụng giao tiếp I2C hoặc SPI. Màn hình OLED có ưu điểm là tiêu thụ điện năng thấp, góc nhìn rộng, độ tương phản cao và có thể hiển thị trong điều kiện ánh sáng mạnh. SSD1306 rất phù hợp cho các ứng dụng IoT cần hiển thị thông tin trực quan với mức tiêu thụ năng lượng thấp.
+    SSD1306 là màn hình OLED (Organic Light Emitting Diode) với độ phân giải 128x64 pixel, sử dụng giao tiếp I2C hoặc SPI~\cite{SSD1306_Datasheet}. Màn hình OLED có ưu điểm là tiêu thụ điện năng thấp, góc nhìn rộng, độ tương phản cao và có thể hiển thị trong điều kiện ánh sáng mạnh. SSD1306 rất phù hợp cho các ứng dụng IoT cần hiển thị thông tin trực quan với mức tiêu thụ năng lượng thấp.
     \begin{table}[H]
         \centering
         \caption{Thông số kỹ thuật SSD1306}
@@ -655,7 +657,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{G) IC ổn áp AMS1117-3.3}
     \textbf{IC ổn áp AMS1117-3.3}
 
-    AMS1117-3.3 là IC ổn áp tuyến tính có khả năng cung cấp dòng điện lên đến 1A, được sử dụng để hạ điện áp từ nguồn pin xuống 3.3V để cấp nguồn cho ESP32 và các cảm biến. IC này có độ ổn định điện áp tốt, nhiễu thấp và giá thành rẻ, rất phù hợp cho các ứng dụng IoT tiêu thụ điện năng thấp.
+    AMS1117-3.3 là IC ổn áp tuyến tính có khả năng cung cấp dòng điện lên đến 1A~\cite{AMS1117_Datasheet}, được sử dụng để hạ điện áp từ nguồn pin xuống 3.3V để cấp nguồn cho ESP32 và các cảm biến. IC này có độ ổn định điện áp tốt, nhiễu thấp và giá thành rẻ, rất phù hợp cho các ứng dụng IoT tiêu thụ điện năng thấp.
 
     \begin{table}[H]
         \centering
@@ -690,7 +692,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{H) Màn hình TFT ILI9341}
     \textbf{Màn hình TFT ILI9341}
 
-    ILI9341 là IC điều khiển màn hình màu tinh thể lỏng (TFT LCD) độ phân giải 240$\times$320 pixel, hỗ trợ hiển thị 262K màu. Trong dự án này, màn hình TFT được kết nối với mạch Gateway qua chuẩn giao tiếp SPI tốc độ cao để hiển thị trực quan dữ liệu thu thập được từ toàn bộ mạng Mesh. Với kích thước lớn và khả năng hiển thị đồ họa màu, TFT mang lại trải nghiệm quan sát tốt hơn so với màn hình OLED đơn sắc trên các node.
+    ILI9341 là IC điều khiển màn hình màu tinh thể lỏng (TFT LCD) độ phân giải 240$\times$320 pixel, hỗ trợ hiển thị 262K màu~\cite{ILI9341_Datasheet}. Trong dự án này, màn hình TFT được kết nối với mạch Gateway qua chuẩn giao tiếp SPI tốc độ cao để hiển thị trực quan dữ liệu thu thập được từ toàn bộ mạng Mesh. Với kích thước lớn và khả năng hiển thị đồ họa màu, TFT mang lại trải nghiệm quan sát tốt hơn so với màn hình OLED đơn sắc trên các node.
     
     \begin{table}[H]
         \centering
@@ -722,7 +724,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{I) IC mở rộng I/O PCF8574}
     \textbf{IC mở rộng I/O PCF8574}
 
-    PCF8574 là IC mở rộng cổng vào/ra (I/O Expander) 8 bit giao tiếp qua bus I2C. IC này giúp vi điều khiển có thêm 8 chân GPIO hai chiều chỉ bằng cách sử dụng 2 chân I2C (SDA, SCL), qua đó giải quyết triệt để tình trạng thiếu hụt chân trên ESP32. Trong hệ thống, PCF8574 được dùng để đọc trạng thái các nút bấm và điều khiển các ngõ ra trạng thái khác mà không làm tốn chân GPIO của mạch chính.
+    PCF8574 là IC mở rộng cổng vào/ra (I/O Expander) 8 bit giao tiếp qua bus I2C~\cite{PCF8574_Datasheet}. IC này giúp vi điều khiển có thêm 8 chân GPIO hai chiều chỉ bằng cách sử dụng 2 chân I2C (SDA, SCL), qua đó giải quyết triệt để tình trạng thiếu hụt chân trên ESP32. Trong hệ thống, PCF8574 được dùng để đọc trạng thái các nút bấm và điều khiển các ngõ ra trạng thái khác mà không làm tốn chân GPIO của mạch chính.
     
     \begin{table}[H]
         \centering
@@ -789,7 +791,7 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
     \addcontentsline{toc}{paragraph}{K) IC giao tiếp USB-to-Serial CH340C}
     \textbf{IC giao tiếp USB-to-Serial CH340C}
 
-    CH340C là một vi mạch chuyển đổi giao tiếp từ USB sang UART nối tiếp, thường được sử dụng trên các mạch nạp của ESP32. Đặc điểm nổi bật của CH340C là có sẵn bộ dao động thạch anh bên trong, giúp tiết kiệm không gian mạch và giảm chi phí linh kiện.
+    CH340C là một vi mạch chuyển đổi giao tiếp từ USB sang UART nối tiếp~\cite{CH340C_Datasheet}, thường được sử dụng trên các mạch nạp của ESP32. Đặc điểm nổi bật của CH340C là có sẵn bộ dao động thạch anh bên trong, giúp tiết kiệm không gian mạch và giảm chi phí linh kiện.
     
     \begin{table}[H]
         \centering
@@ -853,10 +855,10 @@ Cách phân lớp này giúp hệ thống vừa đảm bảo khả năng thu th�
 
 
 \subsection{Thiết kế chi tiết hệ thống}
-Trong dự án này, phần cứng được chia làm 2 thành phần mạch độc lập: \textbf{Mạch MSMS Node} và \textbf{Mạch Gateway}. 
+Trong dự án này, phần cứng được chia làm 2 thành phần mạch độc lập: \textbf{Mạch MSEMS Node} và \textbf{Mạch Gateway}. 
 
-\subsubsection{Thiết kế phần cứng mạch MSMS Node}
-Mạch MSMS Node có chức năng thu thập dữ liệu cảm biến, hiển thị cục bộ và truyền tải lên mạng Mesh. Mạch tích hợp nhiều linh kiện quan trọng như thẻ nhớ SD Card, RTC DS3231, IC nạp CH340C và các khối đóng ngắt nguồn bằng MOSFET (AO3400, AO3401).
+\subsubsection{Thiết kế phần cứng mạch MSEMS Node}
+Mạch MSEMS Node có chức năng thu thập dữ liệu cảm biến, hiển thị cục bộ và truyền tải lên mạng Mesh. Mạch tích hợp nhiều linh kiện quan trọng như thẻ nhớ SD Card, RTC DS3231, IC nạp CH340C và các khối đóng ngắt nguồn bằng MOSFET (AO3400, AO3401).
 
 \paragraph{A. Tính toán đáp ứng công suất nguồn} \mbox{}\\
 Hệ thống được cấp nguồn từ pin lithium thông qua module quản lý nguồn IP5306. Module IP5306 có khả năng sạc pin và cung cấp đầu ra 5V ổn định cho hệ thống. Điện áp 5V từ IP5306 được hạ xuống 3.3V thông qua IC ổn áp tuyến tính AMS1117-3.3 để cấp nguồn cho ESP32 và các cảm biến hoạt động ở mức điện áp 3.3V.
@@ -867,8 +869,8 @@ AMS1117-3.3 là IC ổn áp tuyến tính có khả năng cung cấp dòng đi�
 \textbf{Phân tích công suất:}
 \begin{table}[H]
     \centering
-    \caption{Bảng tính toán công suất nguồn Node MSMS ở kịch bản Peak}
-    \label{tab:power_peak_msms}
+    \caption{Bảng tính toán công suất nguồn Node MSEMS ở kịch bản Peak}
+    \label{tab:power_peak_MSEMS}
     \renewcommand{\arraystretch}{1.3}
     \makebox[\textwidth][c]{%
     \begin{tabular}{|l|c|c|c|}
@@ -923,7 +925,7 @@ Trong thực tế, nhờ các chế độ tiết kiệm năng lượng (như đ�
 Khối MCU đóng vai trò là bộ não trung tâm, chịu trách nhiệm điều phối toàn bộ các hoạt động thu thập, xử lý và truyền tải dữ liệu của thiết bị. Khối này bao gồm các thành phần cốt lõi sau:
 
 \begin{itemize}
-    \item \textbf{Module ESP32-WROOM-32:} Đây là khối vi điều khiển chính (SoC) do Espressif phát triển, được trang bị bộ vi xử lý Tensilica Xtensa Dual-Core 32-bit LX6 với xung nhịp lên đến 240 MHz. Vi điều khiển này tích hợp bộ nhớ SRAM 520 KB và Flash 4 MB, cung cấp không gian tính toán rộng rãi để chạy hệ điều hành thời gian thực FreeRTOS song song với các tiến trình mạng. Điểm mạnh lớn nhất của module là khả năng hỗ trợ native kết nối Wi-Fi 802.11 b/g/n và Bluetooth BLE. Trong dự án này, ESP32 đảm nhận nhiệm vụ giao tiếp với các cảm biến ngoại vi (qua I2C, UART, OneWire), xử lý thuật toán định tuyến cấu trúc mạng ESP-Mesh-Lite, đóng gói dữ liệu JSON và giám sát trạng thái năng lượng hệ thống.
+    \item \textbf{Module ESP32-WROOM-32:} Đây là khối vi điều khiển chính (SoC) do Espressif phát triển, được trang bị bộ vi xử lý Tensilica Xtensa Dual-Core 32-bit LX6 với xung nhịp lên đến 240 MHz. Vi điều khiển này tích hợp bộ nhớ SRAM 520 KB và Flash 4 MB, cung cấp không gian tính toán rộng rãi để chạy hệ điều hành thời gian thực FreeRTOS song song với các tiến trình mạng. Điểm mạnh lớn nhất của module là khả năng hỗ trợ native kết nối Wi-Fi 802.11 b/g/n và Bluetooth BLE. Trong dự án này, ESP32 đảm nhận nhiệm vụ giao tiếp với các cảm biến ngoại vi (qua I2C, UART, Pulse), xử lý định tuyến mạng ESP-Mesh-Lite, đóng gói khung dữ liệu nhị phân MSBIN kèm bản tin điều khiển NDJSON và giám sát trạng thái năng lượng hệ thống.
     
     \item \textbf{Header nạp chương trình (JP 1x4):} Thay vì tích hợp trực tiếp IC chuyển đổi USB-to-Serial (như CP2102 hay CH340) lên bo mạch giống các KIT phát triển thông thường, mạch được thiết kế tối ưu với một header 4 chân (RX0, TX0, +3V3, GND). Khi cần nạp firmware mới hoặc theo dõi Serial Monitor (debug), người dùng chỉ cần cắm một mạch nạp rời vào header này. Giải pháp thiết kế tách rời mang lại hai lợi ích lớn: thứ nhất là tiết kiệm không gian PCB và tối giản chi phí sản xuất hàng loạt; thứ hai là loại bỏ hoàn toàn dòng tiêu thụ tĩnh (quiescent current) của IC giao tiếp USB, giúp thiết bị tối ưu hóa tối đa năng lượng và kéo dài thời gian hoạt động của pin lithium trên hiện trường.
 \end{itemize}
@@ -1025,9 +1027,9 @@ Khối này thiết kế các cổng kết nối cảm biến độc lập (IDC)
 \end{figure}
 
 \subsubsection{Thiết kế phần cứng mạch Gateway}
-Mạch Gateway đóng vai trò là trạm điều khiển trung tâm và là nút gốc (Root proxy) thu gom toàn bộ dữ liệu từ các Node MSMS trong mạng Mesh để đồng bộ lên máy chủ đám mây. Thiết kế phần cứng của mạch Gateway tập trung tối đa vào hiệu năng xử lý tốc độ cao, khả năng quản trị băng thông lớn và kết nối mạng diện rộng ổn định. Khác biệt hoàn toàn so với các Node cảm biến vốn chạy bằng pin và có chu kỳ ngủ sâu để tiết kiệm năng lượng, mạch Gateway luôn hoạt động trong trạng thái cắm nguồn liên tục. Yêu cầu này xuất phát từ việc vi điều khiển trên Gateway phải duy trì hiệu suất hoạt động của CPU ở mức cao nhằm liên tục tiếp nhận luồng dữ liệu thô, phân tích cú pháp cJSON phức tạp, quản lý kết nối bảo mật WebSocket lên Cloud và đồng thời vẽ giao diện đồ họa. 
+Mạch Gateway đóng vai trò là trạm điều khiển trung tâm và là nút gốc (Root proxy) thu gom toàn bộ dữ liệu từ các Node MSEMS trong mạng Mesh để đồng bộ lên máy chủ đám mây. Thiết kế phần cứng của mạch Gateway tập trung tối đa vào hiệu năng xử lý tốc độ cao, khả năng quản trị băng thông lớn và kết nối mạng diện rộng ổn định. Khác biệt hoàn toàn so với các Node cảm biến vốn chạy bằng pin và có chu kỳ ngủ sâu để tiết kiệm năng lượng, mạch Gateway luôn hoạt động trong trạng thái cắm nguồn liên tục. Yêu cầu này xuất phát từ việc vi điều khiển trên Gateway phải duy trì hiệu suất hoạt động của CPU ở mức cao nhằm liên tục tiếp nhận luồng dữ liệu thô, phân tích cú pháp cJSON phức tạp, quản lý kết nối bảo mật WebSocket lên Cloud và đồng thời vẽ giao diện đồ họa. 
 
-Để đáp ứng truyền thông thời gian thực với độ trễ cực thấp, Gateway giao tiếp với mạch MSMS Root thông qua chuẩn truyền thông nối tiếp UART với tốc độ Baudrate rất cao, đạt mức $\ge$ 921,600 bps. Tốc độ này đảm bảo không xảy ra hiện tượng nghẽn cổ chai vật lý khi có nhiều Node con đồng thời gửi dữ liệu về. Song song với việc đẩy dữ liệu lên Cloud qua Wi-Fi, phần cứng Gateway còn được tích hợp màn hình màu TFT ILI9341 giao tiếp qua bus SPI tốc độ cao (lên đến 40 MHz) kết hợp với thư viện đồ họa LVGL để trực quan hóa dữ liệu dưới dạng các biểu đồ thời gian thực trực quan cho người vận hành. Đồng thời, một khe cắm thẻ nhớ Micro SD chuyên dụng (giao tiếp qua SPI) cũng được thiết kế để thực hiện việc ghi log dữ liệu lịch sử cục bộ, đóng vai trò như một bộ nhớ đệm dự phòng chống mất mát dữ liệu khi mất kết nối Internet. 
+Để đáp ứng truyền thông thời gian thực với độ trễ cực thấp, Gateway giao tiếp với mạch MSEMS Root thông qua chuẩn truyền thông nối tiếp UART với tốc độ Baudrate rất cao, đạt mức $\ge$ 921,600 bps. Tốc độ này đảm bảo không xảy ra hiện tượng nghẽn cổ chai vật lý khi có nhiều Node con đồng thời gửi dữ liệu về. Song song với việc đẩy dữ liệu lên Cloud qua Wi-Fi, phần cứng Gateway còn được tích hợp màn hình màu TFT ILI9341 giao tiếp qua bus SPI tốc độ cao (lên đến 40 MHz) kết hợp với thư viện đồ họa LVGL để trực quan hóa dữ liệu dưới dạng các biểu đồ thời gian thực trực quan cho người vận hành. Đồng thời, một khe cắm thẻ nhớ Micro SD chuyên dụng (giao tiếp qua SPI) cũng được thiết kế để thực hiện việc ghi log dữ liệu lịch sử cục bộ, đóng vai trò như một bộ nhớ đệm dự phòng chống mất mát dữ liệu khi mất kết nối Internet. 
 
 \paragraph{A. Tính toán đáp ứng công suất nguồn Gateway} \mbox{}\\
 Vì Gateway có đặc thù hoạt động liên tục 24/7 và phải nuôi các thành phần ngoại vi tiêu thụ công suất lớn (như đèn nền màn hình màu TFT ILI9341, IC giao tiếp dòng cao, và thẻ nhớ SD trong các phiên ghi đọc liên tục), thiết kế mạch không sử dụng pin lithium làm nguồn chính mà thay vào đó sử dụng nguồn cấp trực tiếp từ Adapter 5V thông qua cổng Type-C hoặc Header nguồn chuyên dụng. Điện áp đầu vào 5V này sẽ được phân tách thành hai nhánh nguồn: một nhánh 5V cấp trực tiếp cho các linh kiện dòng lớn và một nhánh hạ áp xuống 3.3V thông qua IC ổn áp tuyến tính AMS1117-3.3 để nuôi vi điều khiển ESP32 cùng các IC logic.
@@ -1108,7 +1110,7 @@ Khối Peripheral của Gateway rất đa dạng do mạch đảm nhận vai tr�
     \item \textbf{Module Thẻ nhớ SD (SD\_Card):} Kết nối qua bus SPI độc lập (MOSI1, MISO1, SCK1, CS\_SD) với các điện trở kéo lên 10k$\Omega$. Chức năng chính là lưu trữ (ghi log) toàn bộ dữ liệu thu thập từ mạng Mesh xuống thẻ nhớ định kỳ.
     \item \textbf{RTC DS3231:} Đồng hồ thời gian thực giao tiếp qua I2C, duy trì và cung cấp nhãn thời gian (timestamp) chính xác tuyệt đối để lưu file CSV vào thẻ nhớ.
     \item \textbf{IC mở rộng I/O PCF8574DW:} Do số lượng ngoại vi quá lớn làm cạn kiệt chân GPIO của ESP32, mạch sử dụng IC mở rộng I/O qua chuẩn I2C. Bốn chân đầu ra của PCF8574 được dùng để điều khiển dàn 4 LED báo trạng thái trực quan.
-    \item \textbf{Giao tiếp UART MSMS Root:} Giao tiếp UART tốc độ cao (TX2, RX2) dùng để truyền nhận dữ liệu với mạch MSMS Root được nối ra header cắm. Các đường truyền này cũng được trích xuất qua cụm LED báo để theo dõi trực quan luồng traffic.
+    \item \textbf{Giao tiếp UART MSEMS Root:} Giao tiếp UART tốc độ cao (TX2, RX2) dùng để truyền nhận dữ liệu với mạch MSEMS Root được nối ra header cắm. Các đường truyền này cũng được trích xuất qua cụm LED báo để theo dõi trực quan luồng traffic.
 \end{itemize}
 
 \paragraph{C. Layout PCB mạch Gateway} \mbox{}\\
@@ -1148,15 +1150,15 @@ Thiết kế PCB của Gateway được bố trí mật độ cao nhằm nhồi 
 
 \subsubsection{Thiết kế Firmware}
 
-\paragraph{A. Thiết kế Firmware MSMS} \mbox{}\\
+\paragraph{A. Thiết kế Firmware MSEMS} \mbox{}\\
 
 Trong dự án này, ESP32 được sử dụng làm bộ xử lý trung tâm của hệ thống, đảm nhận việc đọc dữ liệu từ các cảm biến và truyền tải lên mạng Mesh. Firmware của ESP32 được thiết kế theo kiến trúc phân lớp (layered architecture) với sự phân tách rõ ràng giữa các tầng ứng dụng, hệ điều hành, thư viện, driver và phần cứng vật lý.
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=1\textwidth]{Images/MSMS_Architecture.png}
+    \includegraphics[width=1\textwidth]{Images/MSEMS_Architecture.png}
     \captionsetup{font=small}
-    \caption{Sơ đồ kiến trúc phần mềm MSMS.}
+    \caption{Sơ đồ kiến trúc phần mềm MSEMS.}
 \end{figure}
 
 \textbf{Kiến trúc phân lớp của hệ thống}
@@ -1164,7 +1166,7 @@ Trong dự án này, ESP32 được sử dụng làm bộ xử lý trung tâm c�
 Sơ đồ mô tả kiến trúc firmware được tổ chức thành các tầng (Layer) và khối chức năng rõ ràng, đảm bảo tính đóng gói và dễ dàng mở rộng. Hệ thống bao gồm 6 thành phần chính:
 
 \begin{enumerate}
-    \item \textbf{Tầng tác vụ ứng dụng (Application Tasks):} Chạy trên nền hệ điều hành thời gian thực FreeRTOS, chịu trách nhiệm thực thi song song các luồng công việc như giao diện người dùng, đọc cảm biến, quản lý trạng thái mạng và giao tiếp UART.
+    \item \textbf{Tầng tác vụ ứng dụng (Application Tasks):} Chạy trên nền hệ điều hành thời gian thực FreeRTOS~\cite{FreeRTOS_ESPIDF}, chịu trách nhiệm thực thi song song các luồng công việc như giao diện người dùng, đọc cảm biến, quản lý trạng thái mạng, cập nhật từ xa (FOTA~\cite{ESP_IDF_OTA}) và giao tiếp UART.
     
     \item \textbf{Tầng Giao diện người dùng (UI Layer):} Chịu trách nhiệm tương tác với người dùng, bao gồm \texttt{MenuSystem} (lưu trữ cây thư mục), \texttt{ScreenManager} (hiển thị giao diện lên OLED) và \texttt{ButtonManager} (xử lý tín hiệu nút bấm vật lý).
     
@@ -1195,14 +1197,14 @@ FreeRTOS quản lý đa nhiệm với các Task tiêu biểu sau:
     
     \item \textbf{\texttt{readDataSensorTask()}:} Được sinh ra và giải phóng động dưới sự kiểm soát của `FunctionManager`. Khi có yêu cầu, tác vụ này sẽ truy vấn driver cảm biến tương ứng trên cổng phần cứng, thu thập giá trị đo đạc vật lý và đẩy kết quả về bộ đệm dữ liệu.
     
-    \item \textbf{\texttt{MeshTasks} (\texttt{mesh\_data} \& \texttt{mesh\_connection}):} Nhóm tác vụ nền chịu trách nhiệm duy trì liên kết nội bộ giữa các Node MSMS, tự động định tuyến cấu trúc mạng Mesh, đồng thời đóng gói dữ liệu đo lường thành chuẩn JSON Telemetry và gửi qua socket UDP đến địa chỉ của Root Node.
+    \item \textbf{\texttt{MeshTasks} (\texttt{mesh\_data} \& \texttt{mesh\_connection}):} Nhóm tác vụ nền chịu trách nhiệm duy trì liên kết nội bộ giữa các Node MSEMS, tự động định tuyến cấu trúc mạng Mesh, đồng thời đóng gói dữ liệu đo lường thành khung nhị phân \textbf{MSBIN v4} (cho từng cổng cảm biến) và trạng thái \textbf{MSBIN v5} rồi truyền tin cậy qua \textbf{TCP socket (cổng 8070)} tới địa chỉ của Root Node.
     
     \item \textbf{\texttt{UARTTasks} (\texttt{uart\_rx} \& \texttt{uart\_tx}):} Đảm nhận truyền thông nối tiếp tốc độ cao với Gateway. Tác vụ này liên tục nhận và kiểm tra nhịp tim từ Gateway để quyết định vai trò hoạt động (Role Switch), đồng thời đóng vai trò làm hàng đợi đệm trung chuyển gói tin dữ liệu từ mạng Mesh xuống Gateway.
 \end{itemize}
 
 \textbf{Luồng hoạt động theo vai trò mạng (Mesh Roles)}
 
-Hệ thống MSMS hỗ trợ việc linh hoạt chuyển đổi vai trò giữa ROOT và NODE. Cụ thể, thiết bị liên tục lắng nghe giao tiếp UART từ Gateway để điều hướng các luồng thực thi:
+Hệ thống MSEMS hỗ trợ việc linh hoạt chuyển đổi vai trò giữa ROOT và NODE. Cụ thể, thiết bị liên tục lắng nghe giao tiếp UART từ Gateway để điều hướng các luồng thực thi:
 
 \begin{figure}[H]
     \centering
@@ -1210,11 +1212,11 @@ Hệ thống MSMS hỗ trợ việc linh hoạt chuyển đổi vai trò giữa 
     \captionsetup{font=small}
     \caption{Sơ đồ chuyển đổi vai trò (Role Switch) thông qua UART.}
 \end{figure}
-Sơ đồ chuyển đổi vai trò mô tả chi tiết cơ chế hoạt động cốt lõi của \texttt{uart\_gateway\_rx\_task} trong việc định tuyến và quyết định cấu hình mạng của mỗi mạch MSMS. Đây là một luồng (task) hoạt động liên tục nhằm lắng nghe luồng dữ liệu qua cổng UART kết nối vật lý với trạm thu thập trung tâm (Gateway). Thay vì thiết lập cứng (hardcode) vai trò của từng thiết bị ngay từ khi nạp code, hệ thống sử dụng cơ chế cấp phát động vô cùng linh hoạt. Cụ thể, khi \texttt{uart\_gateway\_rx\_task} phân tích và nhận diện được chuỗi lệnh \texttt{"Start Root"} từ Gateway, nó sẽ lập tức kích hoạt hàm \texttt{wifi\_mesh\_join\_as\_root\_callback()}. Quá trình này sẽ tạm ngắt các luồng kết nối hiện tại, tái cấu hình vi điều khiển trở thành điểm gốc (ROOT node) của toàn bộ mạng ESP-Mesh-Lite, đồng thời mở các dịch vụ mạng như UDP Server để sẵn sàng đón nhận dữ liệu từ các NODE con trỏ về.
+Sơ đồ chuyển đổi vai trò mô tả chi tiết cơ chế hoạt động cốt lõi của \texttt{uart\_gateway\_rx\_task} trong việc định tuyến và quyết định cấu hình mạng của mỗi mạch MSEMS. Đây là một luồng (task) hoạt động liên tục nhằm lắng nghe luồng dữ liệu qua cổng UART kết nối vật lý với trạm thu thập trung tâm (Gateway). Thay vì thiết lập cứng (hardcode) vai trò của từng thiết bị ngay từ khi nạp code, hệ thống sử dụng cơ chế cấp phát động vô cùng linh hoạt. Cụ thể, khi \texttt{uart\_gateway\_rx\_task} phân tích và nhận diện được chuỗi lệnh \texttt{"Start Root"} từ Gateway, nó sẽ lập tức kích hoạt hàm \texttt{wifi\_mesh\_join\_as\_root\_callback()}. Quá trình này sẽ tạm ngắt các luồng kết nối hiện tại, tái cấu hình vi điều khiển trở thành điểm gốc (ROOT node) của toàn bộ mạng ESP-Mesh-Lite, đồng thời khởi tạo dịch vụ \textbf{TCP Server (cổng 8070)} để sẵn sàng tiếp nhận kết nối và khung dữ liệu từ các NODE con trỏ về.
 
-Bên cạnh quá trình thăng cấp (promotion) lên ROOT, tính ổn định và liên tục của hệ thống được bảo vệ nghiêm ngặt thông qua cơ chế giám sát nhịp tim (Heartbeat). Khi đang hoạt động ở chế độ ROOT, mạch MSMS yêu cầu Gateway phải gửi liên tục chuỗi tín hiệu \texttt{"Connected"} với tần suất cao. Mỗi khi nhận được gói tin nhịp tim này, \texttt{uart\_gateway\_rx\_task} sẽ làm mới (reset) một bộ đếm thời gian an toàn (Software Watchdog). Tuy nhiên, nếu xảy ra các sự cố ngoài ý muốn như đứt cáp truyền thông, Gateway bị mất nguồn đột ngột hoặc treo hệ điều hành, dẫn đến việc MSMS bị mất kết nối nhịp tim vượt quá ngưỡng quy định là 1 giây, Watchdog sẽ lập tức được kích hoạt (nổ). 
+Bên cạnh quá trình thăng cấp (promotion) lên ROOT, tính ổn định và liên tục của hệ thống được bảo vệ nghiêm ngặt thông qua cơ chế giám sát nhịp tim (Heartbeat). Khi đang hoạt động ở chế độ ROOT, mạch MSEMS yêu cầu Gateway gửi định kỳ chuỗi tín hiệu \texttt{"Connected"} (mỗi 500~ms). Mỗi khi nhận được gói tin nhịp tim này, \texttt{uart\_gateway\_rx\_task} sẽ làm mới (reset) bộ đếm thời gian an toàn (Software Watchdog). Tuy nhiên, nếu xảy ra các sự cố ngoài ý muốn như đứt cáp truyền thông, Gateway bị mất nguồn đột ngột hoặc treo hệ điều hành, dẫn đến việc MSEMS bị mất kết nối nhịp tim vượt quá ngưỡng quy định (3~giây), Watchdog sẽ lập tức được kích hoạt. 
 
-Lúc này, hệ thống phần mềm nhận định Gateway đã mất khả năng xử lý và tiếp nhận dữ liệu. Để ngăn chặn tình trạng "nút thắt cổ chai" (bottleneck) – nơi thiết bị ROOT tiếp tục thu gom dữ liệu từ toàn bộ mạng Mesh nhưng lại không có lối thoát (có thể gây rò rỉ bộ nhớ hoặc mất trắng dữ liệu diện rộng), MSMS sẽ khởi chạy cơ chế tự bảo vệ. Hệ thống tự động gọi hàm \texttt{wifi\_mesh\_join\_as\_node\_callback()} để tước bỏ đặc quyền ROOT, giải phóng các tài nguyên mạng đang chiếm dụng, và lùi thiết bị về trạng thái làm một NODE thu thập thông thường. Ngay sau đó, thiết bị cùng với các NODE khác trong mạng sẽ khởi động tiến trình quét (scan) để tìm kiếm và kết nối vào một ROOT Node dự phòng khác đang hoạt động. Cơ chế tự phục hồi (Self-healing) và chuyển đổi dự phòng (Fail-over) linh hoạt này giúp loại bỏ nguy cơ gián đoạn do điểm lỗi cục bộ (Single Point of Failure), đảm bảo luồng dữ liệu công nghiệp luôn được duy trì an toàn và xuyên suốt.
+Lúc này, hệ thống phần mềm nhận định Gateway đã mất khả năng xử lý và tiếp nhận dữ liệu. Để ngăn chặn tình trạng "nút thắt cổ chai" (bottleneck) – nơi thiết bị ROOT tiếp tục thu gom dữ liệu từ toàn bộ mạng Mesh nhưng lại không có lối thoát (có thể gây rò rỉ bộ nhớ hoặc mất trắng dữ liệu diện rộng), MSEMS sẽ khởi chạy cơ chế tự bảo vệ. Hệ thống tự động gọi hàm \texttt{wifi\_mesh\_join\_as\_node\_callback()} để tước bỏ đặc quyền ROOT, giải phóng các tài nguyên mạng đang chiếm dụng, và lùi thiết bị về trạng thái làm một NODE thu thập thông thường. Ngay sau đó, thiết bị cùng với các NODE khác trong mạng sẽ khởi động tiến trình quét (scan) để tìm kiếm và kết nối vào một ROOT Node dự phòng khác đang hoạt động. Cơ chế tự phục hồi (Self-healing) và chuyển đổi dự phòng (Fail-over) linh hoạt này giúp loại bỏ nguy cơ gián đoạn do điểm lỗi cục bộ (Single Point of Failure), đảm bảo luồng dữ liệu công nghiệp luôn được duy trì an toàn và xuyên suốt.
 
 \begin{figure}[H]
     \centering
@@ -1222,7 +1224,7 @@ Lúc này, hệ thống phần mềm nhận định Gateway đã mất khả nă
     \captionsetup{font=small}
     \caption{Hoạt động ở trạng thái NODE.}
 \end{figure}
-Khi thiết bị đóng vai trò là một \textbf{NODE}, \texttt{mesh\_data\_task} sẽ lặp qua từng cổng cảm biến (Port 1, 2, 3) để gọi hàm \texttt{driver->read()}, thu thập các giá trị đo đạc và mã lỗi. Sau đó, nó đóng gói dữ liệu thành chuẩn JSON Telemetry, mở socket UDP và gửi dữ liệu này lên địa chỉ IP của mạch ROOT. Trong quá trình này, các tác vụ giao diện (Menu Navigation) vẫn hoạt động song song mượt mà trên FreeRTOS.
+Khi thiết bị đóng vai trò là một \textbf{NODE}, tác vụ thu thập cảm biến sẽ lặp qua từng cổng (Port 1, 2, 3) theo tần số cấu hình riêng, đóng gói dữ liệu thành khung nhị phân \textbf{MSBIN v4} (Direct \texttt{float32} cho 1--10~Hz hoặc Auto-Batch \texttt{int16} cho 11--10,000~Hz) cùng kênh trạng thái \textbf{MSBIN v5} (định kỳ 2~giây và tức thời khi có thay đổi sự kiện), rồi đẩy qua kết nối \textbf{TCP cổng 8070} (\texttt{TCP\_NODELAY}) lên địa chỉ của mạch ROOT. Trong quá trình này, các tác vụ giao diện (Menu Navigation) vẫn hoạt động song song mượt mà trên FreeRTOS.
 
 \begin{figure}[H]
     \centering
@@ -1230,37 +1232,95 @@ Khi thiết bị đóng vai trò là một \textbf{NODE}, \texttt{mesh\_data\_ta
     \captionsetup{font=small}
     \caption{Hoạt động ở trạng thái ROOT (Trung chuyển Dữ liệu).}
 \end{figure}
-Khi thiết bị đóng vai trò là \textbf{ROOT}, nó hoạt động như một cầu nối trung chuyển dữ liệu (Proxy). Mạch ngừng việc tự đọc cảm biến và thay vào đó chạy hai nhánh xử lý song song: nhánh nhận UDP sẽ liên tục lắng nghe và tiếp nhận gói tin từ các NODE con, sau đó đẩy vào hàng đợi \texttt{gateway\_rx\_queue}. Ở nhánh UART TX, thiết bị rút dữ liệu JSON từ hàng đợi này, làm sạch qua \texttt{ProcessingDataMesh\_ProcessFrame} rồi gửi thẳng xuống Gateway thông qua chuẩn UART. Nếu hàng đợi trống quá lâu, nó sẽ gửi bản tin \texttt{"No node"} xuống Gateway để báo cáo trạng thái.
+Khi thiết bị đóng vai trò là \textbf{ROOT}, nó hoạt động như một cầu nối trung chuyển dữ liệu (\textit{Zero-Re-Encoding Pass-Through}). Mạch chạy song song nhánh \textbf{TCP Server (cổng 8070)} lắng nghe tối đa 5 client trực tiếp (gửi lại bản tin \texttt{ACK} định kỳ $\ge$1500~ms và tự đóng kết nối treo sau 15~giây) để đưa các khung MSBIN/NDJSON vào hàng đợi \texttt{gateway\_queue} (độ sâu 24). Ở nhánh UART TX, thiết bị đẩy nguyên bản từng khung dữ liệu xuống Gateway ở tốc độ mặc định 921,600~bps, đồng thời tự phát khung trạng thái \textbf{MSBIN v3} định kỳ mỗi 3~giây (hoặc \texttt{"No node"} mỗi 1~giây khi hàng đợi rỗng).
 
-\textbf{Tổng quan Wi-Fi Mesh trong hệ thống MSMS}
-% TODO: Thêm hình mô tả topology mạng Wi-Fi Mesh giữa các node MSMS
+\textbf{Tổng quan Wi-Fi Mesh và Giao thức truyền dữ liệu MSBIN}
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.8\textwidth]{Images/mesh-routing-tables.png}
     \captionsetup{font=small}
-    \caption{Sơ đồ topology mạng Wi-Fi Mesh của các node MSMS.}
+    \caption{Sơ đồ topology mạng Wi-Fi Mesh của các node MSEMS.}
 \end{figure}
 
-Dự án đã triển khai thành công mạng cảm biến không dây dựa trên công nghệ \textbf{ESP-Mesh-Lite}. Thay vì bắt buộc mọi node phải kết nối trực tiếp đến một Access Point (AP) trung tâm (mô hình sao), Wi-Fi Mesh cho phép các thiết bị tự động liên kết, tạo thành một mạng lưới rộng lớn và tự khắc phục lỗi. Trong mô hình này, các thiết bị đóng vai trò như các nút trung gian, giúp mở rộng tầm phủ sóng mà không cần tăng công suất phát.
-
-Cấu trúc mạng Mesh thực tế của hệ thống MSMS được phân cấp như sau:
+Dự án đã triển khai thành công mạng cảm biến không dây dựa trên công nghệ \textbf{ESP-Mesh-Lite}~\cite{ESP_Mesh_Lite_Doc} với chế độ vận hành không tiết kiệm năng lượng vô tuyến (\texttt{WIFI\_PS\_NONE}, kênh 11) nhằm giữ độ trễ thấp và thông lượng ổn định:
 \begin{itemize}
-    \item \textbf{ROOT Node (Nút trung tâm)}: Đây là module MSMS được chỉ định kết nối vật lý trực tiếp với bảng mạch \textbf{Gateway} thông qua giao tiếp UART. ROOT Node đóng vai trò là điểm hội tụ dữ liệu của toàn mạng. Nó không trực tiếp đọc cảm biến mà chỉ nhận các gói tin UDP chứa dữ liệu đo lường từ các node con, sau đó làm Proxy chuyển tiếp (forward) toàn bộ luồng dữ liệu này xuống Gateway.
-    \item \textbf{Intermediate/Leaf Nodes (Nút đo lường)}: Các module MSMS được phân bố ở nhiều vị trí không gian khác nhau. Chúng thực hiện chức năng lấy mẫu cảm biến theo cấu hình riêng của từng trạm (Port 1, 2, 3), đóng gói dữ liệu thành chuẩn JSON (bao gồm địa chỉ IP nguồn, mức định tuyến, MAC và dữ liệu các đại lượng), rồi truyền qua giao thức mạng UDP hướng thẳng về địa chỉ IP của ROOT Node. Các node ở quá xa ROOT sẽ tự động kết nối và truyền dữ liệu bắc cầu qua các node trung gian (hop).
+    \item \textbf{ROOT Node (Nút trung tâm):} Kết nối vật lý trực tiếp với mạch \textbf{Gateway} qua UART tốc độ cao (921,600~bps, cấu hình Kconfig mở tới 5~Mbps). ROOT vận hành TCP Server tại cổng 8070, tiếp nhận các khung nhị phân MSBIN và dòng điều khiển NDJSON từ các node con rồi chuyển tiếp nguyên bản xuống Gateway mà không cần giải mã/mã hóa lại.
+    \item \textbf{Intermediate/Leaf Nodes (Nút đo lường):} Thu thập dữ liệu trên 3 cổng cảm biến độc lập, đóng gói theo mô hình 4 kênh (Port 1--3 dùng \textbf{MSBIN v4}; Kênh 4 sức khỏe nút dùng \textbf{MSBIN v5}) và duy trì kết nối TCP tin cậy tới ROOT (tự động kết nối lại theo cơ chế backoff 1--10~giây nếu quá 6~giây không nhận được ACK).
 \end{itemize}
 
-Luồng dữ liệu thực tế đang chạy trong mạng:
+\textbf{Đặc tả khung nhị phân MSBIN (v4 / v5 / v3) và Dual-Mode Framing}
+
+Trên cả đường truyền TCP (Node $\leftrightarrow$ Root) và UART (Root $\leftrightarrow$ Gateway), hệ thống hỗ trợ đồng thời hai loại khung (\textit{Dual-Mode Framing}): (1) \textbf{Khung nhị phân MSBIN} dùng cho luồng telemetry tốc độ cao, bắt đầu bằng 2~byte đồng bộ \texttt{0xAA 0x55}, tiếp theo là 2~byte \texttt{payload\_len} (Little-Endian, kích thước toàn khung tối đa 900~byte), phần \texttt{payload} (byte đầu \texttt{p[0]} xác định phiên bản \texttt{ver} = 3, 4 hoặc 5) và kết thúc bằng 2~byte \textbf{CRC16-CCITT} (đa thức \texttt{0x1021}, giá trị khởi tạo \texttt{0xFFFF}); (2) \textbf{Bản tin NDJSON} bắt đầu bằng ký tự \texttt{\{} và kết thúc bằng \texttt{\textbackslash n}, dùng cho lệnh điều khiển hai chiều (\texttt{set\_mode}, \texttt{sync\_time}, \texttt{ota\_start}, \texttt{node\_power\_cmd}, \texttt{node\_actuator\_cmd}) và trao đổi lược đồ cảm biến động.
+
+Trong đó, \textbf{MSBIN v4} là khung dữ liệu cảm biến thống nhất cho dải tần từ 1~Hz đến 10,000~Hz với phần tiêu đề (header) cố định 32~byte như trình bày trong bảng~\ref{tab:msbin_v4_hdr} và quy luật gom mẫu thích ứng (Adaptive Batching) tại bảng~\ref{tab:msbin_v4_batch}:
+
+\begin{table}[H]
+    \centering
+    \caption{Cấu trúc Header của khung dữ liệu cảm biến MSBIN v4 (32~byte, Little-Endian)}
+    \label{tab:msbin_v4_hdr}
+    \small
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabular}{|c|c|c|l|p{6.6cm}|}
+    \hline
+    \textbf{Offset} & \textbf{Size} & \textbf{Kiểu} & \textbf{Trường} & \textbf{Mô tả} \\
+    \hline
+    0 & 1~B & \texttt{u8} & \texttt{ver} & Phiên bản khung: cố định \texttt{0x04} \\
+    1 & 1~B & \texttt{u8} & \texttt{flags} & \texttt{bit0}: Stress; \texttt{bit1}: Sóng Sine; \texttt{bit2}: \texttt{FMT\_FLOAT32}; \texttt{bit3}: \texttt{RTC\_VALID} \\
+    2 & 1~B & \texttt{u8} & \texttt{mesh\_level} & Cấp độ Node trong cây Mesh (2, 3, \dots) \\
+    3 & 1~B & \texttt{u8} & \texttt{port} & Cổng cảm biến vật lý (1..3) \\
+    4..9 & 6~B & \texttt{u8[6]} & \texttt{mac} & Địa chỉ MAC Wi-Fi STA của Node \\
+    10 & 1~B & \texttt{u8} & \texttt{sensor\_type} & Mã cảm biến (0=BME280, \dots, 6=HTU21D, 7=MPU9250) \\
+    11 & 1~B & \texttt{u8} & \texttt{field\_count} & Số trường dữ liệu trên mỗi mẫu (1..5) \\
+    12..13 & 2~B & \texttt{u16\_le} & \texttt{rate\_hz} & Tần số lấy mẫu/gửi của riêng cổng này (1..10,000~Hz) \\
+    14..15 & 2~B & \texttt{u16\_le} & \texttt{scale} & Hệ số chia khi dùng \texttt{int16} (1/10/100; =1 khi \texttt{float32}) \\
+    16..17 & 2~B & \texttt{u16\_le} & \texttt{sample\_count} & Số mẫu trong khung (1 ở Direct; 2..400 ở Auto-Batch) \\
+    18..21 & 4~B & \texttt{u32\_le} & \texttt{seq} & Bộ đếm thứ tự gói tăng dần độc lập theo cổng \\
+    22..29 & 8~B & \texttt{u64\_le} & \texttt{t0\_ms} & Mốc thời gian (epoch ms) của mẫu đầu tiên \\
+    30..31 & 2~B & \texttt{u16\_le} & \texttt{peak} & Biên độ đỉnh sóng kiểm thử (cảm biến thực = 0) \\
+    \hline
+    \end{tabular}
+\end{table}
+
+Phần thân (body) ngay sau 32~byte header chứa \texttt{field\_count $\times$ 4~byte} kiểu \texttt{float32\_le} khi ở chế độ Direct (\texttt{FMT\_FLOAT32 = 1}), hoặc \texttt{sample\_count $\times$ 2~byte} kiểu \texttt{int16\_le} khi ở chế độ Auto-Batch (\texttt{FMT\_FLOAT32 = 0}), trong đó giá trị thực bằng $\text{sample}/\text{scale}$ và thời điểm của mẫu thứ $i$ được tái tạo chính xác theo công thức $t_i = t_0 + i \times \frac{1000}{\text{rate\_hz}}$~(ms).
+
+\begin{table}[H]
+    \centering
+    \caption{Quy luật gom mẫu thích ứng (Adaptive Batching) của MSBIN v4}
+    \label{tab:msbin_v4_batch}
+    \small
+    \renewcommand{\arraystretch}{1.25}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{|c|c|c|c|c|c|}
+    \hline
+    \textbf{Dải tần số} & \textbf{Chế độ} & \textbf{Tốc độ gói} & \textbf{Số mẫu/gói} & \textbf{Kích thước khung} & \textbf{Băng thông/Port} \\
+    \hline
+    1--10~Hz & Direct (\texttt{float32}) & 1--10~pkt/s & 1 (2--5 trường) & 46--58~B & 46--580~B/s \\
+    11--1,000~Hz & Auto-Batch (\texttt{int16}) & 10~pkt/s & 2--100 & 42--238~B & 0.42--2.38~KB/s \\
+    1,001--5,000~Hz & Auto-Batch (\texttt{int16}) & 20~pkt/s & 51--250 & 140--538~B & 2.80--10.76~KB/s \\
+    5,001--10,000~Hz & Auto-Batch (\texttt{int16}) & 25~pkt/s & 201--400 & 440--838~B & 11.00--20.95~KB/s \\
+    \hline
+    \end{tabular}%
+    }
+\end{table}
+
+Bên cạnh \textbf{MSBIN v4}, hệ thống sử dụng hai phiên bản phụ trợ cho giám sát trạng thái thiết bị:
+\begin{itemize}
+    \item \textbf{MSBIN v5 (Node Status -- Kênh 4, tối thiểu 34~byte):} Header 28~byte chứa mức pin, trạng thái sạc, nguồn rail 5V/3.3V, \texttt{parent\_rssi}, mặt nạ trạng thái 3 cổng và 3 kênh Actuator (\texttt{io\_mask}), \texttt{uptime\_s}, \texttt{free\_heap\_kb} và danh sách mã lỗi \texttt{MRS\_*}. Bản tin được gửi định kỳ mỗi 2~giây và bắn tức thời (\texttt{event\_triggered = 1}) ngay khi có thay đổi trạng thái.
+    \item \textbf{MSBIN v3 (Root Status, tối thiểu 44~byte):} Do mạch ROOT phát mỗi 3~giây nhằm báo cáo kênh Wi-Fi, số node đang kết nối, mức đầy hàng đợi UART, số khung nhận/rớt và dung lượng RAM trống của nút gốc.
+\end{itemize}
+
+\textbf{Cơ chế tự động khám phá cảm biến động (\texttt{sensor\_schema\_info})}
+
+Để đạt trọn vẹn mục tiêu chuẩn hóa và mở rộng đa cảm biến mà không cần chỉnh sửa cứng mã nguồn phía máy chủ hay giao diện hiển thị, hệ thống triển khai cơ chế trao đổi lược đồ cảm biến động giữa Node và Backend Server:
 \begin{enumerate}
-    \item Mỗi \textbf{NODE} (lá hoặc trung gian) lấy mẫu cảm biến, đóng gói thành gói tin JSON Telemetry hoàn chỉnh.
-    \item \textbf{NODE} mở kết nối Socket UDP và bắn gói tin này ngược lên địa chỉ IP của \textbf{ROOT}.
-    \item Mạch \textbf{ROOT} nhận gói tin UDP, bóc tách thông tin định tuyến (Origin IP, MAC) và đưa JSON vào hàng đợi \texttt{gateway\_rx\_queue}.
-    \item Mạch \textbf{ROOT} rút JSON từ hàng đợi, xử lý làm sạch và truyền thẳng xuống \textbf{Gateway} thông qua giao tiếp UART tốc độ cao.
-    \item \textbf{Gateway} phân tích dữ liệu, hiển thị lên màn hình đồ họa lớn và lưu trữ toàn cục vào thẻ nhớ SD.
+    \item Khi Backend nhận một khung \textbf{MSBIN v4} mang mã \texttt{sensor\_type} chưa tồn tại trong bảng \texttt{SensorCatalog} (ví dụ một cảm biến mới tích hợp vào \texttt{SensorRegistry} của Node), Server tự động gửi bản tin NDJSON truy vấn xuống mạng Mesh: \texttt{\{"type":"sensor\_schema\_query","sensor\_type":<id>\}}.
+    \item Node nhận truy vấn sẽ gọi hàm \texttt{sensor\_registry\_build\_schema\_json()} để tuần tự hóa trực tiếp siêu dữ liệu của cảm biến từ bảng đăng ký \texttt{SensorRegistry} thành bản tin \texttt{sensor\_schema\_info} gồm: \texttt{sensor\_type}, tên định danh (\texttt{name}), tên hiển thị (\texttt{display\_name}), tần số khuyến nghị (\texttt{read\_freq\_hz}) và mảng \texttt{fields} (\texttt{key}, \texttt{label}, \texttt{unit}).
+    \item Backend lưu cấu trúc này vào bảng \texttt{SensorCatalog} trong SQLite và phát cập nhật tới Web Dashboard để giao diện tự động sinh nhãn trục, đơn vị và biểu đồ tương ứng cho loại cảm biến mới.
 \end{enumerate}
 
 \paragraph{B. Thiết kế Firmware Gateway} \mbox{}\\
 
-Firmware của Gateway đóng vai trò là bộ não điều phối trung tâm của toàn bộ hệ thống. Nhiệm vụ chính của nó là nhận luồng dữ liệu thô qua UART từ MSMS ROOT, xử lý, lưu trữ, và hiển thị giao diện đồ họa (GUI) cho người dùng thông qua màn hình cảm ứng.
+Firmware của Gateway đóng vai trò là cầu nối điều phối trung tâm của toàn bộ hệ thống. Nhiệm vụ chính của nó là duy trì bắt tay UART tốc độ cao với MSEMS ROOT, tiếp nhận nguyên bản các khung nhị phân MSBIN và lệnh NDJSON, lưu trữ dự phòng thẻ nhớ SD, đồng bộ thời gian thực, hiển thị giao diện đồ họa (GUI) trên màn hình cảm ứng và truyền dữ liệu lên Server qua WebSocket.
 
 \textbf{Kiến trúc phần mềm Gateway}
 
@@ -1271,19 +1331,19 @@ Firmware của Gateway đóng vai trò là bộ não điều phối trung tâm c
     \caption{Sơ đồ kiến trúc phần mềm Gateway.}
 \end{figure}
 
-Tương tự như Node MSMS, firmware Gateway cũng được thiết kế phân lớp để đảm bảo khả năng mở rộng:
+Tương tự như Node MSEMS, firmware Gateway cũng được thiết kế phân lớp để đảm bảo khả năng mở rộng:
 \begin{enumerate}
-    \item \textbf{Tầng tác vụ ứng dụng (Application Tasks):} Điều phối hệ thống thông qua các Task của FreeRTOS, bao gồm quản lý UART, hiển thị màn hình, và xử lý kết nối Web.
-    \item \textbf{Tầng Giao diện (UI Layer):} Chứa các logic đồ họa dựa trên thư viện \textbf{LVGL}, bao gồm \texttt{ScreenManager} đóng vai trò điều phối các màn hình hiển thị trực quan (số liệu đo đạc, biểu đồ, phần trăm pin).
-    \item \textbf{Tầng Cốt lõi (Core Layer):} Xử lý logic trung tâm. Bao gồm \texttt{Datamanager} (lưu cấu trúc dữ liệu toàn cục), \texttt{JsonHandle} (phân tích chuỗi dữ liệu JSON gửi lên từ mạng Mesh), và \texttt{SystemMonitor} (giám sát tài nguyên phần cứng như CPU, đo ADC pin).
-    \item \textbf{Tầng Mạng (Network Layer):} Cung cấp tính năng Web Server và \texttt{WSHandle} (WebSocket) cho phép theo dõi dữ liệu cảm biến trực tiếp theo thời gian thực qua trình duyệt.
-    \item \textbf{Tầng Lưu trữ (Storage \& File System):} Đóng vai trò cực kỳ quan trọng, sử dụng \texttt{MemoryManager} để ghi nối tiếp log (dưới dạng JSON/CSV) vào thẻ nhớ SD, và \texttt{SPIFFS} lưu các tệp tin tĩnh (HTML/CSS) hỗ trợ Web UI.
-    \item \textbf{Tầng Trình điều khiển (Drivers Layer):} Chứa các thư viện bậc thấp tương tác với vi mạch phần cứng như \texttt{DS3231} (RTC), giao tiếp màn hình TFT (qua SPI/I2C) và SD Card.
+    \item \textbf{Tầng tác vụ ứng dụng (Application Tasks):} Điều phối hệ thống thông qua các Task của FreeRTOS, phân tách rõ Core 1 cho giao tiếp UART tốc độ cao và các tác vụ mạng, hiển thị, lưu trữ.
+    \item \textbf{Tầng Giao diện (UI Layer):} Chứa các logic đồ họa dựa trên thư viện \textbf{LVGL}~\cite{LVGL_Doc}, bao gồm \texttt{ScreenManager} đóng vai trò điều phối các màn hình hiển thị trực quan (số liệu đo đạc, danh sách nút, phần trăm pin, trạng thái mạng).
+    \item \textbf{Tầng Cốt lõi (Core Layer):} Xử lý logic trung tâm gồm \texttt{Datamanager} (lưu cấu trúc dữ liệu toàn cục), \texttt{LinkListData} và \texttt{JsonHandle} (cập nhật trạng thái node và phân tích các lệnh điều khiển NDJSON), \texttt{FOTAManager} (cập nhật từ xa) và \texttt{SystemMonitor} (giám sát tải CPU, RAM, điện áp pin, nhiệt độ chip).
+    \item \textbf{Tầng Mạng (Network Layer):} Cung cấp \texttt{WebConfigWifi} (Captive Portal cấu hình Wi-Fi) và \texttt{WSHandle} (WebSocket Client hỗ trợ cả \texttt{ws://} qua mDNS nội bộ lẫn \texttt{wss://} mã hóa TLS tới Server).
+    \item \textbf{Tầng Lưu trữ (Storage \& File System):} Sử dụng \texttt{SdStorage}/\texttt{MemoryManager} để ghi đệm khung nhị phân \texttt{.msbin} và log sự kiện vào thẻ nhớ SD khi mất mạng, cùng \texttt{SPIFFS} lưu các tệp tin cấu hình giao diện Web nội bộ.
+    \item \textbf{Tầng Trình điều khiển (Drivers Layer):} Chứa các thư viện bậc thấp tương tác với vi mạch phần cứng như \texttt{DS3231} (RTC), màn hình TFT \texttt{ILI9341} (SPI), cảm ứng \texttt{XPT2046} và \texttt{SD Card}.
 \end{enumerate}
 
 \textbf{Luồng hoạt động chính của Gateway}
 
-Để xử lý khối lượng lớn công việc mà không bị nghẽn (non-blocking), Gateway chạy 3 luồng công việc (Task) trên nền FreeRTOS thực thi hoàn toàn song song:
+Để xử lý khối lượng lớn dữ liệu nhị phân tốc độ cao mà không bị nghẽn (non-blocking), Gateway tổ chức 3 nhóm tác vụ chính trên FreeRTOS chạy song song:
 
 \begin{figure}[H]
     \centering
@@ -1293,13 +1353,13 @@ Tương tự như Node MSMS, firmware Gateway cũng được thiết kế phân 
 \end{figure}
 
 \begin{itemize}
-    \item \textbf{Task Giao tiếp (\texttt{uart\_to\_node\_task}):} Luôn chạy ngầm để trao đổi "Nhịp tim" (gửi bản tin định kỳ \texttt{Start Root} / \texttt{Connected}) với board ROOT qua UART. Task này liên tục hứng dòng byte gửi lên, lọc bỏ các dòng tin báo trạng thái kết nối, bóc tách đoạn payload mang cấu trúc JSON chuẩn và đẩy thẳng vào hàng đợi \texttt{uplink\_queue}.
-    \item \textbf{Task Xử lý \& Mạng (\texttt{WebSocket\_Handler}):} Thường trực đọc dữ liệu từ \texttt{uplink\_queue}. Khi có tin đến, nó dùng bộ phân tích \texttt{cJSON} để đọc các giá trị. Từng thông số (nhiệt độ, độ ẩm...) của mỗi Node sẽ được bóc tách và đổ vào \texttt{Datamanager}. Song song đó, Task này sẽ gọi module để ghi dữ liệu ra thẻ SD, đồng thời phát quảng bá (broadcast) bản tin này tới tất cả các client đang theo dõi trên Web UI thông qua WebSocket.
-    \item \textbf{Task Màn hình (\texttt{SystemMonitor\_Task}):} Chịu trách nhiệm trực quan hóa dữ liệu cục bộ. Cứ mỗi 1 giây, hệ thống quét module \texttt{DS3231} để lấy giờ chuẩn xác, đo mức điện áp pin cấp cho Gateway, và gọi các API của LVGL để làm mới (refresh) giao diện hiển thị. Việc tách biệt luồng này đảm bảo màn hình luôn được thao tác mượt mà ngay cả khi đường truyền UART hoặc mạng Mesh đang tắc nghẽn.
+    \item \textbf{Task Giao tiếp (\texttt{uart\_to\_node\_task} -- chạy trên Core 1):} Duy trì bắt tay và nhịp tim (\texttt{"Start Root"} / \texttt{"Connected"} mỗi 500~ms) với board ROOT qua UART 921,600~bps (ngắt \texttt{IRAM | LEVEL2}, bộ đệm vòng RX 8192~byte). Task này sử dụng máy trạng thái Dual-Mode để tự động tách đồng thời khung nhị phân \textbf{MSBIN} (\texttt{0xAA 0x55} + kiểm tra CRC16) và dòng văn bản \textbf{NDJSON}, lọc bỏ chuỗi rỗng \texttt{"No node"}, rồi đẩy thẳng vào hàng đợi \texttt{uplink\_queue} (độ sâu 32).
+    \item \textbf{Task Xử lý \& Mạng (\texttt{WebSocket\_Handler}):} Đọc dữ liệu từ \texttt{uplink\_queue} và thực hiện kỹ thuật \textbf{MSBIN Coalescing} -- gom nối tiếp nhiều khung MSBIN đang sẵn có trong hàng đợi thành một gói \textbf{WebSocket Binary} duy nhất (tối đa 3500~byte, khoảng 4 khung 838~byte mỗi lần ghi TLS/TCP) giúp tối đa hóa thông lượng mà không thêm độ trễ khi nhàn rỗi. Đồng thời, Gateway ghi dự phòng khung nhị phân vào thẻ nhớ SD khi mất kết nối Server, phát định kỳ bản tin \texttt{gateway\_status} mỗi 5~giây và tiếp nhận lệnh điều khiển chiều xuống từ Server để chuyển tiếp qua UART tới ROOT.
+    \item \textbf{Task Màn hình (\texttt{SystemMonitor\_Task}):} Chịu trách nhiệm trực quan hóa dữ liệu cục bộ. Định kỳ hệ thống đọc \texttt{DS3231} để lấy thời gian chính xác, đo thông số hệ thống (CPU, RAM, pin) và cập nhật giao diện \textbf{LVGL}. Việc tách biệt luồng hiển thị khỏi luồng UART Core 1 đảm bảo màn hình luôn phản hồi mượt mà ngay cả khi mạng Mesh đang chạy tải cao.
 \end{itemize}
 \subsubsection{Thiết kế Software (Web Dashboard \& Mobile App)}
 
-Bên cạnh firmware chạy trên vi điều khiển, hệ thống còn được phát triển kèm theo một hệ sinh thái phần mềm hoàn chỉnh bao gồm Server trung tâm, Web Dashboard và Mobile App nhằm mục đích giám sát, điều khiển và lưu trữ dữ liệu tập trung.
+Bên cạnh firmware chạy trên vi điều khiển, hệ thống còn được phát triển kèm theo một hệ sinh thái phần mềm hoàn chỉnh bao gồm Backend Server trung tâm, Web Dashboard và Mobile App nhằm mục đích giải mã dữ liệu nhị phân, giám sát, điều khiển hai chiều và lưu trữ lịch sử tập trung.
 
 \textbf{Kiến trúc phần mềm hệ sinh thái}
 
@@ -1310,25 +1370,26 @@ Bên cạnh firmware chạy trên vi điều khiển, hệ thống còn được
     \caption{Sơ đồ kiến trúc phần mềm (Web Dashboard \& Mobile App).}
 \end{figure}
 
-Hệ thống được chia thành 3 khối chính:
+Hệ thống phần mềm phía máy chủ và người dùng gồm 3 khối chính:
 \begin{enumerate}
-    \item \textbf{Backend Server (Node.js \& MongoDB):}
+    \item \textbf{Backend Server (Node.js, WebSocket \& SQLite WAL):}
     \begin{itemize}
-        \item Cốt lõi của Backend là một máy chủ \textbf{WebSocket Server} viết bằng Node.js (\texttt{server.js}). Máy chủ này làm nhiệm vụ lắng nghe kết nối liên tục từ mạch Gateway. 
-        \item Khi Gateway đẩy các gói tin Telemetry (nhận từ UART) lên thông qua WebSocket, Backend sẽ bóc tách JSON, phân loại theo địa chỉ IP/MAC của từng Node và lưu lịch sử đo đạc vào cơ sở dữ liệu \textbf{MongoDB}.
-        \item Đồng thời, Backend cũng đóng vai trò là trạm trung chuyển (broadcast), lập tức đẩy dữ liệu real-time tới tất cả các client đang kết nối (Web/App).
+        \item Cốt lõi của Backend là máy chủ \textbf{Express + WebSocket Server}~\cite{RFC6455_WebSocket} viết bằng Node.js (\texttt{server.js}, cổng 9090), tiếp nhận kết nối thời gian thực từ các trạm Gateway và các ứng dụng khách (Web/Mobile).
+        \item Khi nhận gói \textbf{WebSocket Binary} từ Gateway, Backend gọi bộ tách khung \texttt{splitMsbinFrames()} để kiểm tra CRC16 và giải mã các khung \textbf{MSBIN v3/v4/v5} sang đối tượng JSON thống nhất, đồng thời tự động truy vấn \texttt{sensor\_schema\_query} nếu phát hiện loại cảm biến mới chưa có trong \texttt{SensorCatalog}.
+        \item Dữ liệu lịch sử được lưu trữ tập trung bằng hệ quản trị cơ sở dữ liệu nhúng \textbf{SQLite} (\texttt{mesh-data.sqlite}) kích hoạt chế độ \textbf{WAL (Write-Ahead Logging)}~\cite{SQLite_WAL} (\texttt{PRAGMA journal\_mode = WAL; synchronous = NORMAL}) cho phép đọc/ghi đồng thời không khóa lẫn nhau và gom giao dịch theo lô (25 batch hoặc 500~ms/transaction cho dữ liệu tốc độ cao). Các bảng dữ liệu chính gồm: \texttt{Data} (dữ liệu Direct 1--10~Hz), \texttt{HighRateBatches} (dữ liệu Auto-Batch $>$10~Hz), \texttt{NodesMeta} (trạng thái Node từ MSBIN v5), \texttt{Gateways} (trạng thái Root/Gateway), \texttt{SensorCatalog} (lược đồ cảm biến động), cùng \texttt{Firmwares} và \texttt{OtaJobs} (quản lý cập nhật FOTA).
+        \item Đồng thời, Backend cung cấp hệ thống REST API đầy đủ (\texttt{/api/nodes}, \texttt{/api/history/series}, \texttt{/api/highrate/batches}, \texttt{/api/sensors/catalog}, \texttt{/api/ota/*}, \dots) và đẩy dữ liệu trực tiếp (broadcast) qua WebSocket tới tất cả các client đang theo dõi.
     \end{itemize}
     
     \item \textbf{Web Dashboard (React.js):}
     \begin{itemize}
-        \item Được xây dựng trên nền tảng \textbf{React.js} kết hợp với bộ giao diện \textbf{Material UI} (phiên bản Vision UI Dashboard).
-        \item Giao diện hiển thị trực quan các biểu đồ (Line chart, Bar chart) thông qua thư viện \textbf{ApexCharts}, vẽ lại ngay lập tức trạng thái nhiệt độ, độ ẩm, nồng độ bụi mịn PM2.5/PM10, CO2, v.v. của toàn bộ các trạm trong mạng Mesh.
+        \item Được xây dựng trên nền tảng \textbf{React.js}~\cite{React_Doc} kết hợp với bộ giao diện \textbf{Material UI} (phiên bản Vision UI Dashboard) và thiết kế trực quan hóa dữ liệu theo nguyên tắc bảng điều khiển~\cite{Few_Dashboard2006}.
+        \item Giao diện tự động cập nhật danh mục cảm biến từ \texttt{SensorCatalog}, vẽ đồ thị thời gian thực (Line chart, High-Rate waveform) thông qua \textbf{ApexCharts}, hỗ trợ cấu hình tần số đọc/gửi từng cổng, điều khiển nguồn rail 5V/3.3V, Actuator, giải mã tệp \texttt{.msbin} từ thẻ SD và kích hoạt cập nhật FOTA từ xa.
     \end{itemize}
     
     \item \textbf{Mobile App (React Native):}
     \begin{itemize}
-        \item Ứng dụng di động được lập trình bằng \textbf{React Native} và khung làm việc \textbf{Expo}.
-        \item Quản lý trạng thái nội bộ bằng thư viện \textbf{Zustand} và sử dụng \textbf{React Query} để đồng bộ lịch sử dữ liệu từ Server. Nhờ tích hợp WebSocket, người dùng có thể mở điện thoại ra và xem các chỉ số an toàn môi trường một cách mượt mà và linh hoạt.
+        \item Ứng dụng di động được phát triển bằng \textbf{React Native} và khung làm việc \textbf{Expo}.
+        \item Quản lý trạng thái bằng \textbf{Zustand} kết nối đồng bộ cả WebSocket thời gian thực và REST API tới Backend Server, cho phép theo dõi thông số các Node/Gateway, xem lịch sử dữ liệu, quản lý tệp SD, cảnh báo vượt ngưỡng và kích hoạt OTA trực tiếp trên điện thoại.
     \end{itemize}
 \end{enumerate}
 \newpage
@@ -1344,13 +1405,13 @@ Hệ thống được chia thành 3 khối chính:
 
 Để đánh giá tính ổn định và khả năng mở rộng của hệ thống, quy trình kiểm thử được chia thành 4 giai đoạn chính:
 \begin{itemize}
-    \item \textbf{Kiểm thử cục bộ Node MSMS}: Đánh giá phần cứng, cảm biến, giao diện OLED và khả năng truyền UDP.
-    \item \textbf{Kiểm thử cục bộ Gateway}: Kiểm tra màn hình TFT, đồng hồ RTC, thẻ nhớ SD và năng lực xử lý JSON.
-    \item \textbf{Kiểm thử Software (Web \& App)}: Kiểm tra giao diện người dùng, kết nối WebSocket và cơ sở dữ liệu MongoDB.
+    \item \textbf{Kiểm thử cục bộ Node MSEMS}: Đánh giá phần cứng, cảm biến, giao diện OLED và khả năng truyền khung MSBIN qua TCP Mesh.
+    \item \textbf{Kiểm thử cục bộ Gateway}: Kiểm tra màn hình TFT, đồng hồ RTC, thẻ nhớ SD và năng lực tiếp nhận khung Dual-Mode (MSBIN/NDJSON) qua UART tốc độ cao.
+    \item \textbf{Kiểm thử Software (Web \& App)}: Kiểm tra giao diện người dùng, kết nối WebSocket (Binary/JSON) và cơ sở dữ liệu SQLite (WAL).
     \item \textbf{Kiểm thử tích hợp toàn hệ thống (End-to-End Test)}: Chạy đồng thời toàn bộ mạng Mesh, truyền dữ liệu từ cảm biến lên tận Web Dashboard và xác minh tính toàn vẹn của dữ liệu.
 \end{itemize}
 
-\subsection{Kiểm thử mạch Node MSMS}
+\subsection{Kiểm thử mạch Node MSEMS}
 
 \subsubsection{Kiểm thử phần cứng \& Cảm biến}
 \begin{itemize}
@@ -1359,35 +1420,35 @@ Hệ thống được chia thành 3 khối chính:
     \item \textbf{Kết quả}: Điện áp duy trì ở mức 3.3V cho MCU và 5V cho cảm biến khí. Các nút bấm phản hồi chính xác, không ghi nhận hiện tượng chạm chập hay nhấn đúp. Cảm biến đọc dữ liệu liên tục không bị treo đường truyền I2C.
 \end{itemize}
 
-\subsubsection{Kiểm thử Firmware (Menu \& Mesh UDP)}
+\subsubsection{Kiểm thử Firmware (Menu \& Mesh TCP / MSBIN)}
 \begin{itemize}
-    \item \textbf{Mục tiêu}: Trình điều khiển OLED SSD1306 hiển thị mượt mà; mạch MSMS có khả năng chuyển đổi vai trò (Role Switch) và gửi UDP thành công.
+    \item \textbf{Mục tiêu}: Trình điều khiển OLED SSD1306 hiển thị mượt mà; mạch MSEMS có khả năng chuyển đổi vai trò (Role Switch) và truyền khung MSBIN v4/v5 qua TCP cổng 8070 thành công.
     \item \textbf{Quy trình}: Sử dụng menu trên OLED để chuyển đổi cấu hình Port cảm biến. Cấp lệnh UART \texttt{"Start Root"} để kiểm tra khả năng tự động chuyển vai trò thành ROOT.
-    \item \textbf{Kết quả}: Giao diện OLED phản hồi tức thời. Thiết bị MSMS tự động phân mảnh mạng Mesh thành công: Node con đọc dữ liệu và gửi UDP chính xác tới địa chỉ IP của Node ROOT mà không bị rớt gói tin trong khoảng cách 15m (không vật cản).
+    \item \textbf{Kết quả}: Giao diện OLED phản hồi tức thời. Thiết bị MSEMS tự động thiết lập mạng Mesh thành công: Node con đọc dữ liệu, đóng gói MSBIN v4 và truyền qua TCP chính xác tới Node ROOT (có kiểm tra CRC16 và xác nhận ACK) mà không bị rớt gói tin trong khoảng cách 15m (không vật cản).
 \end{itemize}
 
 \subsection{Kiểm thử mạch Gateway}
 
 \subsubsection{Kiểm thử Màn hình TFT (LVGL) \& Giao tiếp UART}
 \begin{itemize}
-    \item \textbf{Mục tiêu}: Màn hình lớn TFT hiển thị đúng đồ họa LVGL; mạch Gateway nhận đủ và đúng dữ liệu JSON qua cổng UART tốc độ cao.
-    \item \textbf{Quy trình}: Viết script giả lập gửi dữ liệu JSON (đóng giả mạch ROOT) qua cổng UART vào Gateway với tần suất 1 giây/lần.
-    \item \textbf{Kết quả}: Module \texttt{uart\_to\_node\_task} của Gateway bóc tách JSON chính xác 100\%, không bị tràn bộ đệm (buffer overflow). Task \texttt{SystemMonitor} cập nhật số liệu lên màn hình TFT mượt mà, không xảy ra hiện tượng nhấp nháy hay giật lag.
+    \item \textbf{Mục tiêu}: Màn hình lớn TFT hiển thị đúng đồ họa LVGL; mạch Gateway nhận đủ và đúng khung nhị phân MSBIN cùng bản tin NDJSON qua cổng UART tốc độ cao (921,600~bps).
+    \item \textbf{Quy trình}: Chạy luồng gửi khung MSBIN v4/v5 và NDJSON từ mạch ROOT (hoặc script giả lập) qua cổng UART vào Gateway.
+    \item \textbf{Kết quả}: Module \texttt{uart\_to\_node\_task} trên Core 1 của Gateway tách khung Dual-Mode và kiểm tra CRC16 chính xác 100\%, không bị tràn bộ đệm (buffer overflow). Task \texttt{SystemMonitor} cập nhật số liệu lên màn hình TFT mượt mà, không xảy ra hiện tượng nhấp nháy hay giật lag.
 \end{itemize}
 
 \subsubsection{Kiểm thử RTC DS3231 \& Thẻ nhớ SD}
 \begin{itemize}
-    \item \textbf{Mục tiêu}: Thời gian thực được lưu chính xác khi mất điện; dữ liệu JSON được ghi thành file log hợp lệ vào thẻ nhớ.
-    \item \textbf{Kết quả}: Gắn pin CMOS cho mạch RTC, sau khi ngắt nguồn 24h mạch vẫn cập nhật đúng giờ. Các file log CSV/JSON được tạo tự động trên thẻ nhớ SD với đầy đủ payload cảm biến và mốc thời gian (Timestamp).
+    \item \textbf{Mục tiêu}: Thời gian thực được lưu chính xác khi mất điện; dữ liệu khung nhị phân MSBIN và log sự kiện được ghi hợp lệ vào thẻ nhớ.
+    \item \textbf{Kết quả}: Gắn pin CMOS cho mạch RTC, sau khi ngắt nguồn 24h mạch vẫn cập nhật đúng giờ. Các tệp dữ liệu \texttt{.msbin} được tạo tự động trên thẻ nhớ SD với đầy đủ payload cảm biến, mã kiểm tra CRC16 và mốc thời gian (Timestamp).
 \end{itemize}
 
 \subsection{Kiểm thử Hệ sinh thái Software (Web Dashboard \& Mobile App)}
 
 \subsubsection{Kiểm thử Web Dashboard \& WebSocket Server}
 \begin{itemize}
-    \item \textbf{Mục tiêu}: Đảm bảo Web Dashboard vẽ lại biểu đồ ngay lập tức (Real-time) khi có dữ liệu mới.
-    \item \textbf{Quy trình}: Mở Backend Node.js và Web React.js. Gửi 1000 gói tin JSON mô phỏng biến động nhiệt độ từ $25^\circ C$ đến $35^\circ C$ liên tục trong 1 phút vào WebSocket Server.
-    \item \textbf{Kết quả}: Server Node.js lưu trữ toàn bộ 1000 bản ghi vào MongoDB thành công. Trình duyệt Web React.js render các biểu đồ ApexCharts trơn tru, hiển thị sự thay đổi nhiệt độ theo thời gian thực với độ trễ (latency) dưới 50ms.
+    \item \textbf{Mục tiêu}: Đảm bảo WebSocket Server giải mã MSBIN chính xác, lưu bền vững vào SQLite (WAL) và Web Dashboard vẽ lại biểu đồ ngay lập tức (Real-time) khi có dữ liệu mới.
+    \item \textbf{Quy trình}: Mở Backend Node.js và Web React.js. Gửi 1000 gói tin mô phỏng biến động nhiệt độ từ $25^\circ C$ đến $35^\circ C$ liên tục trong 1 phút vào WebSocket Server.
+    \item \textbf{Kết quả}: Server Node.js giải mã và lưu trữ toàn bộ 1000 bản ghi vào cơ sở dữ liệu \textbf{SQLite (\texttt{mesh-data.sqlite}, chế độ WAL)} thành công mà không bị khóa đọc/ghi. Trình duyệt Web React.js render các biểu đồ ApexCharts trơn tru, hiển thị sự thay đổi nhiệt độ theo thời gian thực với độ trễ (latency) dưới 50ms.
 \end{itemize}
 
 \subsubsection{Kiểm thử Mobile App (React Native)}
@@ -1400,15 +1461,15 @@ Hệ thống được chia thành 3 khối chính:
 Bài test kiểm chứng toàn bộ quy trình: \textbf{Môi trường $\rightarrow$ Cảm biến $\rightarrow$ NODE $\rightarrow$ ROOT $\rightarrow$ Gateway $\rightarrow$ Server $\rightarrow$ Web/App}.
 
 \begin{enumerate}
-    \item \textbf{Thiết lập}: Bố trí 2 mạch MSMS (1 đóng vai trò NODE, 1 đóng vai trò ROOT nối với Gateway). Bật Web Dashboard trên PC.
+    \item \textbf{Thiết lập}: Bố trí 2 mạch MSEMS (1 đóng vai trò NODE, 1 đóng vai trò ROOT nối với Gateway). Bật Web Dashboard trên PC.
     \item \textbf{Thực thi}: Đặt một ly nước nóng (hoặc hơi sương) lại gần cảm biến BME280 tại mạch NODE.
     \item \textbf{Quan sát luồng dữ liệu}:
     \begin{itemize}
         \item Màn hình OLED của NODE hiển thị độ ẩm tăng dần từ $60\%$ lên $85\%$.
-        \item NODE tự động đóng gói số liệu $85\%$, gửi UDP tới ROOT.
-        \item ROOT nhận UDP, đẩy qua UART xuống Gateway.
-        \item Gateway tiếp nhận JSON qua UART, hiển thị $85\%$ lên màn hình TFT và lưu thẻ nhớ SD.
-        \item Gateway đẩy số liệu lên WebSocket Server.
+        \item NODE tự động đóng gói số liệu $85\%$ theo khung \textbf{MSBIN v4}, gửi qua \textbf{TCP} tới ROOT.
+        \item ROOT nhận khung MSBIN từ TCP, chuyển tiếp nguyên bản qua UART 921,600~bps xuống Gateway.
+        \item Gateway tiếp nhận khung MSBIN qua UART, hiển thị thông số lên màn hình TFT, lưu thẻ nhớ SD và gom khung đẩy lên WebSocket Server.
+        \item Backend Server giải mã khung MSBIN, lưu vào SQLite (WAL) và broadcast tới các client.
         \item Web Dashboard vẽ một đường dốc đứng vọt lên mức $85\%$ trên biểu đồ độ ẩm. Điện thoại rung cảnh báo (nếu có cài ngưỡng).
     \end{itemize}
     \item \textbf{Kết quả}: Hệ thống hoạt động hoàn hảo từ đầu cuối này đến đầu cuối kia (End-to-End). Dữ liệu nhất quán tại mọi điểm hiển thị (OLED, TFT, Web, App). Độ trễ từ lúc cảm biến nhận hơi ẩm đến lúc đồ thị trên Web nhảy lên chỉ rơi vào khoảng \textbf{300ms - 500ms}.
@@ -1424,7 +1485,7 @@ Bài test kiểm chứng toàn bộ quy trình: \textbf{Môi trường $\rightar
     \begin{minipage}[t]{0.32\textwidth}
         \centering
         \includegraphics[width=\linewidth]{Images/setup1.jpg}
-        \caption*{Mạch Node MSMS}
+        \caption*{Mạch Node MSEMS}
     \end{minipage}\hfill
     \begin{minipage}[t]{0.32\textwidth}
         \centering
@@ -1440,7 +1501,7 @@ Bài test kiểm chứng toàn bộ quy trình: \textbf{Môi trường $\rightar
     \label{fig:setup}
 \end{figure}
 
-Dữ liệu thu thập từ các Node MSMS và Gateway được truyền xuyên suốt lên Server và thể hiện trực quan trên Web Dashboard. Các hình ảnh dưới đây minh chứng cho việc hệ thống đã gửi thông luồng dữ liệu lên tới giao diện người dùng và tệp tin log một cách đầy đủ và chính xác:
+Dữ liệu thu thập từ các Node MSEMS và Gateway được truyền xuyên suốt lên Server và thể hiện trực quan trên Web Dashboard. Các hình ảnh dưới đây minh chứng cho việc hệ thống đã gửi thông luồng dữ liệu lên tới giao diện người dùng và tệp tin log một cách đầy đủ và chính xác:
 
 \begin{figure}[H]
     \centering
@@ -1491,7 +1552,7 @@ Dữ liệu thu thập từ các Node MSMS và Gateway được truyền xuyên 
 
 \subsection{Đánh giá hiệu năng mạng Mesh và dữ liệu cảm biến}
 
-Bài kiểm tra được thực hiện ở tần suất lấy mẫu \textbf{1Hz} trên 3 thiết bị MSMS khác nhau để đánh giá tỷ lệ suy hao gói tin (Packet Loss) và chất lượng dữ liệu thu thập được từ cảm biến.
+Bài kiểm tra được thực hiện ở tần suất lấy mẫu \textbf{1Hz} trên 3 thiết bị MSEMS khác nhau để đánh giá tỷ lệ suy hao gói tin (Packet Loss) và chất lượng dữ liệu thu thập được từ cảm biến.
 
 \subsubsection{Nhận xét về tỉ lệ suy hao gói tin (Packet Loss)}
 
@@ -1510,7 +1571,7 @@ Bài kiểm tra được thực hiện ở tần suất lấy mẫu \textbf{1Hz}
     \includegraphics[width=0.65\textwidth]{Images/plot_filtered_pl_B4BFE9340320.png}
     \caption*{MAC: B4:BF:E9:34:03:20}
     
-    \caption{Tỉ lệ Packet Loss của 3 thiết bị MSMS.}
+    \caption{Tỉ lệ Packet Loss của 3 thiết bị MSEMS.}
     \label{fig:pkl_new}
 \end{figure}
 
@@ -1600,15 +1661,15 @@ Bảng~\ref{tab:test_summary} tóm tắt kết quả kiểm thử toàn diện c
         \hline
         \textbf{Nhóm kiểm thử} & \textbf{Nội dung chính} & \textbf{Kết quả} \\
         \hline
-        Phần cứng MSMS & Nguồn 3.3V/5V ổn định, Nút bấm nhạy, OLED I2C ổn định & Đạt \\
+        Phần cứng MSEMS & Nguồn 3.3V/5V ổn định, Nút bấm nhạy, OLED I2C ổn định & Đạt \\
         \hline
-        Firmware MSMS & Mesh-Lite Role Switch tốt, gửi UDP không nghẽn mạng & Đạt \\
+        Firmware MSEMS & Mesh-Lite Role Switch tốt, truyền MSBIN v4/v5 qua TCP ổn định & Đạt \\
         \hline
         Phần cứng Gateway & TFT LVGL vẽ mượt 30fps, RTC chạy ngầm, thẻ SD lưu tốt & Đạt \\
         \hline
-        Firmware Gateway & Phân tích cJSON tốc độ cao, giao tiếp UART không mất gói & Đạt \\
+        Firmware Gateway & Tách khung Dual-Mode UART Core 1, gom khung WebSocket không mất gói & Đạt \\
         \hline
-        Web \& Server & Node.js \& MongoDB chịu tải cao, Web Dashboard Real-time tốt & Đạt \\
+        Web \& Server & Node.js \& SQLite (WAL) chịu tải cao, Web Dashboard Real-time tốt & Đạt \\
         \hline
         Mobile App & React Native đồng bộ dữ liệu nhanh, UI/UX mượt mà & Đạt \\
         \hline
@@ -1626,53 +1687,46 @@ Bảng~\ref{tab:test_summary} tóm tắt kết quả kiểm thử toàn diện c
 \setcounter{figure}{0}
 \setcounter{table}{0}
 \subsection{Kết quả đạt được}
-Dự án \textbf{Hệ thống quản lý cảm biến đa năng mạng Wi-Fi Mesh (MSMS)} đã hoàn thành thiết kế, chế tạo phần cứng và phát triển toàn diện hệ sinh thái phần mềm từ thiết bị đầu cuối đến máy chủ và ứng dụng người dùng. Cụ thể:
+Đồ án \textbf{Thiết kế và xây dựng hệ thống nhúng chuẩn hóa kết nối và quản lý đa cảm biến trên nền tảng Wi-Fi Mesh} đã hoàn thành thiết kế, chế tạo phần cứng và phát triển toàn diện hệ sinh thái phần mềm từ thiết bị đầu cuối đến máy chủ và ứng dụng người dùng. Cụ thể:
 \begin{itemize}
-    \item \textbf{Mạch Node MSMS}: Chế tạo thành công thiết bị đo đạc với ESP32, màn hình OLED, nút bấm và cảm biến mở rộng. Firmware tích hợp cấu trúc phân lớp FreeRTOS, hỗ trợ tự động định tuyến mạng ESP-Mesh-Lite và gửi dữ liệu UDP tốc độ cao.
-    \item \textbf{Mạch Gateway (Trạm thu thập)}: Chế tạo thành công bộ điều khiển trung tâm với màn hình TFT cảm ứng chạy LVGL, tích hợp đồng hồ RTC DS3231 và ghi log thẻ nhớ SD. Gateway làm nhiệm vụ ROOT Node, gom dữ liệu Mesh và chuyển tiếp mượt mà lên Server thông qua WebSocket.
-    \item \textbf{Web Dashboard \& Mobile App}: Xây dựng thành công máy chủ Node.js/MongoDB để lưu trữ dữ liệu lịch sử. Giao diện Web (React.js) và ứng dụng di động (React Native) hoạt động ổn định, vẽ đồ thị Real-time sắc nét, mang lại trải nghiệm người dùng hiện đại và tiện lợi.
+    \item \textbf{Mạch Node MSEMS}: Chế tạo thành công thiết bị đo đạc với ESP32, màn hình OLED, nút bấm và 3 cổng cảm biến mở rộng. Firmware tích hợp cấu trúc phân lớp FreeRTOS, tự động định tuyến mạng ESP-Mesh-Lite, truyền khung nhị phân \textbf{MSBIN v4/v5} qua TCP tốc độ cao và hỗ trợ tự công bố lược đồ cảm biến động (\texttt{sensor\_schema\_info}).
+    \item \textbf{Mạch Gateway (Trạm thu thập)}: Chế tạo thành công bộ điều khiển trung tâm với màn hình TFT cảm ứng chạy LVGL, tích hợp đồng hồ RTC DS3231 và ghi log thẻ nhớ SD. Gateway ghép nối UART tốc độ cao với ROOT Node theo cơ chế \textit{Zero-Re-Encoding Pass-Through} và gom khung nhị phân chuyển tiếp mượt mà lên Server qua WebSocket.
+    \item \textbf{Web Dashboard \& Mobile App}: Xây dựng thành công máy chủ Node.js sử dụng cơ sở dữ liệu \textbf{SQLite (chế độ WAL)} để giải mã khung MSBIN và lưu trữ dữ liệu lịch sử hiệu năng cao. Giao diện Web (React.js) và ứng dụng di động (React Native) hoạt động ổn định, vẽ đồ thị Real-time sắc nét, mang lại trải nghiệm người dùng hiện đại và tiện lợi.
     \item \textbf{Tích hợp toàn hệ thống}: Hệ thống đã vượt qua các bài kiểm thử End-to-End khắt khe. Dữ liệu từ cảm biến vật lý truyền xuyên suốt qua mạng Mesh, qua Gateway, lên Cloud và đến thiết bị người dùng cuối với độ trễ rất thấp (chỉ dưới 500ms).
 \end{itemize}
 
 \subsection{Hướng phát triển}
-Hệ thống hiện tại đã hoạt động ổn định như một mạng lưới IoT hoàn chỉnh. Trong tương lai, dự án có thể được mở rộng theo các hướng:
+Hệ thống hiện tại đã vận hành ổn định như một giải pháp IoT hoàn chỉnh từ nút cảm biến, mạng Wi-Fi Mesh, Gateway cho đến Web Dashboard và Mobile App. Trong tương lai, đề tài có thể tiếp tục được mở rộng và nâng cấp theo các hướng sau:
 
-\textbf{1. Đa dạng hóa Node Cảm biến và Cơ cấu chấp hành:}
-\begin{itemize}
-    \item Mở rộng thêm các Node chuyên dụng đo \textbf{chất lượng không khí công nghiệp} (VOC, O3, NO2, SO2).
-    \item Bổ sung các Node \textbf{Actuator} (Cơ cấu chấp hành) như rơ-le thông minh để tự động bật quạt hút, bơm nước hoặc kích hoạt chuông báo động dựa trên luồng dữ liệu theo thời gian thực phân tích từ Server.
-\end{itemize}
+\begin{enumerate}
+    \item \textbf{Mở rộng hệ sinh thái cảm biến và tích hợp cơ cấu chấp hành (Actuator):}
+    \begin{itemize}
+        \item Tiếp tục bổ sung driver vào \texttt{SensorRegistry} cho các nhóm cảm biến chuyên dụng hơn (chất lượng nước như pH/EC/TDS/DO, cảm biến khí công nghiệp VOC/O\textsubscript{3}/NO\textsubscript{2}, cảm biến dòng điện, áp suất và quán tính/rung động).
+        \item Phát triển thêm các node điều khiển cơ cấu chấp hành (relay, bơm, quạt thông gió, còi cảnh báo) cho phép tự động kích hoạt vòng điều khiển khép kín dựa trên ngưỡng cảnh báo hoặc luật xử lý từ Server.
+    \end{itemize}
 
-Về mặt công nghệ, hệ thống sẽ được nâng cấp với các tính năng:
-\begin{itemize}
-    \item \textbf{Trí tuệ nhân tạo (AI):} Ứng dụng machine learning để dự báo chất lượng không khí dựa trên dữ liệu lịch sử và các yếu tố môi trường như thời tiết, giao thông, hoạt động công nghiệp.
-    \item \textbf{Mạng lưới quan trắc:} Kết nối nhiều trạm quan trắc tại các vị trí khác nhau để tạo thành mạng lưới giám sát chất lượng không khí trên diện rộng, cho phép vẽ bản đồ ô nhiễm không khí theo thời gian thực.
-    \item \textbf{Tích hợp dữ liệu thời tiết:} Kết nối với các API thời tiết để phân tích mối quan hệ giữa điều kiện thời tiết và chất lượng không khí.
-    \item \textbf{Cảnh báo thông minh:} Phát triển hệ thống cảnh báo thông minh dựa trên AI để dự đoán các đợt ô nhiễm không khí và gửi cảnh báo sớm đến người dùng.
-\end{itemize}
+    \item \textbf{Tối ưu năng lượng và mở rộng phạm vi truyền thông:}
+    \begin{itemize}
+        \item Triển khai cơ chế ngủ sâu (Deep Sleep) có đồng bộ lịch thức giữa các node dùng pin kết hợp nguồn sạc năng lượng mặt trời nhằm kéo dài thời gian hoạt động độc lập ngoài thực địa.
+        \item Nghiên cứu mở rộng kết nối đường dài cho mạch Gateway hoặc các nút biên xa bằng công nghệ LoRa/NB-IoT để đảm bảo liên lạc ổn định tại các khu vực không có hạ tầng Wi-Fi.
+    \end{itemize}
 
-Về mặt ứng dụng, hệ thống có thể được mở rộng để:
-\begin{itemize}
-    \item \textbf{Tích hợp với ứng dụng di động:} Phát triển ứng dụng mobile để người dùng có thể theo dõi chất lượng không khí mọi lúc mọi nơi và nhận cảnh báo khi cần thiết.
-    \item \textbf{Phân tích dữ liệu nâng cao:} Xây dựng các dashboard phân tích với khả năng so sánh dữ liệu giữa các thời điểm, các khu vực và đưa ra các khuyến nghị về sức khỏe.
-    \item \textbf{Tích hợp với hệ thống quản lý môi trường:} Kết nối với các hệ thống quản lý môi trường của cơ quan nhà nước để đóng góp dữ liệu vào hệ thống giám sát quốc gia.
-\end{itemize}
+    \item \textbf{Nâng cao bảo mật và phân tích dữ liệu thông minh:}
+    \begin{itemize}
+        \item Bổ sung mã hóa đầu-cuối (TLS/WSS, xác thực thiết bị theo chứng chỉ) cho kênh truyền Gateway--Server và mã hóa gói tin trong mạng Mesh nhằm đáp ứng yêu cầu an toàn thông tin trong triển khai công nghiệp.
+        \item Ứng dụng các mô hình học máy (Machine Learning) trên dữ liệu chuỗi thời gian đã thu thập để phát hiện bất thường, dự báo xu hướng và đưa ra cảnh báo sớm tự động trên Web Dashboard và Mobile App hiện có.
+    \end{itemize}
 
-Về mặt kỹ thuật, với nguồn lực tài chính được cải thiện trong tương lai, hệ thống có thể được nâng cấp:
-\begin{itemize}
-    \item \textbf{Cảm biến chất lượng cao hơn:} Thay thế các cảm biến hiện tại bằng các cảm biến chuyên nghiệp có độ chính xác và độ bền cao hơn, đáp ứng các tiêu chuẩn quốc tế về quan trắc môi trường.
-    \item \textbf{Nguồn năng lượng:} Tích hợp pin mặt trời để hệ thống có thể hoạt động hoàn toàn độc lập trong thời gian dài.
-    \item \textbf{Truyền dữ liệu:} Mở rộng khả năng truyền dữ liệu bằng cách tích hợp thêm các công nghệ như LoRa, NB-IoT để đảm bảo kết nối ổn định ở các khu vực xa xôi.
-    \item \textbf{Bảo vệ môi trường:} Thiết kế vỏ bảo vệ chống bụi, chống nước để hệ thống có thể hoạt động ổn định trong các điều kiện môi trường khắc nghiệt.
-\end{itemize}
-
-
+    \item \textbf{Hoàn thiện thiết kế cơ khí và công nghiệp hóa sản phẩm:}
+    \begin{itemize}
+        \item Thiết kế vỏ bảo vệ chống bụi, chống nước đạt chuẩn IP65/IP67 cùng hệ thống đầu nối chuẩn hóa để thiết bị có thể lắp đặt và vận hành bền bỉ trong điều kiện môi trường khắc nghiệt.
+    \end{itemize}
+\end{enumerate}
 
 \newpage
 
 \phantomsection
 \addcontentsline{toc}{section}{\numberline {}TÀI LIỆU THAM KHẢO} % Thêm TÀI LIỆU THAM KHẢO vào mục lục
-\nocite{*}
 \bibliographystyle{IEEEtran}  % Định dạng tham khảo
 \bibliography{TaiLieuThamKhao}  % Đường dẫn đến tệp .bib
 \end{document}
